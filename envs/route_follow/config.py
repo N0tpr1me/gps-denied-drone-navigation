@@ -15,6 +15,7 @@ from envs.ambient import AmbientConfig
 from envs.disturbance import DisturbanceConfig
 from envs.estimate import EstimateCorruptionConfig
 from envs.estimate.ekf import FusionConfig
+from envs.estimate.floor import FloorConfig
 from envs.sims import QuadParams, RatePidGains
 from envs.structure_hold.airframes import airframe_config
 from envs.structure_hold.config import Actuation
@@ -252,12 +253,18 @@ class RouteFollowConfig:
     disturbance: DisturbanceConfig = field(default_factory=tunnel_air)
     estimate: EstimateCorruptionConfig = field(default_factory=tunnel_estimate)
     fusion: FusionConfig = field(default_factory=FusionConfig)
+    # Things on the floor under the downward rangefinder (envs/estimate/floor.py; its slope
+    # is not used here, the routes climb on their own). Off by default.
+    floor: FloorConfig = field(default_factory=FloorConfig)
     # The air, the battery, rain and the rotors near the walls (envs/ambient, off by
     # default): in a tunnel the nearest surface is a wall, the floor or the roof, so the
     # ground, ceiling and wall terms act on whichever is nearest (env.py, _ambient_force).
     ambient: AmbientConfig = field(default_factory=AmbientConfig)
 
     def __post_init__(self) -> None:
+        if self.floor.slope_deg[1] > 0:
+            raise ValueError("Route Follow's floor climbs with route.climb_deg, "
+                             "not floor.slope_deg")
         object.__setattr__(self, "rate_lag_s", _pair(self.rate_lag_s, "rate_lag_s"))
         object.__setattr__(self, "preview_m", _pair(self.preview_m, "preview_m"))
         if self.dt <= 0 or self.episode_length_s < self.dt:
@@ -294,6 +301,7 @@ class RouteFollowConfig:
             "rate_pid": RatePidGains.from_dict,
             "actuation": Actuation.from_dict,
             "fusion": FusionConfig.from_dict,
+            "floor": FloorConfig.from_dict,
             "ambient": AmbientConfig.from_dict,
         }
         for key, build in nested.items():
