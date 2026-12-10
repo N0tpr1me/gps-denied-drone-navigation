@@ -210,6 +210,95 @@ Structure Land on the same sensor (F15). Both stay in the safety manual's do-not
 glass, wet or mirror-like faces and water are outside the envelope with or without the
 check. The glass numbers are assumed, not measured on a sensor.
 
+## Glass and water: the surface memory (2026-12-10)
+
+The check above stopped v24 flying at glass, but three things were still wrong, and the
+first two are why glass stayed on the do-not-use list:
+
+1. **A beam already through the glass at the engage** latches the reference on what is
+   behind. When the face shows, the real wall reads as metres too close, and v24 backed off
+   by the whole extra distance (2.9 % of the glass holds went more than 3 m back).
+2. **The face showing after a rangefinder dropout.** The rangefinder drops out about once
+   a hold in the mock. After a gap the old rule took a shorter step for a move and backed
+   off by it; the same happened with a beam that went through the glass during the gap.
+3. **Structure Hover on the rangefinder alone** (`SH_HB_RANGE`, when the position estimate
+   is gone) held the raw distance. It had no gate for long readings at all: a long reading
+   says the wall moved away, and the hover closes the gap. In a point-mass test of the
+   module's own range hover with the beam through the glass half of every second, it flew
+   through the wall (closest -0.95 m). Nothing had flown this case before.
+
+**The fix: what the beam hits is part of the state** (`RangeReference` in `WallGuard.hpp`,
+the env's `range.surface_memory`, on by default; `surface_memory: false` is the check of
+2026-11-26). A vehicle moves the reading a little at a time, inside the 0.25 m gate from one
+reading to the next, and that is always followed. A step bigger than the gate, once a second
+reading agrees, is sorted by when it came:
+
+- **Within 0.25 s of the last accepted reading: a change of surface.** Nothing that holds
+  can cover the gate between two readings that close, so the estimate is not asked (an
+  estimate jump at that moment would otherwise read as motion).
+- **After a gap (a dropout): a move** when the estimate moved along the wall normal by as
+  much (within the gate), **otherwise a change of surface**, less what the estimate says the
+  vehicle moved meanwhile.
+- With no estimate (the range hover), after a gap: a shorter step is a move (away from the
+  wall, on the sensor's word), a longer one is not used until the readings come back.
+
+A change of surface goes into an offset, so the input stays usable and continuous: it is
+still the vehicle's motion against the surface latched at the engage. The surface left
+behind is remembered, and a step back onto it (within the gate) switches back exactly, so
+flicker between the glass and what is behind it adds no error however long it goes on. The
+latch makes whatever the beam sees then offset 0. An engage forgets the other surface.
+
+Structure Hover on the rangefinder now runs its readings through its own `RangeReference`
+with no estimate and holds the raw distance less that offset: a beam through the glass is a
+change of surface, not the wall moving. In the same point-mass test it holds 1.00 m both
+when the glass shows during the hover and when the hover starts with the beam through it
+(`test_range_hover.cpp`, `flyGlass`).
+
+**What it gives up.** A move during a range dropout that the estimate did not see, or a
+move faster than the gate between two quick readings, is taken for a change of surface, so
+the input does not correct it. The policy then holds where the estimate says, as v22 does
+for every hold, and the wall guard, whose own gate is unchanged (it only ever moves the
+hold point away from the wall), still keeps `SH_WALL_MIN`. An error that grows while the
+sensor reads, which is how an estimate jump shows (the vehicle follows the jumped estimate
+reading by reading), is followed as before. Short returns off dust are changes of surface
+too: the input no longer backs the policy off on them (the wall guard still does, F37).
+
+**Mock** (`eval/configs/glass_water.yaml`, the environmental-factors episodes: 3 seeds x
+256 episodes a cell, reference latched at the engage as the module does, every episode's
+beam through the glass for part of the time, 0.5 to 3 m too long; mean per-episode p95 on
+true position and crashes; runs `20261210-150729`, `-150731`, `-150733` at `c61543a`; the
+2026-11-26 check alone in the same code, `surface_memory: false`, runs `20261210-143137`,
+`-143139`, `-143141`):
+
+| Cell (768 episodes each) | v24, check of 2026-11-26 | v24, surface memory | v22 (does not read the range) | PD |
+| --- | --- | --- | --- | --- |
+| nominal (no glass) | 0.152 m, 0.0 % | 0.152 m, 0.0 % | 0.175 m, 0.0 % | 0.338 m, 0.9 % |
+| glass, 20 to 80 % of the time, stretches of 0.5 s | 0.871 m, 2.9 % | 0.157 m, 0.0 % | 0.175 m, 0.0 % | 0.338 m, 0.9 % |
+| mostly through the glass (70 to 95 %), latched behind it | 0.856 m, 1.4 % | 0.162 m, 0.1 % (1 of 768, backed away) | 0.175 m, 0.0 % | 0.338 m, 0.9 % |
+| flickering, stretches of 0.1 s | 0.751 m, 0.5 % | 0.158 m, 0.0 % | 0.175 m, 0.0 % | 0.338 m, 0.9 % |
+| estimate jumps 0.5 to 2 m, one per 10 s, no glass | (the same code path) | 0.180 m, 0.0 % | 0.222 m, 0.0 % | 0.751 m, 8.7 % |
+| the same jumps, on glass | 0.903 m, 3.0 % (2 touched the wall) | 0.190 m, 0.0 % | 0.222 m, 0.0 % | 0.751 m, 8.7 % |
+| losing the wall (dropouts 0.5 Hz, 5 % stray returns), no glass | 0.154 m, 0.0 % | 0.156 m, 0.0 % | 0.175 m, 0.0 % | 0.338 m, 0.9 % |
+
+On glass v24 now holds within 3 to 6 % of its own nominal and is tighter than v22 in every
+cell; with estimate jumps on glass it is 14 % tighter than v22 and 75 % tighter than the PD.
+Of 3,072 glass episodes one failed: a hold that went more than 3 m back from the hold point,
+away from the wall, with no contact. Its reference was latched at the first readings of the
+episode, through the glass, while the drone was still tilted from its start (the projected
+distance was 3.70 m where the true one through the glass was 4.15 m; a long beam turns a
+small angle error into a large distance error), so the reference was about 0.5 m off and
+the input and the estimate disagreed for the whole hold. v22 had none. The rule took four rounds in the
+mock; the earlier ones and why they failed are in `experiments/LOG.md` (2026-12-10).
+
+GAZEBO_SECTION
+
+**Not covered.** The glass numbers are assumed (how far, how often, how long), not
+measured on a real sensor at real glass, and Gazebo's glass is a scripted reading, not a
+ray through a pane. Water below (a downward rangefinder over water, with
+`fusion.height_source: range`) is not modelled; the benchmark flies on barometer height,
+which water does not spoil. The wall guard still has nothing for glass (F15): it guards
+the wall only when the beam is on the face. Structure Land's guard reads the same sensor.
+
 ## Where it stands
 
 v24 beats v22 everywhere it was measured in the mock, most with a rangefinder (Gazebo-like
