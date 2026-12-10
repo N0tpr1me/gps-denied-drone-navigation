@@ -8,8 +8,8 @@
 # Writes runs/ekf2_height/{sh_height.csv,table.md}; PYTHON names an interpreter with the
 # repo's torch extra for the mock side (default python3). Needs PX4's Python requirements (a 3.12
 # venv: empy<4 does not build on 3.13). Where antlr.org is blocked (the cloud container),
-# PX4's fuzztest cannot be fetched: patch the tree's test/CMakeLists.txt to fetch plain
-# googletest instead, as docs/height-from-range.md shows.
+# PX4's fuzztest cannot be fetched: first `git -C <PX4_DIR> apply fuzztest_off.patch` (from
+# this folder), which fetches plain googletest instead. Checked on PX4 v1.17.0.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../../.." && pwd)"

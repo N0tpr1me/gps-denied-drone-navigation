@@ -92,9 +92,9 @@ the row says so. A partner's flight logs are what turn the guesses into numbers
 | Factor | What it does | Mock | Gazebo | Where |
 | --- | --- | --- | --- | --- |
 | Barometer noise and slow walk | The height reference wanders | yes | yes | `fusion.height_source: baro`, numbers from EKF2 on Gazebo hovers |
-| Pressure steps: a door or shutter opening, ventilation starting, a train entering the tunnel, a gust front | 12 Pa reads as 1 m. The height estimate steps and the drone follows it | **new** | no | `fusion.baro_step_*` |
+| Pressure steps: a door or shutter opening, ventilation starting, a train entering the tunnel, a gust front | 12 Pa reads as 1 m. The height estimate steps and the drone follows it, unless the vision height aids it (`EKF2_EV_CTRL` 7, the benchmark's), which holds the height through most of a step (2026-12-10, `docs/height-from-range.md`) | **new** | no | `fusion.baro_step_*`; `range_ctrl`, `ev_height` for EKF2's own handling |
 | Wind on the barometer's port | A pressure error that grows with airspeed squared, so height moves with every gust | **new** | no | `ambient.baro_wind_m_per_mps2` |
-| The fix: height from a downward rangefinder (`EKF2_HGT_REF` 2) | Pressure no longer reaches the height; over a floor that rises or falls the height is out by the change | **new** (2026-11-26) | no | `fusion.height_source: range`; below, "Height from a downward rangefinder" |
+| The fix: height from a downward rangefinder (`EKF2_HGT_REF` 2) | Pressure no longer reaches the height. With EKF2's own range logic (2026-12-10) a floor that climbs or a box under the drone does not move it either; PX4's default `EKF2_RNG_CTRL` 1 with barometer height does follow the floor | **new** (2026-11-26) | no | `fusion.height_source: range`, `range_ctrl`, `envs/estimate/floor.py`; `docs/height-from-range.md` |
 | The rotors' own pressure near the ground | A height error on take-off and landing | no | no | Constant at a fixed height, so the hold does not see it. It would matter for Structure Land, which PX4's own controller flies |
 
 ### IMU
@@ -217,7 +217,11 @@ What the table says, row group by row group:
   per 20 s takes v22 from 0.18 to 0.51 m and the PD from 0.34 to 0.67 m. It is not the
   controller. EKF2's height follows the barometer, the drone holds the height EKF2 reports,
   and the scorer measures the true height. Wind on the barometer's port is the same thing in
-  small (+10 %).
+  small (+10 %). **Corrected 2026-12-10** (`docs/height-from-range.md`): this row is the
+  mock's fitted barometer model, which leaves out the vision height. The benchmark fuses it
+  (`EKF2_EV_CTRL` 7) and in EKF2 it holds the height through a step: on EKF2's own height
+  path the same doors cost v22 and v24 about 1 % (0.18 and 0.16 m), checked against PX4's
+  EKF2 code. Without the vision height (`EKF2_EV_CTRL` 5) they cost 12 to 17 %.
 - **A drifting or vibrating IMU: 20 to 40 % looser for the policies**, 2 to 10 % for the PD.
   The policies read the gyro directly and were trained on little gyro noise and no bias;
   they still hold a third tighter than the PD in absolute terms.
@@ -332,6 +336,13 @@ crashes for v2 (7 % to 12 %, 256 routes each, so within about two standard error
 to nothing for the PDs. Air, battery and draughts do nothing measurable.
 
 ## Height from a downward rangefinder
+
+**Superseded 2026-12-10 by `docs/height-from-range.md`.** The model below glues the height
+to the floor; PX4's EKF2 does not (it checks the range against the vertical velocity and
+keeps the floor's height as a separate state). With EKF2's own logic in the mock, range
+height holds on climbing routes as well as the barometer (v2 0.22 to 0.23 m, 0 to 2 %
+crashes, against 0.64 m and 39 % below), and PX4's default `EKF2_RNG_CTRL` 1 is the set-up
+that follows the floor. The tables below are kept as they were measured.
 
 Added 2026-11-26 as the answer to the pressure steps. `fusion.height_source: range` makes a
 downward rangefinder EKF2's height reference, as `EKF2_HGT_REF` 2 does

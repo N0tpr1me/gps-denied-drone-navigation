@@ -3,7 +3,9 @@
  * EKF2 test harness (sensor simulator, no physics): a drone 2 m over a floor, its vision fix
  * exact, flying each scenario under each EKF2 height set-up. Writes one CSV row every 0.1 s
  * (set-up, scenario, time, true height, EKF2 height, range the reference, range fused into
- * the height, range fused into the terrain) for sim2real/px4/ekf2_height/compare.py, which
+ * the height, range fused into the terrain, the vertical covariances, the barometer's bias
+ * and its variance; SH_HEIGHT_NOISE adds noise to the barometer and the range) for
+ * sim2real/px4/ekf2_height/compare.py, which
  * flies the same scenarios through the mock's fusion (envs/estimate/ekf.py) and compares.
  *
  * Built and run inside a PX4 v1.17.0 tree by sim2real/px4/ekf2_height/run.sh; not part of

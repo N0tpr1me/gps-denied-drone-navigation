@@ -1,0 +1,27 @@
+diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
+index d3815d4..347d6f6 100644
+--- a/test/CMakeLists.txt
++++ b/test/CMakeLists.txt
+@@ -2,7 +2,21 @@ px4_add_git_submodule(TARGET git_fuzztest PATH "fuzztest")
+ 
+ message(STATUS "Adding fuzztest")
+ # This will also add GTest
+-add_subdirectory(fuzztest EXCLUDE_FROM_ALL)
++# Local patch (structure hold height check): fuzztest needs antlr.org, which this machine
++# cannot reach; plain googletest from GitHub instead, fuzztest's helpers stubbed.
++include(FetchContent)
++FetchContent_Declare(googletest GIT_REPOSITORY https://github.com/google/googletest.git
++	GIT_TAG v1.16.0 GIT_SHALLOW TRUE)
++FetchContent_MakeAvailable(googletest)
++add_library(fuzztest_stub INTERFACE)
++target_link_libraries(fuzztest_stub INTERFACE gtest)
++add_library(fuzztest::fuzztest ALIAS fuzztest_stub)
++add_library(fuzztest::init_fuzztest ALIAS fuzztest_stub)
++function(link_fuzztest name)
++	target_link_libraries(${name} PRIVATE gtest gtest_main)
++endfunction()
++function(fuzztest_setup_fuzzing_flags)
++endfunction()
+ 
+ # Ensure there's no -R without any filter expression since that trips newer ctest versions
+ if(TESTFILTER)

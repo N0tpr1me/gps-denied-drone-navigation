@@ -57,8 +57,10 @@ to arm, in every mode.
 
 Height: fly the barometer (`EKF2_HGT_REF` 0) or a downward rangefinder (2) as EKF2's height
 reference, not GPS (1, PX4's default) and not vision (3): with vision height, EKF2's height freezes when the VIO goes quiet and
-the vehicle can sink unseen (`docs/field-faults.md`). The EKF2 settings to check are listed
-in `docs/partner-pack.md`, step 2.
+the vehicle can sink unseen (`docs/field-faults.md`). With a downward rangefinder wired in,
+set `EKF2_RNG_CTRL` on purpose: PX4's default 1 makes the range the height whenever the
+drone is slow and low, so a hold's height follows the floor (`docs/height-from-range.md`).
+The EKF2 settings to check are listed in `docs/partner-pack.md`, step 2.
 
 ## Inputs (uORB topics the module reads)
 

@@ -74,6 +74,25 @@ barometer is otherwise not fused (its bias estimator absorbs it). Not modelled: 
 changes height under the drone (a step, a box, a passing vehicle) and water or glass under
 the beam (``docs/environment-factors.md``).
 
+The range with a terrain state (``range_ctrl`` 0, 1 or 2, EKF2_RNG_CTRL off, conditional,
+always; ``docs/height-from-range.md``): PX4 v1.17's own height path instead of the two
+models above, checked scenario by scenario against PX4's EKF2 code
+(``sim2real/px4/ekf2_height``, within 0.1 m on every one). The vertical states are the
+height, the vertical velocity and the floor's height under the drone, updated together as
+EKF2 does (Joseph form). The barometer (``height_source: baro``, EKF2_HGT_REF 0) or the range
+(``range``, EKF2_HGT_REF 2) is the reference; the other sources aid through their own bias
+estimators (EKF2's ``BiasEstimator``: a 3 sd gate, and 1000 times the process noise once the
+innovation keeps one sign for 10 s), so a pressure step leaks into the height until the
+barometer's bias takes it. The range is fused into the height (``rng_hgt``) or into the floor
+(``rng_terrain``) by EKF2's rules: conditional mode only at or below ``range_aid_vmax_mps``
+and ``range_aid_hmax_m`` with a stable innovation, the kinematic consistency check (the
+range's rate against the vertical velocity), the floor reset to the range after a rejected
+start or 5 s of rejections; as the reference, the height reset to the range at the start.
+The vision's vertical velocity is fused (``ev_vz``, EKF2_EV_CTRL bit 2), which is what holds
+the height while a ramp's range is rejected, and with ``ev_height`` (bit 1, the benchmark's
+EKF2_EV_CTRL 7) the vision height aids too. ``range_height`` is the range to the floor below,
+which the env traces (``envs/estimate/floor.py`` puts slopes and things on the floor).
+
 Not modelled: attitude and bias states, EKF2's limit of five horizontal resets per fusion
 start (after it, EKF2 stops and restarts the fusion, which resets anyway). Off by default;
 the ``gz_x500_sitl`` airframe turns it on (docs/decisions.md 2026-10-23).
@@ -144,7 +163,7 @@ class FusionConfig:
     ev_vz: bool = True  # EKF2_EV_CTRL bit 2: the vision's vertical velocity (terrain path only)
     # EKF2_EV_CTRL bit 1 (terrain path only): the vision height aids the height through its own
     # bias estimator, as the barometer does when it is not the reference. The benchmark's
-    # EKF2_EV_CTRL 7 has it on; off by default so the earlier terrain runs read the same.
+    # EKF2_EV_CTRL 7 has it on; off (EV_CTRL 5) unless a config asks for it.
     ev_height: bool = False
 
     def __post_init__(self) -> None:
