@@ -290,7 +290,29 @@ small angle error into a large distance error), so the reference was about 0.5 m
 the input and the estimate disagreed for the whole hold. v22 had none. The rule took four rounds in the
 mock; the earlier ones and why they failed are in `experiments/LOG.md` (2026-12-10).
 
-GAZEBO_SECTION
+**Gazebo** (cloud, one flight at a time, real time checked in each bridge log: no 10 s
+stretch below 0.97). The estimate bridge scripts the glass on the forward rangefinder
+(`sim2real/estimate_bridge/glass.py`, a `glass:` block in a profile): each flight's beam
+reads 0.5 to 3 m too far for a share of the time, in stretches of 0.5 s on average, from
+take-off on, so the engage latches whatever the beam sees then. `wall1m_wind_4ms` (1 m from
+the wall, 4 m/s into it), 8 seeds, v24 with `--rangefinder`, the module built at `c61543a`
+(image `glass-new`) against the same module before the surface memory (`d78e5a4`, image
+`glass-old`); scored like for like (`docs/metrics.md`):
+
+| Batch (8 seeds each) | v24, check of 2026-11-26 | v24, surface memory |
+| --- | --- | --- |
+| no glass (`vio_at_engage`) | (v24's release flights: 0.181 m) | 0.178 m, worst 0.339 m, 0 of 8 tripped, closest 0.90 m |
+| beam through the glass 70 to 95 % of the time (`glass_behind_at_engage`) | 0.902 m, worst 1.346 m; **4 of 8 backed off to the 2 m hold-error trip** and handed back; none touched (closest 0.50 m) | 0.180 m, worst 0.320 m, 0 of 8 tripped, closest 0.90 m |
+| beam through the glass 20 to 80 % of the time (`glass_at_engage`) | 0.961 m, worst 1.734 m; **3 of 8 backed off to the 2 m hold-error trip**; none touched (closest 0.85 m) | 0.180 m, worst 0.348 m, 0 of 8 tripped, closest 0.89 m |
+
+On glass the new module holds as tight as without it: seed for seed within 1.3 cm of the
+no-glass flights with the beam through part of the time, within 9 cm with it through most
+of the time, and as tight as v24's release flights (0.18 m at 4 m/s). Tuned PX4 (0.33 m on
+this scenario, like for like) and v22 do not read the policy's range input, so glass does
+not change their numbers: v24 on glass is still about 45 % tighter than tuned PX4. The old
+build's trips match the back-off the mock showed (the reference latched through the glass,
+the face then read as metres too close, and the policy backed away until the watchdog
+handed back at 2 m); one of its flights also came 0.5 m toward the wall.
 
 **Not covered.** The glass numbers are assumed (how far, how often, how long), not
 measured on a real sensor at real glass, and Gazebo's glass is a scripted reading, not a
