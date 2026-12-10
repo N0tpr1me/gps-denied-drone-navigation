@@ -1,0 +1,73 @@
+# Route Follow over floors that climb and with pressure steps on the barometer, under each
+# EKF2 v1.17 height set-up (docs/height-from-range.md; envs/estimate/ekf.py ``range_ctrl``,
+# ``ev_height``; set-up codes as in eval/configs/height_from_range.yaml): the routes climb
+# -10 to 10 deg a segment (the default), the level rows have no climb. v2 (mock only, not
+# released, trained on the barometer) and the classical yardsticks on the same routes. Mock
+# numbers against the PD yardsticks, not Gazebo against tuned PX4 Mission mode.
+#   python -m training.launch --config eval/configs/route_follow_height_from_range.yaml --smoke --device cpu
+#   python -m training.launch --config eval/configs/route_follow_height_from_range.yaml --device cpu \
+#       --set "params.only=[...]"   # one part; the two parts in docs/height-from-range.md
+name: route_follow_height_from_range
+entrypoint: eval.route_follow
+seed: 7500
+expected_hours: 0.8  # ONE part (params.only, eight or nine sets)
+gpus: 1
+params:
+  num_envs: 128
+  episodes: 1
+  policies:
+    v2: training/policies/route_follow_v2.onnx
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 30.0
+    contact_radius_m: 0.40
+    ranges: {present_prob: 0.7, outlier_prob: 0.01}
+  sets:
+    - name: level_B
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {}}
+    - name: level_E0
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {range_ctrl: 0, ev_height: true}}
+    - name: leveldoors_B
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: leveldoors_E0
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {range_ctrl: 0, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: leveldoors_R2
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {height_source: range, range_ctrl: 2, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: leveldoors_R2n
+      env: {route: {climb_deg: [0.0, 0.0]}, fusion: {height_source: range, range_ctrl: 2, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climb_B
+      env: {fusion: {}}
+    - name: climb_E0
+      env: {fusion: {range_ctrl: 0, ev_height: true}}
+    - name: climb_L
+      env: {fusion: {height_source: range}}
+    - name: climb_P1
+      env: {fusion: {range_ctrl: 1, ev_height: true}}
+    - name: climb_C1
+      env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true}}
+    - name: climb_R2
+      env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true}}
+    - name: climb_R2n
+      env: {fusion: {height_source: range, range_ctrl: 2}}
+    - name: climbdoors_B
+      env: {fusion: {baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_E0
+      env: {fusion: {range_ctrl: 0, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_L
+      env: {fusion: {height_source: range, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_P1
+      env: {fusion: {range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_C1
+      env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_R2
+      env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+    - name: climbdoors_R2n
+      env: {fusion: {height_source: range, range_ctrl: 2, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}
+smoke:
+  num_envs: 8
+  policies: {}
+  only: [climb_R2]
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 8.0
+    contact_radius_m: 0.40

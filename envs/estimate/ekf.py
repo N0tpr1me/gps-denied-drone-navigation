@@ -142,6 +142,10 @@ class FusionConfig:
     baro_gate_sd: float = 5.0  # EKF2_BARO_GATE
     baro_bias_nsd: float = 0.13  # EKF2's barometer bias estimator, m/s/sqrt(Hz) (common.h)
     ev_vz: bool = True  # EKF2_EV_CTRL bit 2: the vision's vertical velocity (terrain path only)
+    # EKF2_EV_CTRL bit 1 (terrain path only): the vision height aids the height through its own
+    # bias estimator, as the barometer does when it is not the reference. The benchmark's
+    # EKF2_EV_CTRL 7 has it on; off by default so the earlier terrain runs read the same.
+    ev_height: bool = False
 
     def __post_init__(self) -> None:
         lo, hi = ((float(self.baro_step_m),) * 2 if isinstance(self.baro_step_m, (int, float))
@@ -170,6 +174,8 @@ class FusionConfig:
                 raise ValueError("fusion range_ctrl needs height_source baro or range")
             if self.height_source == "range" and self.range_ctrl == 0:
                 raise ValueError("fusion height_source range needs range_ctrl 1 or 2")
+        if self.ev_height and self.range_ctrl is None:
+            raise ValueError("fusion ev_height needs range_ctrl (the EKF2 v1.17 height path)")
         for name in ("range_aid_vmax_mps", "range_aid_hmax_m", "range_k_gate",
                      "range_fuse_noise_m", "range_gate_sd", "baro_fuse_noise_m",
                      "baro_gate_sd"):
@@ -266,7 +272,13 @@ class TorchFusion:
         self.terr, self.P13, self.P23, self.P33 = z(n), z(n), z(n), z(n)
         self.terr_init, self.rng_hgt, self.rng_terr, self.ref_range = b(), b(), b(), b()
         self.rng_since_fuse = z(n)
-        self.bbias, self.bbias_var = z(n), z(n)
+        self.bb, self.bb_var = z(n), z(n)
+        # Its offset detector: the signed test ratio low-passed, and how long the innovation
+        # has kept one sign (``BiasEstimator::updateOffsetDetection``).
+        self.bb_lpf, self.bb_since_pos, self.bb_since_neg = z(n), z(n), z(n)
+        # The vision height's bias estimator (cfg.ev_height), the same five numbers.
+        self.eb, self.eb_var, self.eb_lpf, self.eb_since_pos, self.eb_since_neg = (
+            z(n), z(n), z(n), z(n), z(n))
         self.kc_prev, self.kc_gap, self.kc_lpf = z(n), z(n), z(n)
         self.kc_have, self.kc_ok, self.kc_since = b(), b(), z(n)
         self.reset(torch.arange(n, device=self.device), z(n, 3), z(n, 3))
@@ -292,8 +304,10 @@ class TorchFusion:
         self.range_ok[ids] = False
         self.baro_bias[ids] = 0.0
         self.baro_on[ids] = False
-        for t in (self.terr, self.P13, self.P23, self.P33, self.rng_since_fuse, self.bbias,
-                  self.bbias_var, self.kc_prev, self.kc_gap, self.kc_lpf):
+        for t in (self.terr, self.P13, self.P23, self.P33, self.rng_since_fuse, self.bb,
+                  self.bb_var, self.kc_prev, self.kc_gap, self.kc_lpf, self.bb_lpf,
+                  self.bb_since_pos, self.bb_since_neg, self.eb, self.eb_var, self.eb_lpf,
+                  self.eb_since_pos, self.eb_since_neg):
             t[ids] = 0.0
         for t in (self.terr_init, self.rng_hgt, self.rng_terr, self.ref_range, self.kc_have):
             t[ids] = False
@@ -374,12 +388,18 @@ class TorchFusion:
         dz[:, 2] = k1 * y
         self.v_d = self.v_d + dz
         self.terr = self.terr + k2 * y
-        # P -= K (H P), kept symmetric (a zeroed gain makes K H P lopsided).
+        # Joseph form, as EKF2's measurementUpdate: right also when a gain was zeroed.
         k = (k0, k1, k2)
+        r = torch.as_tensor(var, dtype=self.dtype, device=self.device)
+        P = {(0, 0): Phh, (0, 1): Phv, (1, 1): Pvv, (0, 2): Pht, (1, 2): Pvt, (2, 2): Ptt}
+        P.update({(j, i): v for (i, j), v in list(P.items())})
+        # A = I - K H; P' = A P A^T + K R K^T on the three vertical states.
+        hrow = (a, b, c)
+        A = {(i, j): (1.0 if i == j else 0.0) - k[i] * hrow[j] for i in range(3) for j in range(3)}
+        AP = {(i, j): sum(A[i, m] * P[m, j] for m in range(3)) for i in range(3) for j in range(3)}
         new = {}
-        for (i, j), pij in {(0, 0): Phh, (0, 1): Phv, (1, 1): Pvv, (0, 2): Pht, (1, 2): Pvt,
-                            (2, 2): Ptt}.items():
-            new[i, j] = pij - 0.5 * (k[i] * ph[j] + k[j] * ph[i])
+        for i, j in ((0, 0), (0, 1), (1, 1), (0, 2), (1, 2), (2, 2)):
+            new[i, j] = sum(AP[i, m] * A[j, m] for m in range(3)) + k[i] * r * k[j]
         for col, (i, j) in ((self.P11, (0, 0)), (self.P12, (0, 1)), (self.P22, (1, 1))):
             col[:, 2] = new[i, j].clamp(min=1e-9) if i == j else new[i, j]
         self.P13, self.P23 = new[0, 2], new[1, 2]
@@ -398,22 +418,81 @@ class TorchFusion:
         self.rng_since_fuse = torch.where(mask, torch.zeros_like(self.rng_since_fuse),
                                           self.rng_since_fuse)
 
+    def _range_datum(self, mask: torch.Tensor, meas: torch.Tensor, var: torch.Tensor) -> None:
+        """EKF2 starting the range as its height reference (``resetAltitudeTo`` the range,
+        terrain 0): here the height stays in the world frame, so the floor is put under it
+        at the range instead, and the height loses its correlations and takes the range's
+        variance, as ``uncorrelateCovarianceSetVariance`` does. The floor's own variance is
+        left as it was."""
+        self.terr = torch.where(mask, self.p_d[:, 2] - meas, self.terr)
+        self.P11[:, 2] = torch.where(mask, var.clamp(min=1e-4), self.P11[:, 2])
+        zero = torch.zeros_like(self.P13)
+        self.P12[:, 2] = torch.where(mask, zero, self.P12[:, 2])
+        self.P13 = torch.where(mask, zero, self.P13)
+        self.rng_since_fuse = torch.where(mask, zero, self.rng_since_fuse)
+
+    def _bias_fuse(self, pre: str, offset: torch.Tensor, R: float, active: torch.Tensor) -> None:
+        """One sample into EKF2's ``BiasEstimator`` (``bias_estimator.cpp``) for the source
+        whose states start with ``pre`` (``bb`` barometer, ``eb`` vision height): ``offset``
+        is the sensor's height less the filter's. It gates at 3 sd, keeps its variance under
+        the sensor's, and feeds the offset detector that ``_bias_predict`` reads."""
+        bias, var = getattr(self, pre), getattr(self, pre + "_var")
+        innov = offset - bias
+        S = var + (R + self.P11[:, 2]).clamp(min=1e-4)
+        ratio = innov * innov / (3.0 ** 2 * S)
+        upd = active & (ratio < 1.0)
+        k = var / S
+        setattr(self, pre, torch.where(upd, bias + k * innov, bias))
+        setattr(self, pre + "_var",
+                torch.where(upd, ((1 - k) * var).clamp(1e-8, max(R, 1e-4)), var))
+        # EKF2 steps these by its own filter period (10 ms) per sample, not by the time.
+        alpha = 0.01 / (0.01 + 10.0)
+        lpf = getattr(self, pre + "_lpf")
+        signed = (torch.sign(innov) * ratio).clamp(-1.0, 1.0)
+        setattr(self, pre + "_lpf", torch.where(active, lpf + alpha * (signed - lpf), lpf))
+        pos = innov > 0
+        sp, sn = getattr(self, pre + "_since_pos"), getattr(self, pre + "_since_neg")
+        zero = torch.zeros_like(sp)
+        sp = torch.where(active, torch.where(pos, zero, sp + 0.01), sp)
+        sn = torch.where(active, torch.where(pos, sn + 0.01, zero), sn)
+        setattr(self, pre + "_since_pos", sp)
+        setattr(self, pre + "_since_neg", sn)
+
+    def _bias_predict(self, pre: str, R: float, active: torch.Tensor) -> None:
+        """``BiasEstimator::predict``: the variance grows by its noise density squared, a
+        thousand times faster while the detector sees an offset (the innovation has kept one
+        sign for 10 s, or its low-passed signed test ratio is past 0.2)."""
+        var_name = pre + "_var"
+        offset = ((getattr(self, pre + "_lpf").abs() > 0.2)
+                  | (getattr(self, pre + "_since_pos") > 10.0)
+                  | (getattr(self, pre + "_since_neg") > 10.0))
+        q = self.cfg.baro_bias_nsd ** 2 * self.dt * torch.where(offset, 1000.0, 1.0)
+        var = getattr(self, var_name)
+        setattr(self, var_name,
+                torch.where(active, (var + q).clamp(1e-8, max(R, 1e-4)), var))
+
     def _baro_terrain(self, z_meas: torch.Tensor) -> None:
         """The barometer in EKF2 v1.17 (``baro_height_control.cpp``): fused as measured, at
         ``EKF2_BARO_NOISE``, while it is the height reference; while the range is, a bias
         estimator follows the barometer's offset from the height and the barometer is fused
-        less that offset, so a pressure step goes into the bias, not the height."""
+        less that offset, so a pressure step goes into the bias, not the height, though
+        only slowly until the estimator's offset detector boosts it (``_bias_predict``)."""
         cfg = self.cfg
-        h = self.p_d[:, 2]
         R = cfg.baro_fuse_noise_m ** 2
-        y = (z_meas - self.bbias) - h  # with the bias as it stood, as EKF2 does
-        aid = self.ref_range  # the bias estimator runs only while the baro is not the ref
-        Sb = self.bbias_var + max(R + 0.0, 1e-4) + self.P11[:, 2]
-        kb = self.bbias_var / Sb
-        self.bbias = torch.where(aid, self.bbias + kb * ((z_meas - h) - self.bbias), self.bbias)
-        self.bbias_var = torch.where(aid, (1 - kb) * self.bbias_var, self.bbias_var)
-        self._fuse_z(y, (1.0, 0.0, 0.0), R + self.bbias_var,
-                     torch.ones_like(aid), gate_sd=cfg.baro_gate_sd)
+        y = (z_meas - self.bb) - self.p_d[:, 2]  # with the bias as it stood, as EKF2 does
+        # The bias estimator runs only while the barometer is not the reference.
+        self._bias_fuse("bb", z_meas - self.p_d[:, 2], R, self.ref_range)
+        self._fuse_z(y, (1.0, 0.0, 0.0), R + self.bb_var,
+                     torch.ones_like(self.ref_range), gate_sd=cfg.baro_gate_sd)
+
+    def _ev_height(self, z_fix: torch.Tensor, ok: torch.Tensor) -> None:
+        """The vision height as EKF2 v1.17 aids with it (``ev_height_control.cpp``): never the
+        reference here, so always through its bias estimator, at ``EKF2_EVP_NOISE``."""
+        cfg = self.cfg
+        R = max(cfg.pos_noise_m ** 2, 1e-4)
+        y = (z_fix - self.eb) - self.p_d[:, 2]
+        self._bias_fuse("eb", z_fix - self.p_d[:, 2], R, ok)
+        self._fuse_z(y, (1.0, 0.0, 0.0), R + self.eb_var, ok, gate_sd=cfg.gate_sd)
 
     def _range_terrain(self, range_height: torch.Tensor) -> None:
         """The downward rangefinder as EKF2 v1.17 fuses it (``range_height_control.cpp``,
@@ -482,17 +561,23 @@ class TorchFusion:
         scale = torch.where(on, 1.0, 0.7)
         stable = torch.where(on, ratio < 1.0, ratio < 0.01)
         suitable = (hagl < scale * cfg.range_aid_hmax_m) & stable & (
-            speed < scale * cfg.range_aid_vmax_mps)
+            speed <= scale * cfg.range_aid_vmax_mps)  # !longerThan, as EKF2
         aid = self.rng_terr | self.rng_hgt
         do_cond = aid & suitable & (ctrl == 1)
         do_aid = aid & (ctrl == 2)
         self.rng_hgt = self.rng_hgt & ~(v & on & ~(do_cond | do_aid))
         start = v & ~on & (do_cond | do_aid)
-        reset = start & (rejected | (ref_param & ~do_cond))  # HGT_REF range, always: reset
+        # HGT_REF range, always on: the height is reset to the range and the floor becomes
+        # the datum (terrain 0, the height uncorrelated); otherwise the floor is reset to the
+        # range only when the range was rejected.
+        ref_reset = start & ref_param & ~do_cond
+        reset = start & rejected & ~ref_reset
         self.rng_hgt = self.rng_hgt | start
         if ref_param:
             self.rng_terr = self.rng_terr & ~start
         self._reset_terrain(reset, m, var)
+        self._range_datum(ref_reset, m, var)
+        reset = reset | ref_reset
         self.ref_range = torch.where(v, self.rng_hgt & (do_cond | ref_param), self.ref_range)
         active = v & (self.rng_hgt | self.rng_terr)
         fused = self._fuse_z(y, (1.0, 0.0, -1.0), var, active & self.kc_ok & ~rejected & ~reset,
@@ -596,9 +681,10 @@ class TorchFusion:
             q_t = 0.01 * dt * (cfg.terrain_noise_mps ** 2 + cfg.terrain_grad ** 2 * (
                 self.v_d[:, 0] ** 2 + self.v_d[:, 1] ** 2))
             self.P33 = torch.where(self.ref_range, self.P33, self.P33 + q_t)
-            self.bbias_var = torch.where(self.ref_range,
-                                         self.bbias_var + cfg.baro_bias_nsd ** 2 * dt,
-                                         self.bbias_var)
+            self._bias_predict("bb", cfg.baro_fuse_noise_m ** 2, self.ref_range)
+            if cfg.ev_height:
+                self._bias_predict("eb", max(cfg.pos_noise_m ** 2, 1e-4),
+                                   torch.ones_like(self.ref_range))
         self.clock += dt
         if cfg.resets:
             self.no_fix_s = torch.where(fresh, torch.zeros_like(self.no_fix_s), self.no_fix_s + dt)
@@ -665,6 +751,11 @@ class TorchFusion:
             if cfg.terrain and cfg.ev_vz:  # EKF2_EV_CTRL bit 2: the vision's vertical velocity
                 self._fuse_z(fix_vel[:, 2] - self.v_d[:, 2], (0.0, 1.0, 0.0),
                              cfg.vel_noise_mps ** 2, ok[:, 0], gate_sd=cfg.gate_sd)
+            if cfg.terrain and cfg.ev_height:
+                if cfg.resets:  # a restarted fix: the bias takes the jump, not the height
+                    st = start[:, 0]
+                    self.eb = torch.where(st, fix_pos[:, 2] - self.p_d[:, 2], self.eb)
+                self._ev_height(fix_pos[:, 2], ok[:, 0])
             if cfg.resets:
                 fused = torch.stack([fused_p[:, 0], fused_p[:, 2], fused_v[:, 0]], dim=1)
                 self.since_fuse = torch.where(fused, torch.zeros_like(self.since_fuse),
