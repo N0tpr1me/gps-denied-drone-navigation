@@ -384,8 +384,8 @@ int main()
 
 		// Dust: two short returns that agree are a surface change too. The input holds (it
 		// used to back off by the gap) and the wall behind is the surface remembered.
-		CHECK(!read(0.6f, 0.f));
-		CHECK(read(0.62f, 0.f) && near(err, 0.f, 0.03f) && near(ref.surfaceOffset(), -0.9f, 0.03f));
+		CHECK(!read(0.4f, 0.f));
+		CHECK(read(0.42f, 0.f) && near(err, 0.f, 0.03f) && near(ref.surfaceOffset(), -1.1f, 0.03f));
 		CHECK(!read(1.5f, 0.f));
 		CHECK(read(1.5f, 0.f) && near(err, 0.f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
 
@@ -416,22 +416,24 @@ int main()
 		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f));
 		CHECK(!read(3.41f, -0.1f, 1000000));
 		CHECK(read(3.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 0.09f, 1e-3f));
-		// The other way, shorter after a gap, it is a move even where it lands on the face:
-		// a move toward the wall must never pass for a switch of surface.
+		// The other way, shorter after a gap onto the face: a switch as well.
 		CHECK(!read(1.41f, -0.1f, 1000000));
-		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 2.09f, 1e-3f));
+		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f) && near(err, 0.09f, 1e-3f));
+		// Shorter after a gap and on no surface remembered: a move, on the sensor's word.
+		CHECK(!read(1.1f, -0.1f, 1000000));
+		CHECK(read(1.1f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f) && near(err, 0.4f, 1e-3f));
 		ref.engage();  // start clean for the next part
-		CHECK(read(1.41f, 0.f) && near(ref.reference(), 1.41f) && near(ref.surfaceOffset(), 0.f));
+		CHECK(read(1.1f, 0.f) && near(ref.reference(), 1.1f) && near(ref.surfaceOffset(), 0.f));
 
 		// No estimate (not finite): a quick step is a surface change; after a gap shorter
 		// steps still pass as moves, longer ones never.
-		CHECK(!read(3.41f, NAN));
-		CHECK(read(3.41f, NAN) && near(err, 0.f, 1e-3f));
-		CHECK(!read(1.41f, NAN));
-		CHECK(read(1.41f, NAN) && near(err, 0.f, 1e-3f));
-		CHECK(!read(0.9f, NAN, 1000000));
-		CHECK(read(0.9f, NAN) && near(err, 0.51f, 1e-3f));
-		for (int i = 0; i < 5; i++) { CHECK(!read(1.6f, NAN, i == 0 ? 1000000 : 0)); }
+		CHECK(!read(3.1f, NAN));
+		CHECK(read(3.1f, NAN) && near(err, 0.f, 1e-3f));
+		CHECK(!read(1.1f, NAN));
+		CHECK(read(1.1f, NAN) && near(err, 0.f, 1e-3f));
+		CHECK(!read(0.6f, NAN, 1000000));
+		CHECK(read(0.6f, NAN) && near(err, 0.5f, 1e-3f));
+		for (int i = 0; i < 5; i++) { CHECK(!read(1.3f, NAN, i == 0 ? 1000000 : 0)); }
 
 		// Gate off: every reading is used, as before.
 		RangeReference open{};

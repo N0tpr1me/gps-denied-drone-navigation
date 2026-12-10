@@ -587,16 +587,16 @@ class StructureHoldEnv:
         memory = rc.surface_memory
         if memory:
             # RangeReference::step (WallGuard.hpp): a quick step the estimate did not see is
-            # a surface change; after a gap a step is a move, shorter on the sensor's word,
-            # longer with the estimate's or onto the remembered surface. NaN compares false.
+            # a surface change; after a gap one onto the remembered surface is a switch, any
+            # other a move, shorter on the sensor's word, longer with the estimate's.
+            # NaN compares false.
             along = self.to_latched(self.estimate_pos) @ self.wall_normal
             jump = wall - self.range_accepted
             moved = along - self.range_along
             seen = (jump + moved).abs() <= gate
             quick = self.range_pending_gap <= RANGE_SURFACE_GAP_S
             fresh = self.range_fresh
-            other = ((jump > 0) & ((jump + moved - (self.range_alt - self.range_off)).abs()
-                                   <= gate))
+            other = (jump + moved - (self.range_alt - self.range_off)).abs() <= gate
             surf = step & ~fresh & quick & ~seen
             switch_gap = step & ~fresh & ~quick & ~seen & other
             refuse = step & ~fresh & ~quick & ~seen & ~other & (jump > 0)

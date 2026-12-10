@@ -305,8 +305,9 @@ class RangeSensor:
     and that the estimate did not see is the beam hitting something else (the glass, or
     what is behind it): the input stays usable, the jump goes into a surface offset, and the
     surface left behind is remembered so that flicker between two surfaces adds no error. A
-    step after a gap is a move: shorter on the sensor's word, longer with the estimate's or
-    where the estimate puts the remembered surface (``RangeReference``, WallGuard.hpp).
+    step after a gap that lands where the estimate puts the remembered surface is a switch
+    to it; any other is a move: shorter on the sensor's word, longer with the estimate's
+    (``RangeReference``, WallGuard.hpp).
 
     ``latch_reference`` takes the input's reference the way the module does: the hold
     point's wall distance as the first accepted reading after an engage measures it (the

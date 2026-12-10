@@ -673,7 +673,7 @@ def test_range_surface_memory_follows_the_module():
         assert not read(1.93, 0.1) and read(1.93, 0.1) and abs(err() - 0.07) < 1e-3
     assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
     # dust: two short returns that agree are a surface change too, and the wall behind
-    assert not read(-0.9) and read(-0.88) and abs(err()) < 0.03
+    assert not read(-1.1) and read(-1.08) and abs(err()) < 0.03
     assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
     # a quick step the estimate saw is a move
     assert not read(-0.3, 0.3) and read(-0.3, 0.3) and abs(err() - 0.3) < 1e-3
@@ -685,6 +685,11 @@ def test_range_surface_memory_follows_the_module():
     # longer after a gap that nothing explains: not used until the readings come back
     assert not read(0.9, -0.6, gap=1.0) and not any(read(0.9, -0.6) for _ in range(4))
     assert read(-0.09, -0.6)
+    # through the glass, a dropout, the face: after a gap, onto the remembered surface is
+    # a switch either way
+    assert not read(1.9, -0.6) and read(1.9, -0.6) and abs(err() - 0.1) < 0.02
+    assert not read(-0.1, -0.6, gap=1.0) and read(-0.1, -0.6) and abs(err() - 0.1) < 0.02
+    assert not read(1.9, -0.6, gap=1.0) and read(1.9, -0.6) and abs(err() - 0.1) < 0.02
 
     # switched off, it is the check of 2026-11-26: a long reading is never used
     old = StructureHoldEnv(still_air(range=dataclasses.replace(rc, surface_memory=False)),

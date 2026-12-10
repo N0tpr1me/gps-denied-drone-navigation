@@ -277,16 +277,23 @@ private:
  *   remembered. Short returns off dust are surface changes too: the vehicle holds, rather
  *   than backing off as it did before 2026-12-10 (the wall guard, which only ever moves
  *   the point away from the wall, still takes them on its own gate).
- * - A **move**: a step after a gap in the readings (a dropout), or one the estimate's own
- *   motion along the normal explains within the gate. A step to a shorter distance is
- *   taken on the sensor's word: it moves the vehicle away from the wall, and it is the case
- *   the input exists for (the estimate jumped and the vehicle followed it in while the
- *   sensor was out), even where it lands on the other surface remembered. A step to a longer
- *   distance after a gap needs the estimate's word, or must land where the estimate puts
- *   the other surface remembered (the beam went through the glass while the sensor was
- *   out); otherwise the input stays unusable, and the
- *   policy flies on the estimate as without a rangefinder, until the readings come back to
- *   within the gate of the last accepted distance.
+ * - After a gap in the readings (a dropout), a step that lands where the estimate puts the
+ *   other surface remembered is a **switch** to it: the beam went through the glass, or
+ *   came back to the face, while the sensor was out. In the mock, where the rangefinder
+ *   drops out about once a hold, taking these as moves left v24 backing off by the extra
+ *   distance in 2 % of the holds on glass.
+ * - Otherwise a **move**: a step after a gap, or one the estimate's own motion along the
+ *   normal explains within the gate. A step to a shorter distance is taken on the sensor's
+ *   word: it moves the vehicle away from the wall, and it is the case the input exists for
+ *   (the estimate jumped and the vehicle followed it in while the sensor was out). A step
+ *   to a longer distance after a gap needs the estimate's word; otherwise the input stays
+ *   unusable, and the policy flies on the estimate as without a rangefinder, until the
+ *   readings come back to within the gate of the last accepted distance.
+ *
+ * What the switch after a gap gives up: a move toward the wall during a dropout that the
+ * estimate did not see, and that happens to land within the gate of the remembered surface,
+ * is taken for the beam coming back to it. The input then holds the vehicle that much nearer
+ * the wall, as v22 (no range input) would; the wall guard still keeps SH_WALL_MIN.
  *
  * ``along_m`` is the estimated position along the wall normal (toward the wall, any
  * origin); not finite, a step after a gap to a longer distance is never accepted. Gradual
@@ -396,9 +403,8 @@ private:
 		const float moved = along_m - _accepted_along_m;  // toward the wall; NaN without an estimate
 		const bool seen = std::fabs(jump + moved) <= _gate_m;  // the estimate went as far: false on NaN
 		const bool quick = _pending_us > _accepted_us && _pending_us - _accepted_us <= RANGE_SURFACE_GAP_US;
-		// After a gap, longer, and where the estimate puts the surface remembered. Never a
-		// shorter one: a move toward the wall must not pass for a switch of surface.
-		const bool other = jump > 0.f && _have_alt && std::fabs(jump + moved - (_alt_m - _off_m)) <= _gate_m;
+		// After a gap: lands where the estimate puts the surface remembered.
+		const bool other = _have_alt && std::fabs(jump + moved - (_alt_m - _off_m)) <= _gate_m;
 
 		if (quick && !seen) {  // the beam hit something else
 			const float off = _off_m + jump;
