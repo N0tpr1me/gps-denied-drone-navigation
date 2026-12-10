@@ -1,0 +1,145 @@
+# Height from a downward rangefinder on ground that is not level (docs/height-from-range.md):
+# every EKF2 v1.17 height set-up a drone maker can choose (EKF2_HGT_REF barometer or range,
+# EKF2_RNG_CTRL off, conditional or always, the vision height aiding or not; envs/estimate/
+# ekf.py ``range_ctrl``, ``ev_height``; set-up codes in docs/height-from-range.md), against
+# the four things that break one or the other: pressure steps on the barometer (doors), things
+# passing under the drone (a box), a 5 m surface pass over sloping ground, and that pass with
+# the doors. v22 (released for drones without a forward rangefinder), v24 (released) and the
+# cascaded PD yardstick on the same episodes, the benchmark drone as Gazebo flies it. Mock
+# numbers against the PD, not Gazebo against tuned PX4; no cell is a gate.
+#   python -m training.launch --config eval/configs/height_from_range.yaml --smoke --device cpu
+#   python -m training.launch --config eval/configs/height_from_range.yaml --device cpu \
+#       --set "params.only=[...]"   # one part; the three parts in docs/height-from-range.md
+#   python -m eval.environment_factors collect runs/<a> runs/<b> ... --out runs/height.md
+name: height_from_range
+entrypoint: eval.environment_factors
+seed: 7501  # unused: the seeds are params.seeds
+expected_hours: 0.9  # ONE part (params.only, about eleven cells): 3 controllers x 512 episodes a cell
+gpus: 1
+params:
+  controllers:
+    - name: v22
+      policy: training/policies/structure_hold_v22.onnx  # fallback without a forward rangefinder
+    - name: v24
+      policy: training/policies/structure_hold_v24.onnx  # released
+  gate_controller: v24
+  reference: nominal
+  seeds: [7511, 7512]  # outside the Gate 1 held-out block (9000-9999)
+  num_envs: 256
+  bootstrap: 1000
+  base_env:
+    airframe: gz_x500_sitl  # the benchmark drone as Gazebo flies it, barometer height
+    episode_length_s: 20.0
+    hold_distance: [1.0, 2.0]
+    contact_radius_m: 0.40  # the x500's props
+    # A forward rangefinder on every episode, as noisy as v24 trained on. It has its own
+    # generators, so v22 and the PD (which do not read it) fly the episodes they would without.
+    range: {present_prob: 1.0, rate_hz: 20.0, noise_std_m: 0.01, noise_frac: 0.005,
+            scale_error: [-0.02, 0.02], outlier_prob: 0.01, dropout_rate_hz: 0.05,
+            dropout_s: [0.2, 2.0], latch_reference: true}
+    # latch_reference: the input's reference latched from the reading at engage, as the module
+    # does (RangeReference), not the true standoff: the two differ when the beam is through
+    # glass at the engage. Since 2026-11-26; the rows logged before it are without.
+    # The standard estimate corruption (eval rates), stated in full so a later change of a
+    # default cannot silently move these rows.
+    estimate:
+      delay_min_s: 0.05
+      delay_max_s: 0.15
+      pos_noise_std_m: 0.02
+      vel_noise_std_mps: 0.05
+      bias_walk_std_m_per_sqrt_s: 0.01
+      bias_max_m: 0.3
+      jump_rate_hz: 0.02
+      jump_min_m: 0.1
+      jump_max_m: 2.0
+      jump_decay_s: 5.0
+      dropout_rate_hz: 0.02
+      dropout_min_s: 0.2
+      dropout_max_s: 3.0
+      dropout_mode: dead_reckon
+      dropout_accel_bias_mps2: 0.3
+    disturbance:
+      num_gusts: 2
+      gust_start: [2.0, 16.0]  # both gusts inside the 20 s episode
+      gust_duration: [0.5, 3.0]
+      gust_speed: [2.0, 5.0]
+      turb_sigma: [0.0, 1.5]
+      mean_speed: [0.0, 8.0]
+  cells:
+    - {name: nominal, group: reference, label: "level ground, barometer height, the mock's fitted model (the benchmark so far)"}
+    - {name: quiet_E0, group: quiet, label: "level ground, barometer, vision height aiding (EKF2_HGT_REF 0, EV_CTRL 7, no range; the benchmark as EKF2 fuses it)",
+       env: {fusion: {range_ctrl: 0, ev_height: true}}}
+    - {name: quiet_B0, group: quiet, label: "level ground, barometer, no vision height (HGT_REF 0, EV_CTRL 5, no range)",
+       env: {fusion: {range_ctrl: 0}}}
+    - {name: quiet_P1, group: quiet, label: "level ground, PX4's default with a downward range: barometer, range the height when slow and low (HGT_REF 0, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {range_ctrl: 1, ev_height: true}}}
+    - {name: quiet_C1, group: quiet, label: "level ground, range the height when slow and low, else barometer (HGT_REF 2, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true}}}
+    - {name: quiet_R2, group: quiet, label: "level ground, range the height always (HGT_REF 2, RNG_CTRL 2, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true}}}
+    - {name: quiet_R2n, group: quiet, label: "level ground, range the height always, no vision height (HGT_REF 2, RNG_CTRL 2, EV_CTRL 5)",
+       env: {fusion: {height_source: range, range_ctrl: 2}}}
+    - {name: doors_B, group: doors, label: "pressure steps 0.2-1 m one per 20 s, barometer, the mock's fitted model (the benchmark so far)",
+       env: {fusion: {baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_E0, group: doors, label: "pressure steps 0.2-1 m one per 20 s, barometer, vision height aiding (EKF2_HGT_REF 0, EV_CTRL 7, no range; the benchmark as EKF2 fuses it)",
+       env: {fusion: {range_ctrl: 0, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_B0, group: doors, label: "pressure steps 0.2-1 m one per 20 s, barometer, no vision height (HGT_REF 0, EV_CTRL 5, no range)",
+       env: {fusion: {range_ctrl: 0, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_L, group: doors, label: "pressure steps 0.2-1 m one per 20 s, downward range as the height, older model (PR #185)",
+       env: {fusion: {height_source: range, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_P1, group: doors, label: "pressure steps 0.2-1 m one per 20 s, PX4's default with a downward range: barometer, range the height when slow and low (HGT_REF 0, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_C1, group: doors, label: "pressure steps 0.2-1 m one per 20 s, range the height when slow and low, else barometer (HGT_REF 2, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_R2, group: doors, label: "pressure steps 0.2-1 m one per 20 s, range the height always (HGT_REF 2, RNG_CTRL 2, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: doors_R2n, group: doors, label: "pressure steps 0.2-1 m one per 20 s, range the height always, no vision height (HGT_REF 2, RNG_CTRL 2, EV_CTRL 5)",
+       env: {fusion: {height_source: range, range_ctrl: 2, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}}}
+    - {name: box_L, group: box, label: "0.3-1 m things under the drone 1-4 s, one per 10 s, downward range as the height, older model (PR #185)",
+       env: {fusion: {height_source: range}, floor: {box_rate_hz: 0.1, box_height_m: [0.3, 1.0], box_dwell_s: [1.0, 4.0]}}}
+    - {name: box_P1, group: box, label: "0.3-1 m things under the drone 1-4 s, one per 10 s, PX4's default with a downward range: barometer, range the height when slow and low (HGT_REF 0, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {range_ctrl: 1, ev_height: true}, floor: {box_rate_hz: 0.1, box_height_m: [0.3, 1.0], box_dwell_s: [1.0, 4.0]}}}
+    - {name: box_C1, group: box, label: "0.3-1 m things under the drone 1-4 s, one per 10 s, range the height when slow and low, else barometer (HGT_REF 2, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true}, floor: {box_rate_hz: 0.1, box_height_m: [0.3, 1.0], box_dwell_s: [1.0, 4.0]}}}
+    - {name: box_R2, group: box, label: "0.3-1 m things under the drone 1-4 s, one per 10 s, range the height always (HGT_REF 2, RNG_CTRL 2, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true}, floor: {box_rate_hz: 0.1, box_height_m: [0.3, 1.0], box_dwell_s: [1.0, 4.0]}}}
+    - {name: box_R2n, group: box, label: "0.3-1 m things under the drone 1-4 s, one per 10 s, range the height always, no vision height (HGT_REF 2, RNG_CTRL 2, EV_CTRL 5)",
+       env: {fusion: {height_source: range, range_ctrl: 2}, floor: {box_rate_hz: 0.1, box_height_m: [0.3, 1.0], box_dwell_s: [1.0, 4.0]}}}
+    - {name: pass_B, group: pass, label: "5 m pass along the wall, level ground, barometer, the mock's fitted model (the benchmark so far)",
+       env: {episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}}}
+    - {name: pass_E0, group: pass, label: "5 m pass along the wall, level ground, barometer, vision height aiding (EKF2_HGT_REF 0, EV_CTRL 7, no range; the benchmark as EKF2 fuses it)",
+       env: {fusion: {range_ctrl: 0, ev_height: true}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}}}
+    - {name: slope_L, group: slope, label: "5 m pass over ground sloping 5-15 deg, downward range as the height, older model (PR #185)",
+       env: {fusion: {height_source: range}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slope_P1, group: slope, label: "5 m pass over ground sloping 5-15 deg, PX4's default with a downward range: barometer, range the height when slow and low (HGT_REF 0, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {range_ctrl: 1, ev_height: true}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slope_C1, group: slope, label: "5 m pass over ground sloping 5-15 deg, range the height when slow and low, else barometer (HGT_REF 2, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slope_R2, group: slope, label: "5 m pass over ground sloping 5-15 deg, range the height always (HGT_REF 2, RNG_CTRL 2, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slope_R2n, group: slope, label: "5 m pass over ground sloping 5-15 deg, range the height always, no vision height (HGT_REF 2, RNG_CTRL 2, EV_CTRL 5)",
+       env: {fusion: {height_source: range, range_ctrl: 2}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_B, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, barometer, the mock's fitted model (the benchmark so far)",
+       env: {fusion: {baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_E0, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, barometer, vision height aiding (EKF2_HGT_REF 0, EV_CTRL 7, no range; the benchmark as EKF2 fuses it)",
+       env: {fusion: {range_ctrl: 0, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_L, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, downward range as the height, older model (PR #185)",
+       env: {fusion: {height_source: range, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_P1, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, PX4's default with a downward range: barometer, range the height when slow and low (HGT_REF 0, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_C1, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, range the height when slow and low, else barometer (HGT_REF 2, RNG_CTRL 1, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 1, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_R2, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, range the height always (HGT_REF 2, RNG_CTRL 2, EV_CTRL 7)",
+       env: {fusion: {height_source: range, range_ctrl: 2, ev_height: true, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+    - {name: slopedoors_R2n, group: slopedoors, label: "5 m pass over a 5-15 deg slope with pressure steps, range the height always, no vision height (HGT_REF 2, RNG_CTRL 2, EV_CTRL 5)",
+       env: {fusion: {height_source: range, range_ctrl: 2, baro_step_rate_hz: 0.05, baro_step_m: [0.2, 1.0], baro_step_tau_s: 1.0}, episode_length_s: 25.0, surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: [0.2, 1.0]}, floor: {slope_deg: [5.0, 15.0]}}}
+smoke:
+  num_envs: 6
+  bootstrap: 50
+  seeds: [7511]
+  only: [doors_R2, slope_R2]
+  base_env:
+    airframe: gz_x500_sitl
+    episode_length_s: 3.0
+    contact_radius_m: 0.40
+    range: {present_prob: 1.0}

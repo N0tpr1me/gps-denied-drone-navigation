@@ -86,6 +86,7 @@ from envs.ambient import nearness, sag_gain, sample_ambient, surface_gain
 from envs.disturbance import sample_params
 from envs.disturbance import torch_adapter as wind
 from envs.estimate.ekf import TorchFusion
+from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor, TorchHeadingError
 from envs.sims import QuadState, RatePid, make_sim
 from envs.sims.torch_quad import (
@@ -170,6 +171,8 @@ class StructureHoldEnv:
         # EKF2-like fusion of the corrupted fix with the IMU (cfg.fusion, off by default).
         self.fusion = (TorchFusion(cfg.fusion, n, cfg.dt, seed, dev, dt) if cfg.fusion.enabled
                        else None)
+        # The floor under the downward rangefinder (cfg.floor, off by default).
+        self.floor = TorchFloor(cfg.floor, n, seed, dev, dt) if cfg.floor.active else None
         # Heading error (cfg.heading_error, off by default): the estimator's yaw minus the true
         # yaw, and its value at the last engage, where the module latched its structure frame.
         self.heading_err = (TorchHeadingError(cfg.heading_error, n, cfg.dt, seed, dev, dt)
@@ -426,6 +429,8 @@ class StructureHoldEnv:
         self.estimator.reset(self.sim.state.pos, self.sim.state.vel, env_ids)
         if self.fusion is not None:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
+        if self.floor is not None:  # the slope pivots under the hold point
+            self.floor.reset(env_ids, self.hold_point[env_ids])
         if self.heading_err is not None:
             self.heading_err.reset(env_ids)
             self.heading_latch[env_ids] = self.heading_err.delta[env_ids]
@@ -742,11 +747,15 @@ class StructureHoldEnv:
         return torch.nan_to_num(f)
 
     def _down_range(self, state: QuadState) -> torch.Tensor:
-        """The downward rangefinder's height above the ground (``fusion.height_source``
-        range), (N,): the slant along body -z times the tilt's cosine, which over the flat
-        ground is the height itself; NaN past 45 deg of tilt, where EKF2 stops using it."""
+        """The downward rangefinder's height above the ground (``fusion.range``), (N,): the
+        slant along body -z times the tilt's cosine, which over the flat ground is the height
+        itself, less the floor's rise under the drone (``cfg.floor``: a slope, a box; taken
+        straight below, which for a few degrees of tilt and slope is near enough); NaN past
+        45 deg of tilt, where EKF2 stops using it."""
         cos = body_z_world(state.quat)[:, 2]
         h = torch.nan_to_num(state.pos[:, 2], nan=-1.0)
+        if self.floor is not None:
+            h = h - self.floor.rise(torch.nan_to_num(state.pos))
         ok = (cos > 0.7071) & (h > 0)
         return torch.where(ok, h, torch.full_like(h, float("nan")))
 
@@ -860,6 +869,8 @@ class StructureHoldEnv:
                                 torch.zeros_like(vel_before))
             baro = (self._baro_wind(state) if cfg.ambient.baro_wind and cfg.fusion.baro
                     else None)
+            if self.floor is not None:
+                self.floor.step(cfg.dt)
             rng = self._down_range(state) if cfg.fusion.range else None
             self.estimate_pos, self.estimate_vel = self.fusion.step(
                 accel, est.pos, est.vel, ~est.stale, true_pos=state.pos, baro_offset=baro,

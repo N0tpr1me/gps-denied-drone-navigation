@@ -11,6 +11,7 @@ from envs.ambient import AmbientConfig
 from envs.disturbance import DisturbanceConfig
 from envs.estimate import EstimateCorruptionConfig
 from envs.estimate.ekf import FusionConfig
+from envs.estimate.floor import FloorConfig
 from envs.estimate.heading import HeadingErrorConfig
 from envs.sims import QuadParams, RatePidGains
 from envs.structure_hold.airframes import airframe_config
@@ -552,6 +553,9 @@ class StructureHoldConfig:
     surface_pass: SurfacePass = field(default_factory=SurfacePass)
     vision_offset_down_m: float = 0.0
     fusion: FusionConfig = field(default_factory=FusionConfig)
+    # What the downward rangefinder sees under the drone: a sloped ground, things on it
+    # (envs/estimate/floor.py, docs/height-from-range.md). Off by default.
+    floor: FloorConfig = field(default_factory=FloorConfig)
     # The estimator's heading off the true one (a compass near steel; envs/estimate/heading.py,
     # docs/heading-error.md). Off by default.
     heading_error: HeadingErrorConfig = field(default_factory=HeadingErrorConfig)
@@ -614,6 +618,7 @@ class StructureHoldConfig:
             "range": RangeSensor.from_dict,
             "surface_pass": SurfacePass.from_dict,
             "fusion": FusionConfig.from_dict,
+            "floor": FloorConfig.from_dict,
             "heading_error": HeadingErrorConfig.from_dict,
             "ambient": AmbientConfig.from_dict,
         }

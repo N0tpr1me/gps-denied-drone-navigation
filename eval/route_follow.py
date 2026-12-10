@@ -158,7 +158,16 @@ def run(cfg: dict[str, Any], device: str, writer: RunWriter) -> dict[str, Any]:
         policy = {name: partial(make, path) for name, path in paths.items()}
     headline_out: dict[str, Any] = {}
     lines = []
+    # params.only runs some of the sets (one part of a long config on one core); each set
+    # keeps the seed of its place in the full list, so the parts join into the whole.
+    only = p.get("only")
+    if only:
+        unknown = set(only) - {s["name"] for s in p["sets"]}
+        if unknown:
+            raise ValueError(f"params.only names no set: {sorted(unknown)}")
     for i, s in enumerate(p["sets"]):
+        if only and s["name"] not in only:
+            continue
         env_cfg = RouteFollowConfig.from_dict(merge(p.get("env") or {}, s.get("env")))
         res = compare(env_cfg, policy, num_envs=int(p["num_envs"]),
                       episodes=int(p.get("episodes", 1)), seed=seed + i, device=device,
