@@ -315,6 +315,7 @@ private:
 	structure_hold::WallGuard _wall_guard{};
 	structure_hold::WallGuardOutput _wall_out{};
 	structure_hold::RangeReference _range_ref{};  // the wall-range input's reference
+	structure_hold::RangeReference _hover_surface{};  // the surfaces the range hover sees
 
 	// Keep-out from PX4's collision-prevention data (KeepOut.hpp): the newest
 	// obstacle_distance scan, and per distance_sensor instance the newest reading of a

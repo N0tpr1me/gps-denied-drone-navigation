@@ -8,6 +8,7 @@
 // controller exists for: the vehicle stays off the wall and settles back to the reference.
 
 #include "RangeHover.hpp"
+#include "WallGuard.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -68,8 +69,72 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 	return r;
 }
 
+/**
+ * The same point mass, calm, with the beam through glass for half of every second (2 m too
+ * far, ``through_from_s`` on). ``tracked``: the readings go through RangeReference with no
+ * estimate, as the module's range hover does since 2026-12-10; otherwise raw.
+ */
+static FlightResult flyGlass(bool tracked, float through_from_s)
+{
+	RangeHover h;
+	RangeReference surface{};
+	surface.setSpikeGate(0.25f);
+	const float dt = 0.01f;
+	float wall = 1.f, v = 0.f, a_lag = 0.f, held = NAN;
+	uint64_t t_us = 1000000, last_reading_us = 0;
+	FlightResult r{wall, wall, wall};
+
+	for (int i = 0; i < 3000; i++) {  // 30 s
+		const float t = static_cast<float>(i) * dt;
+		t_us += 10000;
+
+		if (t_us - last_reading_us >= 50000) {  // 20 Hz rangefinder
+			last_reading_us = t_us;
+			const bool through = t >= through_from_s && std::fmod(t - through_from_s, 1.f) < 0.5f;
+			held = wall + (through ? 2.f : 0.f);
+
+			if (tracked) {
+				WallGuardOutput w{};
+				w.range_ok = true;
+				w.wall_m = held;
+				w.clearance_m = held;
+				surface.update(w, last_reading_us, NAN);
+				float unused = 0.f;
+				held = surface.error(w, unused) ? held - surface.surfaceOffset() : NAN;
+			}
+
+			if (i == 0) { h.start(held, 0.7f, 0.f, 0.f); }
+		}
+
+		const float a_cmd = h.step(held, last_reading_us, dt);
+		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
+		v += (a_lag - 0.35f * v) * dt;
+		wall -= v * dt;
+		r.min_wall_m = std::fmin(r.min_wall_m, wall);
+		r.max_wall_m = std::fmax(r.max_wall_m, wall);
+	}
+
+	r.final_wall_m = wall;
+	return r;
+}
+
 int main()
 {
+	// Glass (a wet face, water): the beam reads 2 m too far half of the time. Raw, the range
+	// hover closes the gap into the wall; through the surface memory it holds its 1 m, from
+	// the face or from what is behind it at the start.
+	{
+		const FlightResult raw = flyGlass(false, 1.f);
+		CHECK(raw.min_wall_m < 0.4f);  // the hazard: it reached the wall (prop radius 0.4 m)
+		const FlightResult face = flyGlass(true, 1.f);
+		CHECK(face.min_wall_m > 0.9f && face.max_wall_m < 1.1f);
+		const FlightResult behind = flyGlass(true, 0.f);  // started with the beam through
+		CHECK(behind.min_wall_m > 0.9f && behind.max_wall_m < 1.1f);
+		std::printf("glass: raw closest %.2f m; tracked %.2f to %.2f m, started behind %.2f to %.2f m\n",
+			    (double)raw.min_wall_m, (double)face.min_wall_m, (double)face.max_wall_m,
+			    (double)behind.min_wall_m, (double)behind.max_wall_m);
+	}
+
 	// Reference: the distance at the start, never under the minimum standoff.
 	{
 		RangeHover h;

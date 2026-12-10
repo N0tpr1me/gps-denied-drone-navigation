@@ -97,6 +97,8 @@ class Bridge:
         self.lock = threading.Lock()
         self.sent = self.dropped = self.received = 0
         self.rangefinder = self.profile.rangefinder
+        self.glass = (None if self.profile.glass is None or self.rangefinder is None
+                      else self.profile.glass.face(self.profile.seed))
         self.vision_yaw = self.profile.vision_yaw
         self.quat_enu_flu = (1.0, 0.0, 0.0, 0.0)  # Gazebo's latest true attitude
         self.ranges_sent = 0
@@ -113,6 +115,10 @@ class Bridge:
             print(f"bridge: forward rangefinder at {self.rangefinder.rate_hz:.0f} Hz against "
                   f"the wall at {self.rangefinder.wall_point}, normal "
                   f"{self.rangefinder.normal_toward}", flush=True)
+        if self.glass is not None:
+            print(f"bridge: the rangefinder faces glass: {self.glass.extra_m:.2f} m too far "
+                  f"{self.glass.frac:.0%} of the time, stretches of "
+                  f"{self.glass.glass.dwell_s:.1f} s", flush=True)
         if self.vision_yaw is not None:
             v = self.vision_yaw
             print(f"bridge: vision yaw sent, heading off by {v.offset_deg:+.1f} deg, drifting "
@@ -242,6 +248,8 @@ class Bridge:
         q = pose.orientation
         r = self.rangefinder.range_m((pose.position.x, pose.position.y, pose.position.z),
                                      (q.w, q.x, q.y, q.z))
+        if self.glass is not None:  # through the glass: what is behind answers (glass.py)
+            r = self.glass.reading(r, t, self.rangefinder.max_m)
         # A degrade fault (dust, fog) spoils the range too; before the anchor nothing applies.
         r = self.bridge.field_faults.range_reading(r, self.rangefinder.min_m,
                                                   self.bridge.t_rel(t))

@@ -314,6 +314,14 @@ public:
 		_have_alt = false;
 	}
 
+	/** Forget every reading, as for a new sensor: the next one is accepted and latched. */
+	void reset()
+	{
+		const float gate = _gate_m;
+		*this = RangeReference{};
+		_gate_m = gate;
+	}
+
 	/**
 	 * One tick, after WallGuard::apply; ``sample_us`` is the reading's own timestamp and
 	 * ``along_m`` the estimated position along the wall normal (pos . n).

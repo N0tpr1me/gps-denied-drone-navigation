@@ -1,0 +1,12 @@
+# vio_at_engage with the forward rangefinder facing glass, a mirror-like or wet face, or water
+# (glass.py; the mock's environmental-factors cell range_glass): each flight's beam reads 0.5
+# to 3 m too far for 20 to 80 % of the time, in stretches of 0.5 s on average, from take-off
+# on, so some engages latch the face and some what is behind it. Fly with
+# ``run_gazebo --rangefinder`` (without it there is no rangefinder to spoil). Stock PX4 does
+# not read a forward rangefinder: its yardstick is vio_at_hover (docs/wall-range.md).
+name: glass_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+glass: {extra_m: [0.5, 3.0], frac: [0.2, 0.8], dwell_s: 0.5}
