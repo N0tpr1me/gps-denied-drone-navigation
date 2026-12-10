@@ -62,6 +62,7 @@ from envs.ambient import nearness, sag_gain, sample_ambient, surface_gain
 from envs.disturbance import sample_params
 from envs.disturbance import torch_adapter as wind
 from envs.estimate.ekf import TorchFusion
+from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor
 from envs.route_follow.config import RANGE_DIRS, RouteFollowConfig
 from envs.route_follow.geometry import RouteGeometry
@@ -124,6 +125,8 @@ class RouteFollowEnv:
         self.estimator = TorchEstimateCorruptor(cfg.estimate, n, cfg.dt, seed, dev, dt)
         self.fusion = (TorchFusion(cfg.fusion, n, cfg.dt, seed, dev, dt) if cfg.fusion.enabled
                        else None)
+        # Things on the floor under the downward rangefinder (cfg.floor, off by default).
+        self.floor = TorchFloor(cfg.floor, n, seed, dev, dt) if cfg.floor.active else None
         self.vision_offset = torch.tensor([0.0, 0.0, -cfg.vision_offset_down_m], dtype=dt,
                                           device=dev)
         # The module's thrust mapping on the nominal airframe (StructureHoldEnv's
@@ -227,6 +230,8 @@ class RouteFollowEnv:
         self.estimator.reset(self.sim.state.pos, self.sim.state.vel, env_ids)
         if self.fusion is not None:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
+        if self.floor is not None:
+            self.floor.reset(env_ids, self.sim.state.pos[env_ids])
         new = wind.to_torch(sample_params(cfg.disturbance, k, rng), self.device, self.dtype)
         if self.wind is None or k == self.num_envs:
             self.wind = new
@@ -274,6 +279,8 @@ class RouteFollowEnv:
         self.estimator.reset(self.sim.state.pos, self.sim.state.vel, ids)
         if self.fusion is not None:
             self.fusion.reset(ids, self.sim.state.pos, self.sim.state.vel)
+        if self.floor is not None:
+            self.floor.reset(ids, self.sim.state.pos)
         self.estimate_pos[:] = self.sim.state.pos
         self.estimate_vel[:] = self.sim.state.vel
         self.estimate_stale[:] = False
@@ -419,6 +426,8 @@ class RouteFollowEnv:
         pos = torch.nan_to_num(state.pos)
         slant = self.geo.trace(pos, down[:, None, :], max_m=self.cfg.fusion.range_max_m / 0.7)
         h = slant[:, 0] * cos
+        if self.floor is not None:  # a crate, a cart, a person under the beam
+            h = h - self.floor.box_h
         ok = (cos > 0.7071) & torch.isfinite(h) & (slant[:, 0] > 0)
         return torch.where(ok, h, torch.full_like(h, float("nan")))
 
@@ -501,6 +510,8 @@ class RouteFollowEnv:
             if cfg.ambient.baro_wind and cfg.fusion.baro:
                 extra["baro_offset"] = self._baro_wind(state)
             if cfg.fusion.range:
+                if self.floor is not None:
+                    self.floor.step(cfg.dt)
                 extra["range_height"] = self._down_range(state)
             self.estimate_pos, self.estimate_vel = self.fusion.step(accel, est.pos, est.vel,
                                                                     ~est.stale, true_pos=state.pos,
