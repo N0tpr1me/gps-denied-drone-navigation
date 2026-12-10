@@ -221,6 +221,7 @@ void StructureHold::updateParams()
 	wall.max_total_shift_m = _param_shift_max.get();  // the retreat cap (WallGuard.hpp)
 	_wall_guard.setLimits(wall);
 	_range_ref.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
+	_hover_surface.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
 
 	float cp_dist = -1.f;
 
@@ -1430,6 +1431,26 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	if (PX4_ISFINITE(wall) && !_wall_guard.acceptWall(_range.timestamp_us, wall)) {
 		wall = NAN;
 	}
+
+	// Glass, a wet face, water: the beam goes through for stretches and reads what is
+	// behind, too far, and this controller would close the gap into the wall. The surfaces
+	// the beam flips between are told apart as for the policy's input (RangeReference, with
+	// no estimate: a quick step is a surface change, a longer one after a gap is not used),
+	// and the distance held is to the surface seen when the range hover began.
+	if (PX4_ISFINITE(wall)) {
+		if (!_range_hover.active()) {
+			_hover_surface.reset();
+		}
+
+		WallGuardOutput seen{};
+		seen.range_ok = true;
+		seen.wall_m = wall;
+		seen.clearance_m = wall;
+		_hover_surface.update(seen, _range.timestamp_us, NAN);
+		float unused = 0.f;
+		wall = _hover_surface.error(seen, unused) ? wall - _hover_surface.surfaceOffset() : NAN;
+	}
+
 	const bool good = estimateGood();
 	const bool xy_valid = _local_position.xy_valid && PX4_ISFINITE(_local_position.x)
 			      && PX4_ISFINITE(_local_position.y) && !fixRunaway();

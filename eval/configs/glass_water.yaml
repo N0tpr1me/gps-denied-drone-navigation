@@ -1,0 +1,107 @@
+# Glass, a wet or mirror-like face and water in front of the forward rangefinder
+# (docs/wall-range.md "Glass and water: the surface memory"): v24 with the module's surface
+# memory (RangeReference since 2026-12-10, the env's range.surface_memory) against the same
+# v24 with the check of 2026-11-26 alone (cells ending _old), v22 (does not read the range)
+# and the cascaded PD yardstick, on the environmental-factors episodes (same seeds, same
+# base env). Mock numbers against the PD, not Gazebo against tuned PX4; no cell is a gate.
+#   python -m training.launch --config eval/configs/glass_water.yaml --smoke --device cpu
+#   python -m training.launch --config eval/configs/glass_water.yaml --device cpu \
+#       --set "params.only=[glass,glass_old,glass_engage,glass_engage_old]"   # one part, < 1 h
+#   python -m eval.environment_factors collect runs/<a> runs/<b> ... --out runs/glass.md
+name: glass_water
+entrypoint: eval.environment_factors
+seed: 7501  # unused: the seeds are params.seeds
+expected_hours: 0.9  # ONE part (params.only, four or five cells): 3 controllers x 768 episodes a cell
+gpus: 1
+params:
+  controllers:
+    - name: v22
+      policy: training/policies/structure_hold_v22.onnx  # does not read the range
+    - name: v24
+      policy: training/policies/structure_hold_v24.onnx  # released: reads the range
+  gate_controller: v22
+  reference: nominal
+  seeds: [7501, 7502, 7503]  # outside the Gate 1 held-out block (9000-9999)
+  num_envs: 256
+  bootstrap: 1000
+  base_env:
+    airframe: gz_x500_sitl  # the benchmark drone as Gazebo flies it, barometer height
+    episode_length_s: 20.0
+    hold_distance: [1.0, 2.0]
+    contact_radius_m: 0.40  # the x500's props
+    # A forward rangefinder on every episode, as noisy as v24 trained on. It has its own
+    # generators, so v22 and the PD (which do not read it) fly the episodes they would without.
+    range: {present_prob: 1.0, rate_hz: 20.0, noise_std_m: 0.01, noise_frac: 0.005,
+            scale_error: [-0.02, 0.02], outlier_prob: 0.01, dropout_rate_hz: 0.05,
+            dropout_s: [0.2, 2.0], latch_reference: true}
+    # latch_reference: the input's reference latched from the reading at engage, as the module
+    # does (RangeReference), not the true standoff: the two differ when the beam is through
+    # glass at the engage. Since 2026-11-26; the rows logged before it are without.
+    # The standard estimate corruption (eval rates), stated in full so a later change of a
+    # default cannot silently move these rows.
+    estimate:
+      delay_min_s: 0.05
+      delay_max_s: 0.15
+      pos_noise_std_m: 0.02
+      vel_noise_std_mps: 0.05
+      bias_walk_std_m_per_sqrt_s: 0.01
+      bias_max_m: 0.3
+      jump_rate_hz: 0.02
+      jump_min_m: 0.1
+      jump_max_m: 2.0
+      jump_decay_s: 5.0
+      dropout_rate_hz: 0.02
+      dropout_min_s: 0.2
+      dropout_max_s: 3.0
+      dropout_mode: dead_reckon
+      dropout_accel_bias_mps2: 0.3
+    disturbance:
+      num_gusts: 2
+      gust_start: [2.0, 16.0]  # both gusts inside the 20 s episode
+      gust_duration: [0.5, 3.0]
+      gust_speed: [2.0, 5.0]
+      turb_sigma: [0.0, 1.5]
+      mean_speed: [0.0, 8.0]
+  cells:
+    - {name: nominal, group: reference, label: "nominal (no glass)"}
+    # The environmental-factors cell range_glass: every episode's beam goes through or
+    # bounces off for 20 to 80 % of the time, reading 0.5 to 3 m too far, in stretches of
+    # 0.5 s on average; the reference latched at the engage from what the beam reads then.
+    - {name: glass, group: glass, label: "glass or water (0.5-3 m long, 20-80 % of the time)",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8]}}}
+    - {name: glass_old, group: glass, label: "the same, check of 2026-11-26 only",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8], surface_memory: false}}}
+    # Mostly through the glass (70 to 95 % of the time): nearly every engage latches on
+    # what is behind, and the face shows now and then.
+    - {name: glass_engage, group: glass, label: "mostly through the glass (70-95 %), latched behind it",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.7, 0.95]}}}
+    - {name: glass_engage_old, group: glass, label: "the same, check of 2026-11-26 only",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.7, 0.95], surface_memory: false}}}
+    # Fast flicker: stretches of 0.1 s (two readings), the hardest for a two-reading gate.
+    - {name: glass_flicker, group: glass, label: "flickering (stretches of 0.1 s)",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8], glass_dwell_s: 0.1}}}
+    - {name: glass_flicker_old, group: glass, label: "the same, check of 2026-11-26 only",
+       env: {range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8], glass_dwell_s: 0.1, surface_memory: false}}}
+    # The case the range input exists for: the estimate jumps (0.5 to 2 m, one per 10 s on
+    # average, on top of the standard jumps) and the vehicle follows it toward the wall.
+    # Without glass, then with it: the memory must not cost the input this job.
+    - {name: jumps, group: jumps, label: "estimate jumps 0.5-2 m, one per 10 s (no glass)",
+       env: {estimate: {jump_rate_hz: 0.1, jump_min_m: 0.5, jump_max_m: 2.0}}}
+    - {name: glass_jumps, group: jumps, label: "the same jumps, on glass",
+       env: {estimate: {jump_rate_hz: 0.1, jump_min_m: 0.5, jump_max_m: 2.0}, range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8]}}}
+    - {name: glass_jumps_old, group: jumps, label: "the same jumps on glass, check of 2026-11-26 only",
+       env: {estimate: {jump_rate_hz: 0.1, jump_min_m: 0.5, jump_max_m: 2.0}, range: {glass_prob: 1.0, glass_extra_m: [0.5, 3.0], glass_frac: [0.2, 0.8], surface_memory: false}}}
+    # Short returns: rain, dust or spray in front of the beam, and losing the wall.
+    - {name: range_lost, group: rangefinder, label: "losing the wall (dropouts 0.5 Hz, 5 % stray returns)",
+       env: {range: {dropout_rate_hz: 0.5, dropout_s: [0.5, 3.0], outlier_prob: 0.05}}}
+    - {name: range_lost_old, group: rangefinder, label: "the same, check of 2026-11-26 only",
+       env: {range: {dropout_rate_hz: 0.5, dropout_s: [0.5, 3.0], outlier_prob: 0.05, surface_memory: false}}}
+smoke:
+  num_envs: 6
+  bootstrap: 50
+  seeds: [7501]
+  base_env:
+    airframe: gz_x500_sitl
+    episode_length_s: 2.0
+    contact_radius_m: 0.40
+    range: {present_prob: 1.0, latch_reference: true, glass_prob: 1.0}

@@ -300,6 +300,16 @@ class RangeSensor:
     (``docs/wall-range.md`` "Readings that are too long"). An engage starts it afresh: the
     first step after one passes either way.
 
+    ``surface_memory`` (on, as in the module since 2026-12-10; it replaces the rules of the
+    paragraph above, which ``long_step_check`` alone keeps): a step whose first reading
+    follows the last accepted one within ``RANGE_SURFACE_GAP_S`` is the beam hitting
+    something else (the glass, or what is behind it), not the vehicle moving; so is a step
+    after a gap that the estimate did not see. The input then stays usable: the jump (after
+    a gap less what the estimate moved) goes into a surface offset, and the surface left
+    behind is remembered so that flicker between two surfaces adds no error. A step after a
+    gap that the estimate saw is a move. Without a finite estimate, after a gap a shorter
+    step is a move and a longer one waits (``RangeReference``, WallGuard.hpp).
+
     ``latch_reference`` takes the input's reference the way the module does: the hold
     point's wall distance as the first accepted reading after an engage measures it (the
     second that agrees, so a stray return is not latched), on the estimate. Off, the
@@ -327,6 +337,7 @@ class RangeSensor:
     glass_frac: tuple[float, float] = (0.2, 0.8)
     glass_dwell_s: float = 0.5
     long_step_check: bool = True  # False is the gate as it was before 2026-11-26
+    surface_memory: bool = True  # False is the check as it was 2026-11-26 to 2026-12-10
     latch_reference: bool = False
 
     def __post_init__(self) -> None:

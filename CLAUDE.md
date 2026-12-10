@@ -189,8 +189,14 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   the position estimate moved away from the wall by as much; the wall guard's gate is
   unchanged. Mock, reference latched at engage as the module does (`range.latch_reference`):
   no glass episode touches the wall (112 of 768 without the check); a beam already through
-  the glass at the engage still makes v24 back away. Such faces stay outside the envelope
-  (safety manual F15, F54).
+  the glass at the engage still made v24 back away. Since 2026-12-10 (Proposed,
+  `docs/wall-range.md` "Glass and water: the surface memory") `RangeReference` and the mock
+  (`range.surface_memory`, on by default) remember what the beam hits: a quick step, or one
+  after a dropout the estimate did not see, is a change of surface kept as an offset, and
+  Structure Hover on the rangefinder runs through its own copy. v24 on glass holds as tight
+  as without it in the mock and in Gazebo (`glass_*` estimate-bridge profiles,
+  `eval/configs/glass_water.yaml`). Such faces stay outside the envelope until Zain decides
+  the proposed row (safety manual 1.15, F15, F54, F55).
 - Gate 1 (sim): passed on the x500 through the EKF2-like fusion, nominal and stress
   (dropout cell capped at 3 s; 3 to 5 s is a known estimator limit, the 5 s watchdog
   `SH_WD_EST_TO` takes over). Interviews, the other half of Gate 1, are still open.

@@ -1,0 +1,10 @@
+# glass_at_engage with the beam through the face 70 to 95 % of the time: nearly every engage
+# latches what is behind the glass, and the face shows now and then. Before 2026-12-10 that
+# is the case where v24 backed away from the wall by the extra distance (docs/wall-range.md
+# "Readings that are too long"). Fly with ``run_gazebo --rangefinder``.
+name: glass_behind_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+glass: {extra_m: [0.5, 3.0], frac: [0.7, 0.95], dwell_s: 0.5}

@@ -110,7 +110,7 @@ the row says so. A partner's flight logs are what turn the guesses into numbers
 | Factor | What it does | Mock | Gazebo | Where |
 | --- | --- | --- | --- | --- |
 | Noise, scale error, stray returns, dropouts, the beam meeting the wall at an angle | The wall distance the guard and v24 read is off | yes | yes | `cfg.range`; `--rangefinder`, `field_degrade` |
-| Glass, water, a mirror-like face | The beam goes through or bounces away: it reads what is behind, 0.5 to 3 m too far, some of the time | **new** | no | `range.glass_*`. Outside the envelope ("do not use next to glass") |
+| Glass, water, a mirror-like face | The beam goes through or bounces away: it reads what is behind, 0.5 to 3 m too far, some of the time | **new** | **new** (scripted reading in the estimate bridge, `glass:` profile block, `glass_*` profiles) | `range.glass_*`, `range.surface_memory` (2026-12-10). Outside the envelope ("do not use next to glass") unless the proposed row of 2026-12-10 is taken |
 | A black, wet or sunlit face | The sensor loses the wall for seconds | yes | partly | Existing dropout and outlier knobs, harder: the `range_lost` cell |
 
 ### GPS, when it is fused
@@ -255,6 +255,11 @@ What the table says, row group by row group:
    moved by as much (`docs/wall-range.md` "Readings that are too long"); on glass v24 no
    longer touches the wall (2.9 % of episodes back off more than 3 m), and the safety
    manual has the stronger wording (1.12, F54). The rows above are from before the check.
+   Done 2026-12-10: the range input and Structure Hover on the rangefinder remember what
+   the beam hits (`docs/wall-range.md` "Glass and water: the surface memory"); on glass v24
+   holds within 3 to 6 % of its nominal, tighter than v22, with 1 of 3,072 glass episodes
+   backing away and none touching the wall (`eval/configs/glass_water.yaml`). The wall
+   guard still guards nothing on glass (F15).
 2. **Height where the pressure moves.** In a tunnel with trains, a plant room, a building
    with doors and ventilation, the barometer is the weak sensor. The envelope already allows
    a downward rangefinder as the height reference (`EKF2_HGT_REF` 2); this result is the

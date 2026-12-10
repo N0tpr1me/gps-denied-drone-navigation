@@ -590,8 +590,9 @@ def test_range_spike_gate_drops_one_outlier_and_accepts_a_real_step_at_its_secon
 
 def test_a_longer_range_step_needs_the_estimate_to_have_moved():
     # Glass, a wet face, water: the beam reads what is behind, too long, reading after
-    # reading. The same sequence as test_wall_guard.cpp's (RangeReference).
-    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0)
+    # reading. The module's sequence from 2026-11-26 to 2026-12-10 (surface_memory off).
+    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0,
+                     surface_memory=False)
     env = StructureHoldEnv(still_air(range=rc), num_envs=2, seed=5)
     env.reset()
     env.step(hover_action(env))
@@ -636,11 +637,74 @@ def test_a_longer_range_step_needs_the_estimate_to_have_moved():
     assert old.range_input()[1].all()
 
 
+def test_range_surface_memory_follows_the_module():
+    # Glass, a wet face, water, dust: the same sequence as test_wall_guard.cpp's
+    # (RangeReference since 2026-12-10). A quick step the estimate did not see is a surface
+    # change: the input stays usable and continuous. After a gap a step is a move.
+    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0)
+    env = StructureHoldEnv(still_air(range=rc), num_envs=2, seed=5)
+    env.reset()
+    env.step(hover_action(env))
+    take = torch.ones(2, dtype=torch.bool)
+    wall = env.clearance()
+    start = env.estimate_pos.clone()
+    err0 = env.range_input()[0].clone()
+
+    def read(extra: float, moved: float = 0.0, gap: float = 0.0) -> bool:
+        # the estimate ``moved`` m toward the wall since the start, the reading ``extra``
+        # long, ``gap`` s without readings before it
+        env.estimate_pos = start + moved * env.wall_normal
+        env.range_since += 0.05 + gap
+        env._take_range(take, wall + extra)
+        ok = env.range_input()[1]
+        assert ok.all() or not ok.any()
+        return bool(ok.all())
+
+    def err() -> float:
+        return float((env.range_input()[0] - err0).mean())  # change since the start
+
+    assert read(0.0)
+    # through the glass 2 m long: a surface change, the error does not move
+    assert not read(2.0) and read(2.0) and abs(err()) < 1e-3
+    assert torch.allclose(env.range_off, torch.full((2,), 2.0), atol=1e-3)
+    assert read(1.9, 0.1) and abs(err() - 0.1) < 1e-3  # a real 0.1 m toward the wall: followed
+    for _ in range(30):  # flicker: each flip lands on the surface remembered, nothing adds up
+        assert not read(-0.09, 0.1) and read(-0.09, 0.1) and abs(err() - 0.09) < 1e-3
+        assert not read(1.93, 0.1) and read(1.93, 0.1) and abs(err() - 0.07) < 1e-3
+    assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
+    # dust: two short returns that agree are a surface change too, and the wall behind
+    assert not read(-1.1) and read(-1.08) and abs(err()) < 0.03
+    assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
+    # a quick step is a surface change whatever the estimate says (it jumped 0.3 m then)
+    assert not read(-0.3, 0.3) and read(-0.3, 0.3) and abs(err()) < 1e-3
+    assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
+    # after a gap: backed off 0.6 m and the estimate saw it: a move
+    assert not read(0.6, -0.6, gap=1.0) and read(0.6, -0.6) and abs(err() + 0.6) < 1e-3
+    # after a gap, a step the estimate did not see is a surface change, either way
+    assert not read(-0.1, -0.6, gap=1.0) and read(-0.1, -0.6) and abs(err() + 0.6) < 1e-3
+    assert not read(1.1, -0.6, gap=1.0) and read(1.1, -0.6) and abs(err() + 0.6) < 1e-3
+    # what the estimate moved in the gap is motion: 0.3 m toward the wall, and the beam
+    # back on the remembered surface (the -0.1 one): a switch, the error shows the 0.3 m
+    assert not read(-0.4, -0.3, gap=1.0) and read(-0.4, -0.3) and abs(err() + 0.3) < 1e-3
+    assert torch.allclose(env.range_off, torch.full((2,), -0.7), atol=1e-3)
+
+    # switched off, it is the check of 2026-11-26: a long reading is never used
+    old = StructureHoldEnv(still_air(range=dataclasses.replace(rc, surface_memory=False)),
+                           num_envs=2, seed=5)
+    old.reset()
+    old.step(hover_action(old))
+    wall = old.clearance()
+    old._take_range(take, wall + 2.0)
+    old._take_range(take, wall + 2.0)
+    assert not old.range_input()[1].any()
+
+
 def test_an_engage_starts_the_long_step_check_afresh():
     # The distance accepted in the hold before may be metres off: the first step after an
     # engage passes at its second reading either way, and nothing kept from before the
-    # engage brings a longer distance back (RangeReference::engage).
-    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0)
+    # engage brings a longer distance back (RangeReference::engage; surface_memory off).
+    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0,
+                     surface_memory=False)
     env = StructureHoldEnv(still_air(range=rc), num_envs=2, seed=5)
     env.reset()
     env.step(hover_action(env))
@@ -674,8 +738,9 @@ def test_latch_reference_takes_the_reading_at_engage_as_the_module_does():
     # on the wall at the engage: the hold point's true distance, as without the option
     torch.testing.assert_close(env.range_ref, env.clearance(env.hold_point), atol=2e-3, rtol=0)
 
-    # Through the glass at the engage, 2 m long: that is latched. When the wall shows, it
-    # reads as 2 m too close (clipped): the input pushes away from the face, never at it.
+    # Through the glass at the engage, 2 m long: that is latched. When the wall shows, it is
+    # a surface change and the error stays where it was (surface_memory, since 2026-12-10);
+    # without it the wall read as 2 m too close (clipped) and the vehicle backed off.
     take = torch.ones(2, dtype=torch.bool)
     env.range_latched[:] = False
     env.range_fresh[:] = True
@@ -689,6 +754,10 @@ def test_latch_reference_takes_the_reading_at_engage_as_the_module_does():
     assert ok.all() and torch.allclose(err, torch.zeros(2), atol=0.3)
     env._take_range(take, wall)
     env._take_range(take, wall)
+    err, ok = env.range_input()
+    assert ok.all() and torch.allclose(err, torch.zeros(2), atol=0.3)
+    env.range_off[:] = 0.0  # as it was without the memory
+    env.range_alt[:] = math.nan
     err, ok = env.range_input()
     assert ok.all() and torch.allclose(err, torch.full((2,), rc.obs_clip_m))
     with pytest.raises(ValueError, match="latch_reference"):
