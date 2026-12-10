@@ -124,6 +124,11 @@ TERM_REASONS = ("none", "contact", "ground", "tilt", "box", "nonfinite", "timeou
 # (the module's RANGE_STEADY_READINGS, WallGuard.hpp): 2 s of a 20 Hz rangefinder.
 RANGE_STEADY_READINGS = 40
 
+# A step in the wall distance whose first reading comes within this of the last accepted one
+# is the beam hitting something else, not the vehicle moving (the module's
+# RANGE_SURFACE_GAP_US, WallGuard.hpp; cfg.range.surface_memory).
+RANGE_SURFACE_GAP_S = 0.25
+
 # The wall: a point on it and the normal pointing from the drone toward it (structure x).
 WALL_POINT = (0.0, 0.0, 0.0)
 WALL_NORMAL_TOWARD = (1.0, 0.0, 0.0)
@@ -263,6 +268,13 @@ class StructureHoldEnv:
         self.range_before = torch.full((n,), math.nan, dtype=dt, device=dev)
         self.range_before_along = torch.zeros(n, dtype=dt, device=dev)
         self.range_steady = torch.zeros(n, dtype=torch.long, device=dev)
+        # Surface memory (cfg.range.surface_memory): the time since the last accepted reading,
+        # that time at the first reading of the step pending, the beam's surface now minus the
+        # latched one, and the other surface remembered (NaN: none).
+        self.range_since = torch.zeros(n, dtype=dt, device=dev)
+        self.range_pending_gap = torch.full((n,), math.inf, dtype=dt, device=dev)
+        self.range_off = torch.zeros(n, dtype=dt, device=dev)
+        self.range_alt = torch.full((n,), math.nan, dtype=dt, device=dev)
         # No reading accepted since the engage: the first step then passes either way
         # (RangeReference::engage). And, with cfg.range.latch_reference, whether the
         # reference has been latched from a reading yet (always true without it).
@@ -499,6 +511,10 @@ class StructureHoldEnv:
                                                           device=self.device)
         self.range_before[env_ids] = math.nan
         self.range_steady[env_ids] = 0
+        self.range_since[env_ids] = 0.0
+        self.range_pending_gap[env_ids] = math.inf
+        self.range_off[env_ids] = 0.0
+        self.range_alt[env_ids] = math.nan
         self.range_fresh[env_ids] = True
         self.range_latched[env_ids] = not rc.latch_reference
         take = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -530,6 +546,7 @@ class StructureHoldEnv:
         """Advance the rangefinder one step: age, dropouts, and a new sample when due."""
         rc, dt = self.cfg.range, self.cfg.dt
         self.range_age += dt
+        self.range_since += dt
         self.range_timer -= dt
         self.range_drop_left = (self.range_drop_left - dt).clamp(min=0.0)
         if rc.dropout_rate_hz > 0:
@@ -567,10 +584,31 @@ class StructureHoldEnv:
         step = agree & ~near & ~first
         rc = self.cfg.range
         check = rc.long_step_check
-        if check:
+        memory = rc.surface_memory
+        if memory:
+            # RangeReference::step (WallGuard.hpp): a quick step the estimate did not see is
+            # a surface change; after a gap a step is a move, shorter on the sensor's word,
+            # longer with the estimate's or onto the remembered surface. NaN compares false.
+            along = self.to_latched(self.estimate_pos) @ self.wall_normal
+            jump = wall - self.range_accepted
+            moved = along - self.range_along
+            seen = (jump + moved).abs() <= gate
+            quick = self.range_pending_gap <= RANGE_SURFACE_GAP_S
+            fresh = self.range_fresh
+            other = ((jump > 0) & ((jump + moved - (self.range_alt - self.range_off)).abs()
+                                   <= gate))
+            surf = step & ~fresh & quick & ~seen
+            switch_gap = step & ~fresh & ~quick & ~seen & other
+            refuse = step & ~fresh & ~quick & ~seen & ~other & (jump > 0)
+            step = step & ~refuse
+            new_off = self.range_off + jump
+            on_alt = (new_off - self.range_alt).abs() <= gate
+            do_switch = (surf & on_alt) | switch_gap
+            do_new = surf & ~on_alt
+        elif check:
             # A longer step needs the estimate to have moved away from the wall by as much,
             # or to land back on the distance an unconfirmed shorter step replaced
-            # (RangeReference::update, WallGuard.hpp). NaN compares false, as there.
+            # (the module from 2026-11-26 to 2026-12-10). NaN compares false, as there.
             along = self.to_latched(self.estimate_pos) @ self.wall_normal
             longer = wall > self.range_accepted
             seen = ((self.range_accepted - wall) - (along - self.range_along)).abs() <= gate
@@ -584,7 +622,13 @@ class StructureHoldEnv:
         # A beam that missed the wall (inf) is not a wall: the gate keeps its last finite
         # reference, as the module's does (an unusable sample never reaches its gate).
         took = take & accept & torch.isfinite(wall)
-        if check:
+        if memory:
+            sw, nw = took & do_switch, took & do_new
+            off, alt = self.range_off, self.range_alt
+            self.range_off = torch.where(sw, alt, torch.where(nw, new_off, off))
+            self.range_alt = torch.where(sw | nw, off, alt)
+            self.range_along = torch.where(took, along, self.range_along)
+        elif check:
             stepped = took & step
             keep = (stepped & ~self.range_fresh & ~longer & ~seen
                     & torch.isnan(self.range_before))
@@ -606,7 +650,14 @@ class StructureHoldEnv:
             ahead = self.to_latched(self.hold_point - self.estimate_pos) @ self.wall_normal
             self.range_ref = torch.where(new, wall - ahead, self.range_ref)
             self.range_latched = self.range_latched | new
+            # The surface seen at the latch becomes offset 0 (RangeReference::update).
+            self.range_alt = torch.where(new, self.range_alt - self.range_off, self.range_alt)
+            self.range_off = torch.where(new, torch.zeros_like(wall), self.range_off)
         self.range_accepted = torch.where(took, wall, self.range_accepted)
+        # A new step's first reading: how long after the last accepted reading it came.
+        self.range_pending_gap = torch.where(take & ~accept & ~agree, self.range_since,
+                                             self.range_pending_gap)
+        self.range_since = torch.where(took, torch.zeros_like(wall), self.range_since)
         self.range_pending = torch.where(take, torch.where(accept, math.nan, wall),
                                          self.range_pending)
         self.range_rejected = torch.where(take, ~accept, self.range_rejected)
@@ -624,7 +675,8 @@ class StructureHoldEnv:
               & (self.range_age <= rc.max_age_s + 1e-6)
               & (self.range_meas >= rc.min_m) & (self.range_meas <= rc.max_m)
               & (cos >= self.cos_range_off) & torch.isfinite(self.range_meas))
-        err = (self.range_ref - self.range_meas * cos).clamp(-rc.obs_clip_m, rc.obs_clip_m)
+        err = (self.range_ref + self.range_off - self.range_meas * cos).clamp(-rc.obs_clip_m,
+                                                                               rc.obs_clip_m)
         err = torch.where(ok, torch.nan_to_num(err), torch.zeros_like(err))
         return err, ok
 

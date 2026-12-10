@@ -254,32 +254,53 @@ private:
  * agrees with it within the gate (a real step is accepted at its second reading). The filter
  * belongs to the sensor, so it carries across engages. Gate 0 turns it off.
  *
- * A longer step needs the estimate's word too (the env's RangeSensor.long_step_check). On
- * glass, a mirror-like or wet face, or over water, the beam goes through or bounces off and
- * the sensor reads whatever is behind: readings 0.5 to 3 m too long that agree with each
- * other, so the rule above accepted them, the input said the wall had moved away and the
- * policy flew at it (v24 struck the wall in 59 % of mock episodes with such a sensor,
- * docs/wall-range.md "Readings that are too long"). So a step to a longer distance is
- * accepted only when the position estimate moved away from the wall by about as much (within
- * the gate) since the last accepted reading. Otherwise the input stays unusable, and the
- * policy flies on the estimate as it does without a rangefinder, until readings return to
- * where the wall was. A step to a shorter distance is still taken on the sensor's word: it
- * moves the vehicle away from the wall, and it is the case the input exists for (the
- * estimate jumped and the vehicle followed it in). Such a step may also be a patch of dust
- * the beam stopped on, so the distance it replaced is kept (with where the estimate was),
- * and a longer step that lands back on it is accepted; after RANGE_STEADY_READINGS readings
- * in a row at the new distance the old one is forgotten. ``along_m`` is the estimated
- * position along the wall normal (toward the wall, any origin); not finite, no longer step
- * is accepted.
+ * Steps: what the beam now hits, or how far the vehicle went. On glass, a mirror-like or
+ * wet face, or over water the beam goes through or bounces off for stretches and reads
+ * whatever is behind: readings 0.5 to 3 m too long that agree with each other, then the face
+ * again (docs/wall-range.md "Readings that are too long"). The input must not take either
+ * jump as the vehicle moving: a longer one flew v24 at the wall in 59 % of mock episodes
+ * with such a sensor, and a shorter one, after a reference latched through the glass, backed
+ * it off by the whole extra distance. So a step is sorted by when it came:
  *
- * An engage starts this afresh: the last accepted distance is from the hold before, perhaps
- * minutes and metres away, so the first step after an engage passes at its second reading
- * whichever way it goes, as it always did, and the reference is latched on it; a distance
- * kept from before the engage is dropped. The check then guards the latched reference. A
- * beam that is through the glass at the engage is therefore latched as the wall: when the
- * real wall shows, it reads as too close and the policy backs away from it, the safe way.
+ * - A **surface change**: the new distance's first reading came within
+ *   RANGE_SURFACE_GAP_US of the last accepted one, and the estimate did not move along the
+ *   normal by as much. A vehicle that moves changes the reading a little at a time, inside
+ *   the gate (0.25 m) from one reading to the next; a step that big with no readings missing
+ *   is the beam hitting something else, not the vehicle moving. (The guard's own gate holds
+ *   each step's first reading back, so this one is the step's second: the limit leaves room
+ *   for a 10 Hz sensor.) The
+ *   input stays usable and continuous: the jump is added to the surface offset (``_off_m``),
+ *   so the error is still the vehicle's motion against the surface latched at engage. The
+ *   offset of the surface left behind is remembered (``_alt_m``), and a jump that lands back
+ *   on it within the gate switches to it exactly, so flicker between the glass and what is
+ *   behind it, however long it goes on, adds no error. A third distance replaces the one
+ *   remembered. Short returns off dust are surface changes too: the vehicle holds, rather
+ *   than backing off as it did before 2026-12-10 (the wall guard, which only ever moves
+ *   the point away from the wall, still takes them on its own gate).
+ * - A **move**: a step after a gap in the readings (a dropout), or one the estimate's own
+ *   motion along the normal explains within the gate. A step to a shorter distance is
+ *   taken on the sensor's word: it moves the vehicle away from the wall, and it is the case
+ *   the input exists for (the estimate jumped and the vehicle followed it in while the
+ *   sensor was out), even where it lands on the other surface remembered. A step to a longer
+ *   distance after a gap needs the estimate's word, or must land where the estimate puts
+ *   the other surface remembered (the beam went through the glass while the sensor was
+ *   out); otherwise the input stays unusable, and the
+ *   policy flies on the estimate as without a rangefinder, until the readings come back to
+ *   within the gate of the last accepted distance.
+ *
+ * ``along_m`` is the estimated position along the wall normal (toward the wall, any
+ * origin); not finite, a step after a gap to a longer distance is never accepted. Gradual
+ * change, reading by reading inside the gate, is always the vehicle moving and is followed.
+ *
+ * An engage starts afresh: the last accepted distance is from the hold before, perhaps
+ * minutes and metres away, so the first step after it passes at its second reading
+ * whichever way it goes, as a move, and no other surface is remembered. The reference is
+ * latched on the next accepted reading, on whatever surface the beam is on then, which
+ * becomes offset 0. A beam that is through the glass
+ * at the engage is latched on what is behind, and when the face shows the step is a surface
+ * change: the vehicle stays where it is (before 2026-12-10 it backed off by the extra).
  */
-constexpr int RANGE_STEADY_READINGS = 40;  // 2 s of a 20 Hz sensor
+constexpr uint64_t RANGE_SURFACE_GAP_US = 250000;  // a 10 Hz sensor behind the guard's gate, with room
 
 class RangeReference
 {
@@ -290,7 +311,7 @@ public:
 	{
 		_valid = false;
 		_fresh = true;
-		_have_before = false;
+		_have_alt = false;
 	}
 
 	/**
@@ -303,46 +324,14 @@ public:
 
 		if (sample_us != _sample_us) {  // a new reading: through the gate once
 			_sample_us = sample_us;
-			const bool gated = _gate_m > 0.f && _have_accepted;
-			const bool near_accepted = gated && std::fabs(w.wall_m - _accepted_m) <= _gate_m;
-			const bool near_pending = _have_pending && std::fabs(w.wall_m - _pending_m) <= _gate_m;
-			const bool longer = w.wall_m > _accepted_m;
-			const bool seen = sawStep(w.wall_m, along_m, _accepted_m, _accepted_along_m);
-			const bool back = _have_before && sawStep(w.wall_m, along_m, _before_m, _before_along_m);
-			_sample_ok = !gated || near_accepted || (near_pending && (_fresh || !longer || seen || back));
-
-			if (_sample_ok) {
-				if (near_accepted) {
-					if (_have_before && ++_steady >= RANGE_STEADY_READINGS) { _have_before = false; }
-
-				} else if (gated) {  // a step
-					if (longer || _fresh) {
-						_have_before = false;
-
-					} else if (!seen && !_have_before) {
-						_before_m = _accepted_m;
-						_before_along_m = _accepted_along_m;
-						_have_before = true;
-					}
-
-					_steady = 0;
-				}
-
-				_accepted_m = w.wall_m;
-				_accepted_along_m = along_m;
-				_have_accepted = true;
-				_have_pending = false;
-				_fresh = false;
-
-			} else {
-				_pending_m = w.wall_m;
-				_have_pending = true;
-			}
+			step(w.wall_m, sample_us, along_m);
 		}
 
 		if (!_valid) {
 			if (_sample_ok) {
 				_ref_m = w.clearance_m;  // after this tick's shift, if any
+				_alt_m -= _off_m;        // the surface seen now is offset 0
+				_off_m = 0.f;
 				_valid = true;
 			}
 
@@ -358,7 +347,7 @@ public:
 
 		if (!_valid || !w.range_ok || !_sample_ok) { return false; }
 
-		err_m = _ref_m - w.wall_m;
+		err_m = _ref_m + _off_m - w.wall_m;
 		return true;
 	}
 
@@ -370,15 +359,79 @@ public:
 
 	bool valid() const { return _valid; }
 	float reference() const { return _ref_m; }
+	/** How much farther than the latched surface the beam's surface is now (m). */
+	float surfaceOffset() const { return _off_m; }
 
 private:
-	/**
-	 * True when the estimate moved along the normal by what the wall distance changed,
-	 * within the gate, between the reading at (``from_m``, ``from_along_m``) and this one.
-	 */
-	bool sawStep(float wall_m, float along_m, float from_m, float from_along_m) const
+	void step(float wall_m, uint64_t sample_us, float along_m)
 	{
-		return std::fabs((from_m - wall_m) - (along_m - from_along_m)) <= _gate_m;  // false on NaN
+		if (!(_gate_m > 0.f) || !_have_accepted || std::fabs(wall_m - _accepted_m) <= _gate_m) {
+			accept(wall_m, sample_us, along_m);  // first, gate off, or inside the gate
+			return;
+		}
+
+		if (!(_have_pending && std::fabs(wall_m - _pending_m) <= _gate_m)) {
+			_pending_m = wall_m;  // the first reading of a step waits for a second
+			_pending_us = sample_us;
+			_have_pending = true;
+			_sample_ok = false;
+			return;
+		}
+
+		if (_fresh) {  // the last accepted distance is from the hold before: a step is a move
+			accept(wall_m, sample_us, along_m);
+			return;
+		}
+
+		// The second reading of a step: a surface change, a move, or neither yet.
+		const float jump = wall_m - _accepted_m;
+		const float moved = along_m - _accepted_along_m;  // toward the wall; NaN without an estimate
+		const bool seen = std::fabs(jump + moved) <= _gate_m;  // the estimate went as far: false on NaN
+		const bool quick = _pending_us > _accepted_us && _pending_us - _accepted_us <= RANGE_SURFACE_GAP_US;
+		// After a gap, longer, and where the estimate puts the surface remembered. Never a
+		// shorter one: a move toward the wall must not pass for a switch of surface.
+		const bool other = jump > 0.f && _have_alt && std::fabs(jump + moved - (_alt_m - _off_m)) <= _gate_m;
+
+		if (quick && !seen) {  // the beam hit something else
+			const float off = _off_m + jump;
+
+			if (_have_alt && std::fabs(off - _alt_m) <= _gate_m) {
+				switchSurface();
+
+			} else {
+				_alt_m = _off_m;
+				_off_m = off;
+				_have_alt = true;
+			}
+
+		} else if (!quick && !seen && other) {
+			switchSurface();
+
+		} else if (!seen && jump > 0.f) {  // longer after a gap, nothing explains it
+			_pending_m = wall_m;
+			_sample_ok = false;
+			return;
+		}
+
+		accept(wall_m, sample_us, along_m);
+	}
+
+	void switchSurface()
+	{
+		const float off = _alt_m;
+		_alt_m = _off_m;
+		_off_m = off;
+	}
+
+	void accept(float wall_m, uint64_t sample_us, float along_m)
+	{
+		_accepted_m = wall_m;
+		_accepted_us = sample_us;
+		_accepted_along_m = along_m;
+		_have_accepted = true;
+		_have_pending = false;
+		_sample_ok = true;
+		_fresh = false;
 	}
 
 	float _gate_m{0.f};
@@ -387,15 +440,16 @@ private:
 	uint64_t _sample_us{0};
 	bool _sample_ok{false};
 	float _accepted_m{0.f};
+	uint64_t _accepted_us{0};
 	float _accepted_along_m{0.f};
 	bool _have_accepted{false};
 	float _pending_m{0.f};
+	uint64_t _pending_us{0};
 	bool _have_pending{false};
-	float _before_m{0.f};  // the distance an unconfirmed shorter step replaced
-	float _before_along_m{0.f};
-	bool _have_before{false};
-	int _steady{0};
-	bool _fresh{true};  // no reading accepted since the engage: the first step passes either way
+	float _off_m{0.f};   // the beam's surface now, minus the latched one (m)
+	float _alt_m{0.f};   // the other surface remembered, same terms
+	bool _have_alt{false};
+	bool _fresh{true};  // no reading accepted since the engage
 };
 
 } // namespace structure_hold

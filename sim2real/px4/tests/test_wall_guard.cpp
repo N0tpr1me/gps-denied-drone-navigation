@@ -321,83 +321,117 @@ int main()
 		ref.update(o, 3u, 0.f);
 		CHECK(ref.error(o, err) && near(err, -0.02f));
 
-		o = g.apply(range(1.0f), NOW, origin, n_north, bx_north, hold);  // a real 0.5 m step
-		ref.update(o, 4u, 0.f);
+		// A real 0.5 m step after a dropout (a quick one is a surface change: see below).
+		o = g.apply(range(1.0f), NOW, origin, n_north, bx_north, hold);
+		ref.update(o, 400000u, 0.f);
 		CHECK(!ref.error(o, err));
 		o = g.apply(range(1.01f), NOW, origin, n_north, bx_north, hold);
-		ref.update(o, 5u, 0.f);
+		ref.update(o, 450000u, 0.f);
 		CHECK(ref.error(o, err) && near(err, 0.49f));
 		CHECK(near(ref.reference(), 1.5f));
 
 		// A latch is never taken on a rejected reading.
 		ref.engage();
 		o = g.apply(range(8.0f), NOW, origin, n_north, bx_north, hold);
-		ref.update(o, 6u, 0.f);
+		ref.update(o, 500000u, 0.f);
 		CHECK(!ref.valid());
 		o = g.apply(range(1.02f), NOW, origin, n_north, bx_north, hold);
-		ref.update(o, 7u, 0.f);
+		ref.update(o, 550000u, 0.f);
 		CHECK(ref.valid() && near(ref.reference(), 1.02f));
 	}
 
-	// A longer step needs the estimate's word (glass, a wet or mirror-like face, water: the
-	// beam reads what is behind, 0.5 to 3 m too far, reading after reading).
+	// Steps (glass, a mirror-like or wet face, water: the beam reads what is behind, 0.5 to
+	// 3 m too far, for stretches). A step whose first reading follows the last accepted one
+	// closely is a surface change: the input stays usable and continuous. A step after a gap
+	// is a move: shorter on the sensor's word, longer only with the estimate's.
 	{
 		WallGuard g = guard(0.f);
 		RangeReference ref{};
 		ref.setSpikeGate(0.25f);
 		float err = 0.f;
 		float hold[3] = {0.f, 0.f, -2.5f};
-		uint64_t t = 0;
-		const auto read = [&](float range_m, float along_m) {
+		uint64_t t = 1000000;  // readings 50 ms apart (20 Hz)
+		const auto read = [&](float range_m, float along_m, uint64_t gap_us = 0) {
 			const float pos[3] = {std::isfinite(along_m) ? along_m : 0.f, 0.f, -2.5f};
+			t += 50000 + gap_us;
 			RangeSample r = range(range_m);
-			r.timestamp_us = NOW - 1000 + ++t;
-			const WallGuardOutput o = g.apply(r, NOW, pos, n_north, bx_north, hold);
+			r.timestamp_us = t;
+			const WallGuardOutput o = g.apply(r, t, pos, n_north, bx_north, hold);
 			ref.update(o, r.timestamp_us, along_m);
 			return ref.error(o, err);
 		};
 
-		CHECK(read(1.5f, 0.f) && near(err, 0.f));
+		CHECK(read(1.5f, 0.f) && near(ref.reference(), 1.5f) && near(err, 0.f));
 
-		// Through the glass: 2 m too long for a second, the estimate still. Never used.
-		for (int i = 0; i < 20; i++) { CHECK(!read(3.5f + 0.01f * (i % 3), 0.f)); }
+		// Through the glass: 2 m too long, the estimate still. The first reading waits, then
+		// the input goes on as if nothing happened (the vehicle did not move).
+		CHECK(!read(3.5f, 0.f));
+		CHECK(read(3.5f, 0.f) && near(err, 0.f, 1e-3f) && near(ref.surfaceOffset(), 2.f));
+		// The vehicle really moves 0.1 m toward the wall while the beam is through: followed.
+		CHECK(read(3.4f, 0.1f) && near(err, 0.1f, 1e-3f));
 
-		// The wall again: used at once.
-		CHECK(read(1.51f, 0.f) && near(err, -0.01f));
+		// The face again, and through again, 30 times: each flip lands on the surface
+		// remembered, so nothing adds up however long it flickers.
+		for (int i = 0; i < 30; i++) {
+			CHECK(!read(1.41f, 0.1f));
+			CHECK(read(1.41f, 0.1f) && near(err, 0.09f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
+			CHECK(!read(3.43f, 0.1f));
+			CHECK(read(3.43f, 0.1f) && near(err, 0.07f, 1e-3f) && near(ref.surfaceOffset(), 2.f));
+		}
 
-		// The vehicle really backs off 0.6 m between two readings (a dropout) and the
-		// estimate saw it: accepted at the second reading, as before.
-		CHECK(!read(2.1f, -0.6f));
-		CHECK(read(2.1f, -0.6f) && near(err, -0.6f));
+		CHECK(!read(1.5f, 0.f));
+		CHECK(read(1.5f, 0.f) && near(err, 0.f, 1e-3f));
 
+		// Dust: two short returns that agree are a surface change too. The input holds (it
+		// used to back off by the gap) and the wall behind is the surface remembered.
+		CHECK(!read(0.6f, 0.f));
+		CHECK(read(0.62f, 0.f) && near(err, 0.f, 0.03f) && near(ref.surfaceOffset(), -0.9f, 0.03f));
+		CHECK(!read(1.5f, 0.f));
+		CHECK(read(1.5f, 0.f) && near(err, 0.f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
+
+		// A step the estimate saw is a move, even a quick one: the vehicle went 0.3 m.
+		CHECK(!read(1.2f, 0.3f));
+		CHECK(read(1.2f, 0.3f) && near(err, 0.3f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
+		CHECK(read(1.4f, 0.1f) && read(1.5f, 0.f));  // back, reading by reading inside the gate
+
+		// After a dropout (1 s without readings) a step is a move.
+		// The vehicle backed off 0.6 m and the estimate saw it: taken.
+		CHECK(!read(2.1f, -0.6f, 1000000));
+		CHECK(read(2.1f, -0.6f) && near(err, -0.6f, 1e-3f));
 		// The estimate jumps 0.5 m (the vehicle has not moved, nor the reading): used.
-		CHECK(read(2.1f, -0.1f) && near(err, -0.6f));
+		CHECK(read(2.1f, -0.1f) && near(err, -0.6f, 1e-3f));
+		// Closer after a gap, the estimate saw nothing (it jumped while the sensor was out and
+		// the vehicle followed it in): taken on the sensor's word, the input pushes away.
+		CHECK(!read(1.4f, -0.1f, 1000000));
+		CHECK(read(1.4f, -0.1f) && near(err, 0.1f, 1e-3f));
+		// Longer after a gap that nothing explains: not used until the readings come back.
+		for (int i = 0; i < 5; i++) { CHECK(!read(2.4f, -0.1f, i == 0 ? 1000000 : 0)); }
+		CHECK(read(1.41f, -0.1f));
 
-		// Dust: two short returns that agree are taken (the safe side: away from the wall)...
-		CHECK(!read(1.2f, -0.1f));
-		CHECK(read(1.22f, -0.1f) && near(err, 0.28f));
-		// ...and the wall behind the dust is accepted again, though it is a longer step
-		// the estimate did not see: it is where the wall was.
-		CHECK(!read(2.1f, -0.1f));
-		CHECK(read(2.1f, -0.1f) && near(err, -0.6f));
-		// That goes once: a longer step from here is glass again.
-		CHECK(!read(3.0f, -0.1f));
-		CHECK(!read(3.0f, -0.1f));
-		CHECK(read(2.1f, -0.1f));
+		// The face, a dropout, then through the glass: a longer step after a gap that lands
+		// where the estimate puts the surface remembered is a switch, not a move.
+		CHECK(!read(3.41f, -0.1f));
+		CHECK(read(3.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 0.09f, 1e-3f));
+		CHECK(!read(1.41f, -0.1f));
+		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f));
+		CHECK(!read(3.41f, -0.1f, 1000000));
+		CHECK(read(3.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 0.09f, 1e-3f));
+		// The other way, shorter after a gap, it is a move even where it lands on the face:
+		// a move toward the wall must never pass for a switch of surface.
+		CHECK(!read(1.41f, -0.1f, 1000000));
+		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 2.09f, 1e-3f));
+		ref.engage();  // start clean for the next part
+		CHECK(read(1.41f, 0.f) && near(ref.reference(), 1.41f) && near(ref.surfaceOffset(), 0.f));
 
-		// A shorter step that stays (the vehicle really is closer; the estimate jumped in
-		// the dropout and never saw it) becomes the wall after RANGE_STEADY_READINGS: the
-		// distance it replaced is forgotten, and a longer step back to it is not taken.
-		CHECK(!read(1.4f, -0.1f));
-		CHECK(read(1.4f, -0.1f) && near(err, 0.1f));
-		for (int i = 0; i < RANGE_STEADY_READINGS; i++) { CHECK(read(1.4f, -0.1f)); }
-		for (int i = 0; i < 5; i++) { CHECK(!read(2.1f, -0.1f)); }
-
-		// No estimate (not finite): shorter steps still pass, longer ones never.
-		CHECK(read(1.4f, NAN));
-		CHECK(!read(0.9f, NAN));
-		CHECK(read(0.9f, NAN) && near(err, 0.6f));
-		for (int i = 0; i < 5; i++) { CHECK(!read(1.4f, NAN)); }
+		// No estimate (not finite): a quick step is a surface change; after a gap shorter
+		// steps still pass as moves, longer ones never.
+		CHECK(!read(3.41f, NAN));
+		CHECK(read(3.41f, NAN) && near(err, 0.f, 1e-3f));
+		CHECK(!read(1.41f, NAN));
+		CHECK(read(1.41f, NAN) && near(err, 0.f, 1e-3f));
+		CHECK(!read(0.9f, NAN, 1000000));
+		CHECK(read(0.9f, NAN) && near(err, 0.51f, 1e-3f));
+		for (int i = 0; i < 5; i++) { CHECK(!read(1.6f, NAN, i == 0 ? 1000000 : 0)); }
 
 		// Gate off: every reading is used, as before.
 		RangeReference open{};
@@ -409,21 +443,22 @@ int main()
 		CHECK(open.error(o, err) && near(err, -2.5f));
 	}
 
-	// An engage starts the check afresh. The distance accepted in the hold before may be
-	// metres off, so the first step after an engage passes at its second reading whichever
-	// way it goes, and the reference is latched there; nothing kept from before the engage
-	// can bring a longer distance back.
+	// An engage starts afresh. The distance accepted in the hold before may be metres off, so
+	// the first step after an engage passes at its second reading whichever way it goes, and
+	// the reference is latched there. A beam through the glass at the engage is latched on
+	// what is behind; when the face shows, the vehicle stays where it is.
 	{
 		WallGuard g = guard(0.f);
 		RangeReference ref{};
 		ref.setSpikeGate(0.25f);
 		float err = 0.f;
 		float hold[3] = {0.f, 0.f, -2.5f};
-		uint64_t t = 0;
+		uint64_t t = 1000000;
 		const auto read = [&](float range_m) {
+			t += 50000;
 			RangeSample r = range(range_m);
-			r.timestamp_us = NOW - 1000 + ++t;
-			const WallGuardOutput o = g.apply(r, NOW, origin, n_north, bx_north, hold);
+			r.timestamp_us = t;
+			const WallGuardOutput o = g.apply(r, t, origin, n_north, bx_north, hold);
 			ref.update(o, r.timestamp_us, 0.f);
 			return ref.error(o, err);
 		};
@@ -435,35 +470,30 @@ int main()
 		ref.engage();
 		CHECK(!read(2.6f) && !ref.valid());
 		CHECK(read(2.6f) && near(ref.reference(), 2.6f) && near(err, 0.f));
-		CHECK(!read(4.f) && !read(4.f));  // after the latch a longer step needs the estimate
-		CHECK(read(2.6f));
+		CHECK(!read(4.f) && read(4.f) && near(err, 0.f));  // glass after the latch: continuous
+		CHECK(!read(2.6f) && read(2.6f) && near(err, 0.f));
 
-		// The hold before ended with the beam through the glass (3.5 m latched and accepted);
-		// this engage is on the wall at 1.5 m. The glass coming back is a longer step the
-		// estimate did not see, and nothing from before the engage says the wall was there.
-		ref.engage();
-		CHECK(!read(3.5f) && read(3.5f) && near(ref.reference(), 3.5f));
-		ref.engage();
-		CHECK(!read(1.5f) && !ref.valid());
-		CHECK(read(1.5f) && near(ref.reference(), 1.5f));
-		for (int i = 0; i < 10; i++) { CHECK(!read(3.5f)); }
-		CHECK(read(1.5f) && near(err, 0.f));
-
-		// Engaged through the glass (3.5 m latched as the wall). When the real wall shows
-		// at 1.5 m it reads as 2 m too close: the input pushes away from it, never at it.
+		// Engaged through the glass (3.5 m latched). When the real wall shows at 1.5 m it is
+		// a surface change: the error stays 0 (before 2026-12-10 it read 2 m too close and
+		// the vehicle backed off by that), and back through the glass it is 0 again.
 		ref.engage();
 		CHECK(!read(3.5f));
 		CHECK(read(3.5f) && near(ref.reference(), 3.5f));
 		CHECK(!read(1.5f));
-		CHECK(read(1.5f) && near(err, 2.f));
+		CHECK(read(1.5f) && near(err, 0.f) && near(ref.surfaceOffset(), -2.f));
 		CHECK(!read(3.5f));
-		CHECK(read(3.5f) && near(err, 0.f));  // back through the glass: at the hold point
-	}
+		CHECK(read(3.5f) && near(err, 0.f) && near(ref.surfaceOffset(), 0.f));
 
-	// The same behind the guard's own gate, as the module runs them: the guard takes the
-	// long readings at the second one (it only ever moves the point away from the wall, so
-	// a long reading costs it nothing), the input never does, and the input is back two
-	// readings after the wall is.
+		// An engage forgets the surface remembered: the hold before may be elsewhere.
+		ref.engage();
+		CHECK(read(3.5f) && near(ref.reference(), 3.5f));
+		CHECK(!read(1.5f) && read(1.5f) && near(ref.surfaceOffset(), -2.f));
+	}
+	// The same behind the guard's own gate, as the module runs them. The guard holds the
+	// first reading of each step back, so the input sees a step one reading late: at a 10 Hz
+	// sensor its first reading is still within RANGE_SURFACE_GAP_US of the last accepted one,
+	// and the step is a surface change. Long readings cost the guard nothing (it only ever
+	// moves the point away from the wall); the input stays continuous through them.
 	{
 		WallGuardLimits l{};
 		l.min_standoff_m = 0.7f;
@@ -474,20 +504,24 @@ int main()
 		ref.setSpikeGate(0.25f);
 		float err = 0.f;
 		float hold[3] = {0.f, 0.f, -2.5f};
-		uint64_t t = 0;
+		uint64_t t = 1000000;
 		const auto read = [&](float range_m) {
+			t += 100000;  // 10 Hz
 			RangeSample r = range(range_m);
-			r.timestamp_us = NOW - 1000 + ++t;
-			const WallGuardOutput o = g.apply(r, NOW, origin, n_north, bx_north, hold);
+			r.timestamp_us = t;
+			const WallGuardOutput o = g.apply(r, t, origin, n_north, bx_north, hold);
 			ref.update(o, r.timestamp_us, 0.f);
 			return ref.error(o, err);
 		};
 
 		CHECK(read(1.5f) && near(err, 0.f));
 
-		for (int i = 0; i < 20; i++) { CHECK(!read(4.2f)); }
+		CHECK(!read(4.2f));  // the guard's gate holds the first one back
+		CHECK(!read(4.2f));  // the input's gate the second
+		for (int i = 0; i < 20; i++) { CHECK(read(4.2f) && near(err, 0.f)); }
 
-		CHECK(!read(1.5f));  // the guard's gate holds the first one back
+		CHECK(!read(1.5f));
+		CHECK(!read(1.5f));
 		CHECK(read(1.5f) && near(err, 0.f));
 		CHECK(near(hold[0], 0.f) && near(ref.reference(), 1.5f));  // nothing moved
 	}
