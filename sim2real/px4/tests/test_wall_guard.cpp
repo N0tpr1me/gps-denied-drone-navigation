@@ -321,12 +321,13 @@ int main()
 		ref.update(o, 3u, 0.f);
 		CHECK(ref.error(o, err) && near(err, -0.02f));
 
-		// A real 0.5 m step after a dropout (a quick one is a surface change: see below).
+		// A real 0.5 m step after a dropout, the estimate moved with it (a step it did not
+		// see is a surface change: see below).
 		o = g.apply(range(1.0f), NOW, origin, n_north, bx_north, hold);
-		ref.update(o, 400000u, 0.f);
+		ref.update(o, 400000u, 0.5f);
 		CHECK(!ref.error(o, err));
 		o = g.apply(range(1.01f), NOW, origin, n_north, bx_north, hold);
-		ref.update(o, 450000u, 0.f);
+		ref.update(o, 450000u, 0.5f);
 		CHECK(ref.error(o, err) && near(err, 0.49f));
 		CHECK(near(ref.reference(), 1.5f));
 
@@ -394,34 +395,27 @@ int main()
 		CHECK(read(1.2f, 0.3f) && near(err, 0.3f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
 		CHECK(read(1.4f, 0.1f) && read(1.5f, 0.f));  // back, reading by reading inside the gate
 
-		// After a dropout (1 s without readings) a step is a move.
-		// The vehicle backed off 0.6 m and the estimate saw it: taken.
+		// After a dropout (1 s without readings): the vehicle backed off 0.6 m and the
+		// estimate saw it: a move.
 		CHECK(!read(2.1f, -0.6f, 1000000));
-		CHECK(read(2.1f, -0.6f) && near(err, -0.6f, 1e-3f));
+		CHECK(read(2.1f, -0.6f) && near(err, -0.6f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
 		// The estimate jumps 0.5 m (the vehicle has not moved, nor the reading): used.
 		CHECK(read(2.1f, -0.1f) && near(err, -0.6f, 1e-3f));
-		// Closer after a gap, the estimate saw nothing (it jumped while the sensor was out and
-		// the vehicle followed it in): taken on the sensor's word, the input pushes away.
+		// After a gap, a step the estimate did not see is a surface change, either way.
+		// Closer: the face, or a move toward the wall the estimate missed while the sensor
+		// was out; the input does not correct the latter (as v22), the guard still keeps
+		// SH_WALL_MIN.
 		CHECK(!read(1.4f, -0.1f, 1000000));
-		CHECK(read(1.4f, -0.1f) && near(err, 0.1f, 1e-3f));
-		// Longer after a gap that nothing explains: not used until the readings come back.
-		for (int i = 0; i < 5; i++) { CHECK(!read(2.4f, -0.1f, i == 0 ? 1000000 : 0)); }
-		CHECK(read(1.41f, -0.1f));
+		CHECK(read(1.4f, -0.1f) && near(err, -0.6f, 1e-3f) && near(ref.surfaceOffset(), -0.7f, 1e-3f));
+		// Longer: used at once, continuous.
+		CHECK(!read(2.6f, -0.1f, 1000000));
+		CHECK(read(2.6f, -0.1f) && near(err, -0.6f, 1e-3f) && near(ref.surfaceOffset(), 0.5f, 1e-3f));
+		// What the estimate says the vehicle moved in the gap is motion, not surface: it
+		// went 0.3 m toward the wall and the beam came back to the surface remembered
+		// (-0.7 m): a switch to it, and the error shows the 0.3 m.
+		CHECK(!read(1.1f, 0.2f, 1000000));
+		CHECK(read(1.1f, 0.2f) && near(ref.surfaceOffset(), -0.7f, 1e-3f) && near(err, -0.3f, 1e-3f));
 
-		// The face, a dropout, then through the glass: a longer step after a gap that lands
-		// where the estimate puts the surface remembered is a switch, not a move.
-		CHECK(!read(3.41f, -0.1f));
-		CHECK(read(3.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 0.09f, 1e-3f));
-		CHECK(!read(1.41f, -0.1f));
-		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f));
-		CHECK(!read(3.41f, -0.1f, 1000000));
-		CHECK(read(3.41f, -0.1f) && near(ref.surfaceOffset(), 2.f, 1e-3f) && near(err, 0.09f, 1e-3f));
-		// The other way, shorter after a gap onto the face: a switch as well.
-		CHECK(!read(1.41f, -0.1f, 1000000));
-		CHECK(read(1.41f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f) && near(err, 0.09f, 1e-3f));
-		// Shorter after a gap and on no surface remembered: a move, on the sensor's word.
-		CHECK(!read(1.1f, -0.1f, 1000000));
-		CHECK(read(1.1f, -0.1f) && near(ref.surfaceOffset(), 0.f, 1e-3f) && near(err, 0.4f, 1e-3f));
 		ref.engage();  // start clean for the next part
 		CHECK(read(1.1f, 0.f) && near(ref.reference(), 1.1f) && near(ref.surfaceOffset(), 0.f));
 

@@ -678,18 +678,15 @@ def test_range_surface_memory_follows_the_module():
     # a quick step the estimate saw is a move
     assert not read(-0.3, 0.3) and read(-0.3, 0.3) and abs(err() - 0.3) < 1e-3
     assert read(-0.1, 0.1) and read(0.0)
-    # after a gap: backed off 0.6 m and the estimate saw it: taken
+    # after a gap: backed off 0.6 m and the estimate saw it: a move
     assert not read(0.6, -0.6, gap=1.0) and read(0.6, -0.6) and abs(err() + 0.6) < 1e-3
-    # closer after a gap that the estimate did not see: a move, the input pushes away
-    assert not read(-0.1, -0.6, gap=1.0) and read(-0.1, -0.6) and abs(err() - 0.1) < 1e-3
-    # longer after a gap that nothing explains: not used until the readings come back
-    assert not read(0.9, -0.6, gap=1.0) and not any(read(0.9, -0.6) for _ in range(4))
-    assert read(-0.09, -0.6)
-    # through the glass, a dropout, the face: after a gap, onto the remembered surface is
-    # a switch either way
-    assert not read(1.9, -0.6) and read(1.9, -0.6) and abs(err() - 0.1) < 0.02
-    assert not read(-0.1, -0.6, gap=1.0) and read(-0.1, -0.6) and abs(err() - 0.1) < 0.02
-    assert not read(1.9, -0.6, gap=1.0) and read(1.9, -0.6) and abs(err() - 0.1) < 0.02
+    # after a gap, a step the estimate did not see is a surface change, either way
+    assert not read(-0.1, -0.6, gap=1.0) and read(-0.1, -0.6) and abs(err() + 0.6) < 1e-3
+    assert not read(1.1, -0.6, gap=1.0) and read(1.1, -0.6) and abs(err() + 0.6) < 1e-3
+    # what the estimate moved in the gap is motion: 0.3 m toward the wall, and the beam
+    # back on the remembered surface (the -0.1 one): a switch, the error shows the 0.3 m
+    assert not read(-0.4, -0.3, gap=1.0) and read(-0.4, -0.3) and abs(err() + 0.3) < 1e-3
+    assert torch.allclose(env.range_off, torch.full((2,), -0.7), atol=1e-3)
 
     # switched off, it is the check of 2026-11-26: a long reading is never used
     old = StructureHoldEnv(still_air(range=dataclasses.replace(rc, surface_memory=False)),

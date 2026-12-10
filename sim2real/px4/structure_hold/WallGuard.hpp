@@ -260,52 +260,47 @@ private:
  * again (docs/wall-range.md "Readings that are too long"). The input must not take either
  * jump as the vehicle moving: a longer one flew v24 at the wall in 59 % of mock episodes
  * with such a sensor, and a shorter one, after a reference latched through the glass, backed
- * it off by the whole extra distance. So a step is sorted by when it came:
+ * it off by the whole extra distance. A vehicle that moves changes the reading a little at a
+ * time, inside the gate (0.25 m) from one reading to the next, and that is always followed.
+ * A step bigger than the gate, confirmed by a second reading, is sorted so:
  *
- * - A **surface change**: the new distance's first reading came within
- *   RANGE_SURFACE_GAP_US of the last accepted one, and the estimate did not move along the
- *   normal by as much. A vehicle that moves changes the reading a little at a time, inside
- *   the gate (0.25 m) from one reading to the next; a step that big with no readings missing
- *   is the beam hitting something else, not the vehicle moving. (The guard's own gate holds
- *   each step's first reading back, so this one is the step's second: the limit leaves room
- *   for a 10 Hz sensor.) The
- *   input stays usable and continuous: the jump is added to the surface offset (``_off_m``),
- *   so the error is still the vehicle's motion against the surface latched at engage. The
- *   offset of the surface left behind is remembered (``_alt_m``), and a jump that lands back
- *   on it within the gate switches to it exactly, so flicker between the glass and what is
- *   behind it, however long it goes on, adds no error. A third distance replaces the one
- *   remembered. Short returns off dust are surface changes too: the vehicle holds, rather
- *   than backing off as it did before 2026-12-10 (the wall guard, which only ever moves
- *   the point away from the wall, still takes them on its own gate).
- * - After a gap in the readings (a dropout), a step that lands where the estimate puts the
- *   other surface remembered is a **switch** to it: the beam went through the glass, or
- *   came back to the face, while the sensor was out. In the mock, where the rangefinder
- *   drops out about once a hold, taking these as moves left v24 backing off by the extra
- *   distance in 2 % of the holds on glass.
- * - Otherwise a **move**: a step after a gap, or one the estimate's own motion along the
- *   normal explains within the gate. A step to a shorter distance is taken on the sensor's
- *   word: it moves the vehicle away from the wall, and it is the case the input exists for
- *   (the estimate jumped and the vehicle followed it in while the sensor was out). A step
- *   to a longer distance after a gap needs the estimate's word; otherwise the input stays
- *   unusable, and the policy flies on the estimate as without a rangefinder, until the
- *   readings come back to within the gate of the last accepted distance.
+ * - A **move** when the estimate moved along the normal by as much (within the gate) since
+ *   the last accepted reading: the vehicle went there (after a dropout, say).
+ * - Otherwise a **surface change**: the beam hits something else. The input stays usable
+ *   and continuous: the jump, less what the estimate says the vehicle moved meanwhile, goes
+ *   into the surface offset (``_off_m``), so the error is still the vehicle's motion against
+ *   the surface latched at engage. The offset of the surface left behind is remembered
+ *   (``_alt_m``), and a jump that lands back on it within the gate switches to it exactly,
+ *   so flicker between the glass and what is behind it, however long it goes on, adds no
+ *   error. A third distance replaces the one remembered. Short returns off dust are surface
+ *   changes too: the vehicle holds, rather than backing off as it did before 2026-12-10
+ *   (the wall guard, which only ever moves the point away from the wall, still takes them
+ *   on its own gate).
+ * - With no estimate (``along_m`` not finite, as in the range hover): a step whose first
+ *   reading came within RANGE_SURFACE_GAP_US of the last accepted one is a surface change
+ *   (nothing that holds covers the gate between two readings that close; the guard's own
+ *   gate holds each step's first reading back, so this is the step's second, and the limit
+ *   leaves room for a 10 Hz sensor). After a gap a shorter step is a move, on the sensor's
+ *   word (away from the wall), and a longer one is not used until the readings come back to
+ *   within the gate of the last accepted distance.
  *
- * What the switch after a gap gives up: a move toward the wall during a dropout that the
- * estimate did not see, and that happens to land within the gate of the remembered surface,
- * is taken for the beam coming back to it. The input then holds the vehicle that much nearer
- * the wall, as v22 (no range input) would; the wall guard still keeps SH_WALL_MIN.
- *
- * ``along_m`` is the estimated position along the wall normal (toward the wall, any
- * origin); not finite, a step after a gap to a longer distance is never accepted. Gradual
- * change, reading by reading inside the gate, is always the vehicle moving and is followed.
+ * What this gives up: a move during a range dropout that the estimate did not see (its
+ * error grew while the sensor was out) is taken for a change of surface, so the input does
+ * not correct it; the policy then holds where the estimate says, as v22 (no range input)
+ * does, and the wall guard still keeps SH_WALL_MIN. An error that grows while the sensor
+ * reads, which is how a jump shows (the vehicle follows the jumped estimate reading by
+ * reading), is followed as before. Before 2026-12-10 such a step was a move when shorter
+ * and not used when longer: in the mock, where the rangefinder drops out about once a hold,
+ * the face showing after a dropout with the reference latched through the glass backed
+ * v24 off by the extra distance.
  *
  * An engage starts afresh: the last accepted distance is from the hold before, perhaps
  * minutes and metres away, so the first step after it passes at its second reading
  * whichever way it goes, as a move, and no other surface is remembered. The reference is
  * latched on the next accepted reading, on whatever surface the beam is on then, which
- * becomes offset 0. A beam that is through the glass
- * at the engage is latched on what is behind, and when the face shows the step is a surface
- * change: the vehicle stays where it is (before 2026-12-10 it backed off by the extra).
+ * becomes offset 0. A beam that is through the glass at the engage is latched on what is
+ * behind, and when the face shows the step is a surface change: the vehicle stays where it
+ * is (before 2026-12-10 it backed off by the extra).
  */
 constexpr uint64_t RANGE_SURFACE_GAP_US = 250000;  // a 10 Hz sensor behind the guard's gate, with room
 
@@ -398,19 +393,19 @@ private:
 			return;
 		}
 
-		// The second reading of a step: a surface change, a move, or neither yet.
+		// The second reading of a step: a move the estimate saw, or a surface change.
 		const float jump = wall_m - _accepted_m;
 		const float moved = along_m - _accepted_along_m;  // toward the wall; NaN without an estimate
+		const bool estimate = std::isfinite(moved);
 		const bool seen = std::fabs(jump + moved) <= _gate_m;  // the estimate went as far: false on NaN
 		const bool quick = _pending_us > _accepted_us && _pending_us - _accepted_us <= RANGE_SURFACE_GAP_US;
-		// After a gap: lands where the estimate puts the surface remembered.
-		const bool other = _have_alt && std::fabs(jump + moved - (_alt_m - _off_m)) <= _gate_m;
 
-		if (quick && !seen) {  // the beam hit something else
-			const float off = _off_m + jump;
+		if (!seen && (quick || estimate)) {  // the beam hit something else
+			// What the estimate says the vehicle moved meanwhile is motion, not surface.
+			const float off = _off_m + jump + (estimate ? moved : 0.f);
 
 			if (_have_alt && std::fabs(off - _alt_m) <= _gate_m) {
-				switchSurface();
+				switchSurface();  // back on the surface remembered: its offset as it was
 
 			} else {
 				_alt_m = _off_m;
@@ -418,10 +413,7 @@ private:
 				_have_alt = true;
 			}
 
-		} else if (!quick && !seen && other) {
-			switchSurface();
-
-		} else if (!seen && jump > 0.f) {  // longer after a gap, nothing explains it
+		} else if (!seen && jump > 0.f) {  // longer after a gap, and no estimate to tell
 			_pending_m = wall_m;
 			_sample_ok = false;
 			return;

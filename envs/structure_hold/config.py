@@ -300,14 +300,14 @@ class RangeSensor:
     first step after one passes either way.
 
     ``surface_memory`` (on, as in the module since 2026-12-10; it replaces the rules of the
-    paragraph above, which ``long_step_check`` alone keeps) sorts a step by when it came. A
-    step whose first reading follows the last accepted one within ``RANGE_SURFACE_GAP_S``
-    and that the estimate did not see is the beam hitting something else (the glass, or
-    what is behind it): the input stays usable, the jump goes into a surface offset, and the
-    surface left behind is remembered so that flicker between two surfaces adds no error. A
-    step after a gap that lands where the estimate puts the remembered surface is a switch
-    to it; any other is a move: shorter on the sensor's word, longer with the estimate's
-    (``RangeReference``, WallGuard.hpp).
+    paragraph above, which ``long_step_check`` alone keeps): a step the estimate saw is the
+    vehicle moving; any other is the beam hitting something else (the glass, or what is
+    behind it). The input then stays usable: the jump, less what the estimate moved, goes
+    into a surface offset, and the surface left behind is remembered so that flicker
+    between two surfaces adds no error. Without a finite estimate a step whose first reading
+    follows the last accepted one within ``RANGE_SURFACE_GAP_S`` is a surface change, and
+    after a gap a shorter step is a move and a longer one waits (``RangeReference``,
+    WallGuard.hpp).
 
     ``latch_reference`` takes the input's reference the way the module does: the hold
     point's wall distance as the first accepted reading after an engage measures it (the
