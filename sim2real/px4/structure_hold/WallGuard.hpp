@@ -264,29 +264,32 @@ private:
  * time, inside the gate (0.25 m) from one reading to the next, and that is always followed.
  * A step bigger than the gate, confirmed by a second reading, is sorted so:
  *
- * - A **move** when the estimate moved along the normal by as much (within the gate) since
- *   the last accepted reading: the vehicle went there (after a dropout, say).
- * - Otherwise a **surface change**: the beam hits something else. The input stays usable
- *   and continuous: the jump, less what the estimate says the vehicle moved meanwhile, goes
- *   into the surface offset (``_off_m``), so the error is still the vehicle's motion against
- *   the surface latched at engage. The offset of the surface left behind is remembered
+ * - A **surface change** when its first reading came within RANGE_SURFACE_GAP_US of the
+ *   last accepted one: nothing that holds covers the gate between two readings that close
+ *   (the guard's own gate holds each step's first reading back, so this is the step's
+ *   second, and the limit leaves room for a 10 Hz sensor). The estimate is not asked: a jump
+ *   of its own at that moment would read as motion.
+ * - After a gap (a dropout), a **move** when the estimate moved along the normal by as much
+ *   (within the gate) since the last accepted reading: the vehicle went there.
+ * - After a gap, otherwise, a **surface change** too, less what the estimate says the
+ *   vehicle moved meanwhile.
+ *
+ * On a surface change the input stays usable and continuous: the jump goes into the surface
+ * offset (``_off_m``), so the error is still the vehicle's motion against the surface
+ * latched at engage. The offset of the surface left behind is remembered
  *   (``_alt_m``), and a jump that lands back on it within the gate switches to it exactly,
  *   so flicker between the glass and what is behind it, however long it goes on, adds no
  *   error. A third distance replaces the one remembered. Short returns off dust are surface
  *   changes too: the vehicle holds, rather than backing off as it did before 2026-12-10
  *   (the wall guard, which only ever moves the point away from the wall, still takes them
  *   on its own gate).
- * - With no estimate (``along_m`` not finite, as in the range hover): a step whose first
- *   reading came within RANGE_SURFACE_GAP_US of the last accepted one is a surface change
- *   (nothing that holds covers the gate between two readings that close; the guard's own
- *   gate holds each step's first reading back, so this is the step's second, and the limit
- *   leaves room for a 10 Hz sensor). After a gap a shorter step is a move, on the sensor's
- *   word (away from the wall), and a longer one is not used until the readings come back to
- *   within the gate of the last accepted distance.
+ * - With no estimate (``along_m`` not finite, as in the range hover), after a gap: a shorter
+ *   step is a move, on the sensor's word (away from the wall), and a longer one is not used
+ *   until the readings come back to within the gate of the last accepted distance.
  *
  * What this gives up: a move during a range dropout that the estimate did not see (its
- * error grew while the sensor was out) is taken for a change of surface, so the input does
- * not correct it; the policy then holds where the estimate says, as v22 (no range input)
+ * error grew while the sensor was out), or a move faster than the gate between two quick
+ * readings, is taken for a change of surface, so the input does not correct it; the policy then holds where the estimate says, as v22 (no range input)
  * does, and the wall guard still keeps SH_WALL_MIN. An error that grows while the sensor
  * reads, which is how a jump shows (the vehicle follows the jumped estimate reading by
  * reading), is followed as before. Before 2026-12-10 such a step was a move when shorter
@@ -400,9 +403,12 @@ private:
 		const bool seen = std::fabs(jump + moved) <= _gate_m;  // the estimate went as far: false on NaN
 		const bool quick = _pending_us > _accepted_us && _pending_us - _accepted_us <= RANGE_SURFACE_GAP_US;
 
-		if (!seen && (quick || estimate)) {  // the beam hit something else
-			// What the estimate says the vehicle moved meanwhile is motion, not surface.
-			const float off = _off_m + jump + (estimate ? moved : 0.f);
+		if (quick || (!seen && estimate)) {  // the beam hit something else
+			// After a gap, what the estimate says the vehicle moved meanwhile is motion, not
+			// surface. Between two quick readings the vehicle cannot have moved the gate,
+			// and the estimate is not asked: a jump of its own there would corrupt the
+			// offset (in the mock it did, and flew v24 into the wall).
+			const float off = _off_m + jump + (quick ? 0.f : moved);
 
 			if (_have_alt && std::fabs(off - _alt_m) <= _gate_m) {
 				switchSurface();  // back on the surface remembered: its offset as it was

@@ -675,9 +675,9 @@ def test_range_surface_memory_follows_the_module():
     # dust: two short returns that agree are a surface change too, and the wall behind
     assert not read(-1.1) and read(-1.08) and abs(err()) < 0.03
     assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
-    # a quick step the estimate saw is a move
-    assert not read(-0.3, 0.3) and read(-0.3, 0.3) and abs(err() - 0.3) < 1e-3
-    assert read(-0.1, 0.1) and read(0.0)
+    # a quick step is a surface change whatever the estimate says (it jumped 0.3 m then)
+    assert not read(-0.3, 0.3) and read(-0.3, 0.3) and abs(err()) < 1e-3
+    assert not read(0.0) and read(0.0) and abs(err()) < 1e-3
     # after a gap: backed off 0.6 m and the estimate saw it: a move
     assert not read(0.6, -0.6, gap=1.0) and read(0.6, -0.6) and abs(err() + 0.6) < 1e-3
     # after a gap, a step the estimate did not see is a surface change, either way

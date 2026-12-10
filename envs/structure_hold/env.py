@@ -586,10 +586,10 @@ class StructureHoldEnv:
         check = rc.long_step_check
         memory = rc.surface_memory
         if memory:
-            # RangeReference::step (WallGuard.hpp): a step the estimate saw is a move; any
-            # other is a surface change (quick, or with an estimate), its offset the jump less
-            # what the estimate moved; with no estimate after a gap, shorter is a move and
-            # longer waits. NaN compares false.
+            # RangeReference::step (WallGuard.hpp): a quick step is a surface change; after
+            # a gap one the estimate saw is a move, any other a surface change less what the
+            # estimate moved; with no estimate after a gap, shorter is a move and longer
+            # waits. NaN compares false.
             along = self.to_latched(self.estimate_pos) @ self.wall_normal
             jump = wall - self.range_accepted
             moved = along - self.range_along
@@ -597,10 +597,11 @@ class StructureHoldEnv:
             seen = (jump + moved).abs() <= gate
             quick = self.range_pending_gap <= RANGE_SURFACE_GAP_S
             fresh = self.range_fresh
-            surf = step & ~fresh & ~seen & (quick | est)
+            surf = step & ~fresh & (quick | (~seen & est))
             refuse = step & ~fresh & ~seen & ~quick & ~est & (jump > 0)
             step = step & ~refuse
-            new_off = self.range_off + jump + torch.where(est, moved, torch.zeros_like(moved))
+            new_off = self.range_off + jump + torch.where(quick | ~est, torch.zeros_like(moved),
+                                                          moved)
             on_alt = (new_off - self.range_alt).abs() <= gate
             do_switch = surf & on_alt
             do_new = surf & ~on_alt

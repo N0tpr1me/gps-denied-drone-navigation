@@ -390,10 +390,11 @@ int main()
 		CHECK(!read(1.5f, 0.f));
 		CHECK(read(1.5f, 0.f) && near(err, 0.f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
 
-		// A step the estimate saw is a move, even a quick one: the vehicle went 0.3 m.
+		// A quick step is a surface change whatever the estimate says: it jumped 0.3 m at
+		// that moment, and the vehicle cannot have gone 0.3 m between two readings.
 		CHECK(!read(1.2f, 0.3f));
-		CHECK(read(1.2f, 0.3f) && near(err, 0.3f, 1e-3f) && near(ref.surfaceOffset(), 0.f));
-		CHECK(read(1.4f, 0.1f) && read(1.5f, 0.f));  // back, reading by reading inside the gate
+		CHECK(read(1.2f, 0.3f) && near(err, 0.f, 1e-3f) && near(ref.surfaceOffset(), -0.3f, 1e-3f));
+		CHECK(!read(1.5f, 0.f) && read(1.5f, 0.f) && near(ref.surfaceOffset(), 0.f));
 
 		// After a dropout (1 s without readings): the vehicle backed off 0.6 m and the
 		// estimate saw it: a move.
