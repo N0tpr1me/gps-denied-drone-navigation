@@ -110,7 +110,7 @@ the row says so. A partner's flight logs are what turn the guesses into numbers
 | Factor | What it does | Mock | Gazebo | Where |
 | --- | --- | --- | --- | --- |
 | Noise, scale error, stray returns, dropouts, the beam meeting the wall at an angle | The wall distance the guard and v24 read is off | yes | yes | `cfg.range`; `--rangefinder`, `field_degrade` |
-| Glass, water, a mirror-like face | The beam goes through or bounces away: it reads what is behind, 0.5 to 3 m too far, some of the time | **new** | **new** (scripted reading in the estimate bridge, `glass:` profile block, `glass_*` profiles) | `range.glass_*`, `range.surface_memory` (2026-12-10). Outside the envelope ("do not use next to glass") unless the proposed row of 2026-12-10 is taken |
+| Glass, water, a mirror-like face | The beam goes through or bounces away: it reads what is behind, 0.5 to 3 m too far, some of the time | **new** | **new** (scripted reading in the estimate bridge, `glass:` profile block, `glass_*` profiles) | `range.glass_*`, `range.surface_memory` (2026-12-10). Inside the envelope since 2026-12-12 for a v24 build with the surface memory, GPS off (safety manual 1.16) |
 | A black, wet or sunlit face | The sensor loses the wall for seconds | yes | partly | Existing dropout and outlier knobs, harder: the `range_lost` cell |
 
 ### GPS, when it is fused

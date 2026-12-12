@@ -195,8 +195,9 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   after a dropout the estimate did not see, is a change of surface kept as an offset, and
   Structure Hover on the rangefinder runs through its own copy. v24 on glass holds as tight
   as without it in the mock and in Gazebo (`glass_*` estimate-bridge profiles,
-  `eval/configs/glass_water.yaml`). Such faces stay outside the envelope until Zain decides
-  the proposed row (safety manual 1.15, F15, F54, F55).
+  `eval/configs/glass_water.yaml`). Since 2026-12-12 (Decided, Zain) such faces are inside
+  the envelope for a v24 build with the surface memory, GPS off, with the rangefinder's
+  guards accepted as lost there; water spray stays out (safety manual 1.16, F15, F54, F55).
 - Gate 1 (sim): passed on the x500 through the EKF2-like fusion, nominal and stress
   (dropout cell capped at 3 s; 3 to 5 s is a known estimator limit, the 5 s watchdog
   `SH_WD_EST_TO` takes over). Interviews, the other half of Gate 1, are still open.

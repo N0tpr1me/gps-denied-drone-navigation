@@ -321,6 +321,11 @@ ray through a pane. Water below (a downward rangefinder over water, with
 which water does not spoil. The wall guard still has nothing for glass (F15): it guards
 the wall only when the beam is on the face. Structure Land's guard reads the same sensor.
 
+**Decided (2026-12-12, Zain).** Glass, wet or mirror-like faces and standing water are
+inside the envelope for a v24 build with the surface memory, GPS off, with the
+rangefinder's guards accepted as lost while the beam is through; water spray stays out
+(safety manual 1.16, `docs/decisions.md` 2026-12-12).
+
 ## Where it stands
 
 v24 beats v22 everywhere it was measured in the mock, most with a rangefinder (Gazebo-like
