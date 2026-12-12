@@ -3,9 +3,9 @@
 | | |
 | --- | --- |
 | Document | Structure Hold safety manual, with the failure table (FMEA) |
-| Version | 1.15, ready for sign-off (section 8); 1.0 to 1.14 were not signed |
-| Date | 2026-12-10 |
-| Checked against | `main` at `868aeb4` (1.0) plus the pilot status messages of 1.1, the `field_degrade` flights of 1.2 (`def668f`), the GPS-on flights of 1.3 (`abc8fe7`, module unchanged), the height-reference value of 1.4, the wall guard spike gate of 1.5 (`9e0324e`), the keep-out of 1.6 (`cbb68ba`), the guarded modes' back-off of 1.7, the guards' retreat cap of 1.8 (`SH_SHIFT_MAX`), the VIO runaway trip and pre-arm VIO check of 1.9 (`SH_WD_VIO_DV`, `SH_WD_EV_CUT`, `SH_WD_GND_V`) the surface pass of 1.10 (`SH_PASS_LEN`, off by default) and the Gate 2 numbers scored like for like of 1.11 (F8, no module change), and the rangefinder's surface memory of 1.15 (`RangeReference`, range input and Structure Hover on the rangefinder): module parameters, trips, handback order and pilot messages as in `sim2real/px4/structure_hold/`; results as in `docs/baseline.md`, `docs/field-faults.md` and `docs/surface-passes.md` |
+| Version | 1.16, ready for sign-off (section 8); 1.0 to 1.15 were not signed |
+| Date | 2026-12-12 |
+| Checked against | `main` at `868aeb4` (1.0) plus the pilot status messages of 1.1, the `field_degrade` flights of 1.2 (`def668f`), the GPS-on flights of 1.3 (`abc8fe7`, module unchanged), the height-reference value of 1.4, the wall guard spike gate of 1.5 (`9e0324e`), the keep-out of 1.6 (`cbb68ba`), the guarded modes' back-off of 1.7, the guards' retreat cap of 1.8 (`SH_SHIFT_MAX`), the VIO runaway trip and pre-arm VIO check of 1.9 (`SH_WD_VIO_DV`, `SH_WD_EV_CUT`, `SH_WD_GND_V`) the surface pass of 1.10 (`SH_PASS_LEN`, off by default) and the Gate 2 numbers scored like for like of 1.11 (F8, no module change), the rangefinder's surface memory of 1.15 (`RangeReference`, range input and Structure Hover on the rangefinder) and the glass and water envelope row of 1.16 (no module change): module parameters, trips, handback order and pilot messages as in `sim2real/px4/structure_hold/`; results as in `docs/baseline.md`, `docs/field-faults.md` and `docs/surface-passes.md` |
 | Owner | Zain |
 | Companion | `docs/integration-guide.md` (the interface: inputs, modes, trips, parameters, messages) |
 
@@ -69,6 +69,7 @@ Tested in simulation inside this envelope. Outside it, nothing is claimed.
 | Wind | Mean wind up to 8 m/s with gusts. The mock trains every direction; Gazebo flew 0, 4 and 8 m/s straight into the wall, the hardest case | `docs/gate1.md`, `docs/baseline.md` |
 | Estimate faults trained on | Delay 50 to 150 ms, noise, slow bias drift, jumps, dropouts up to 3 s | `envs/estimate`, `docs/decisions.md` |
 | Surface pass (`SH_PASS_LEN`, off by default) | One straight line of up to 10 m along the face, or up or down it, at 0.1 to 1 m/s, at the standoff of the engage. Flown in simulation at 5 m and 0.5 m/s. The face must be flat and the line clear for the whole length: the wall guard keeps `SH_WALL_MIN` on the rangefinder along it, and the keep-out stops the pass before an obstacle the collision-prevention sensors see, but **without those sensors nothing on board sees an obstacle on the line** (F48). The pilot watches the whole pass | `docs/surface-passes.md`, `sitl_test.py --pass-len` |
+| Glass, wet or mirror-like faces, water (since 1.16) | Allowed only with all of these: a v24 build of the module with the rangefinder's surface memory (1.15 or later); GPS off; and the reviewer accepts that while the beam is through the glass or off the water, the wall guard, Structure Land's guard and the range hover's distance guard nothing, the same terms as flying without the forward rangefinder (F15). In simulation v24 holds as tight on glass as without it and backs away from none of it (F54, F55). The glass numbers (how far, how often, how long the beam goes through) are assumed, not measured on a real sensor | `docs/wall-range.md` "Glass and water: the surface memory"; `docs/decisions.md` 2026-12-12 |
 | Height above ground | Tested 2 to 3.5 m. Engaging on the ground is refused | `sitl_test.py` ground-engage check |
 | Visibility | The VIO must keep tracking: dust, fog, steam or darkness that make it noisier and walk off are simulated (F36, F37) but only up to a VIO that still runs, with its noise about 5 cm, losses under a second and a walk of 0.1 m/sqrt(s). A VIO that stops is F4. A VIO that runs away (heavy dust) trips the hold and is taken out of EKF2, but the drone then coasts along the structure until the pilot stops it (F46): stop the hold when the VIO degrades | `docs/field-faults.md` (degrade, heavy dust) |
 
@@ -82,16 +83,13 @@ Tested in simulation inside this envelope. Outside it, nothing is claimed.
   wall (F27).
 - Next to a structure the rangefinder cannot see reliably: thin poles, mesh, or a face more
   than 35 deg off the heading.
-- **Facing glass, a mirror-like or polished face, a wet face, standing water or water
-  spray.** The beam goes through or bounces away and the sensor reads what is behind, too
-  far. The wall guard then guards nothing (F15). Since 1.15 the policy's range input and
-  Structure Hover on the rangefinder remember what the beam hits, so a long reading no
-  longer moves the drone (F54, F55: in simulation v24 holds as tight as without glass, also
-  with the beam through the glass at the engage). The guard is still blind, the glass
-  numbers are assumed and no real sensor has been tested at real glass, so this item
-  stands until the owner decides the proposed row of 2026-12-10 in `docs/decisions.md`
-  (allow such faces for a v24 build on the same terms as flying without the guards, GPS
-  off). If the face may be any of these, do not fly Structure Hold at it until then.
+- **Facing glass, a mirror-like or polished face, a wet face or standing water** outside
+  the conditions of the envelope row (section 2 table): with a build older than 1.15 or
+  one without the range input (a v22 build), with GPS on, or where the reviewer has not
+  accepted losing the rangefinder's guards there. Before 1.15 a long reading backed the
+  drone off by metres or, with the range hover, flew it at the wall (F54, F55).
+- **In water spray** (a jet, a waterfall, spray off a hull): it puts short returns on the
+  rangefinder (F37) and water on the camera; treat it as the visibility item below.
 - In dust, fog, steam, smoke or darkness that the VIO cannot track through: the drone holds
   what the VIO says, so when the VIO walks off, the drone walks with it (F36). Stop the
   hold and back off as soon as the ground station shows VIO quality dropping, the hold
@@ -321,7 +319,9 @@ table are checked against the module by `sim2real/px4/tests/test_safety_manual.p
   long on glass or a wet face) is unit tests, mock episodes and Gazebo flights with a
   scripted reading and assumed numbers (0.5 to 3 m too far, 20 to 80 % or 70 to 95 % of
   the time); no real sensor on real glass. F55 (the range hover on glass) is a unit test
-  only. Water below a downward rangefinder used as the height reference is not modelled.
+  only. The envelope allows glass and water since 1.16 on those assumed numbers: a
+  partner's first holds near glass should log the forward rangefinder at full rate so the
+  numbers can be checked. Water below a downward rangefinder used as the height reference is not modelled.
 - F36 and F37 (dust, fog, low light) are one `degrade` setting on two seeds; a harsher
   degrade, more seeds and a longer cloud are next.
 - F46 (VIO runaway) is one setting on two seeds in Gazebo. After the trip the drone coasts
@@ -382,6 +382,7 @@ signed again. Record each one below.
 | 1.13 | 2026-11-26 | this PR | v24 released in the module in place of v22 (decision row 2026-11-10, held until the long-step check of 1.12 was in): the policy layer, the fallback row, F8 and F28 name it; v22 stays the policy for a drone without a forward rangefinder | |
 | 1.14 | 2026-11-27 | this PR | The failure table brought up to the 8-seed Gazebo flights on barometer height (`docs/fault-rates.md` "The Gazebo half", 2026-11-10, v22 and tuned PX4) and the degrade flights with v24 (2026-11-27): F1 and F2 effect and residual on barometer height (no climb, no trip; the vision-height numbers kept as such), F4 and F7 (tuned PX4 touched on 2 and 4 of 8), F6 (tuned PX4 flew off on 2 of 8; Structure Hover slid up to 1.24 m along the wall after the trip), F27 (tuned PX4 8 of 8), **F36: v24 0 of 8 touched; v22 1 of 8, so its residual is 3 for a v22 build (was 2)** | |
 | 1.15 | 2026-12-10 | this PR | Glass, wet or mirror-like faces and water (Proposed decision row 2026-12-10): the policy's range input and Structure Hover on the rangefinder remember what the beam hits (`RangeReference` surface memory); section 2 do-not-use item rewritten (it stands until the owner decides the row), F54 brought up to the mock and Gazebo flights, new F55 (the range hover closing on a long reading, found and fixed), section 7 | |
+| 1.16 | 2026-12-12 | this PR | Zain's decision (card, 2026-12-12, row of that date): glass, wet or mirror-like faces and standing water move from the do-not-use list to a conditional envelope row (v24 build with the surface memory, GPS off, the rangefinder's guards accepted as lost there); water spray stays on the do-not-use list. No module change | |
 
 ## Change control
 
