@@ -32,6 +32,9 @@
     glass: null             # or glass.Glass keys ({extra_m: [0.5, 3.0], frac: [0.2, 0.8]}):
                             #   the forward rangefinder faces glass or water and reads what
                             #   is behind for stretches (glass.py); acts with a rangefinder only
+    doors: null             # or doors.Doors keys ({every_s: 20, step_m: [0.2, 1.0]}): the
+                            #   barometer height steps as if doors changed the air pressure
+                            #   (doors.py), from the anchor on
 
 Shipped profiles live in ``profiles/``: ``clean`` (the T7 reference), ``vio_default``
 (the ``envs.estimate`` defaults, i.e. what training uses), ``vio_after_takeoff``
@@ -57,6 +60,7 @@ from sim2real.estimate_bridge.bridge import (
     FrameMistake,
     Rangefinder,
 )
+from sim2real.estimate_bridge.doors import Doors
 from sim2real.estimate_bridge.field_faults import FieldFault, parse_field_faults
 from sim2real.estimate_bridge.glass import Glass
 from sim2real.estimate_bridge.gps import GpsFault, GpsSource, parse_gps_faults
@@ -84,6 +88,7 @@ class EstimateProfile:
     gps_faults: tuple[GpsFault, ...] = ()
     vision_yaw: VisionYaw | None = None  # a scripted heading error (vision_yaw.py)
     glass: Glass | None = None  # the rangefinder faces glass or water (glass.py)
+    doors: Doors | None = None  # pressure steps on the barometer (doors.py)
 
     def __post_init__(self) -> None:
         if self.fault_anchor not in FAULT_ANCHORS:
@@ -110,7 +115,7 @@ class EstimateProfile:
         unknown = set(d) - {"name", "seed", "divisor", "estimate", "fault_anchor",
                             "fault_anchor_s", "fault_anchor_alt_m", "bias_from_anchor",
                             "rangefinder", "field_faults", "frame_mistake", "gps",
-                            "gps_faults", "vision_yaw", "glass"}
+                            "gps_faults", "vision_yaw", "glass", "doors"}
         if unknown:
             raise ValueError(f"unknown profile keys: {sorted(unknown)}")
         if "name" not in d:
@@ -131,6 +136,7 @@ class EstimateProfile:
         gps = d.get("gps")
         vyaw = d.get("vision_yaw")
         glass = d.get("glass")
+        doors = d.get("doors")
         return cls(name=str(d["name"]), seed=int(d.get("seed", 0)), divisor=divisor,
                    estimate=cfg, fault_anchor=str(d.get("fault_anchor", "start")),
                    fault_anchor_s=float(d.get("fault_anchor_s", 25.0)),
@@ -142,7 +148,8 @@ class EstimateProfile:
                    gps=None if gps is None else GpsSource.from_dict(gps),
                    gps_faults=parse_gps_faults(d.get("gps_faults")),
                    vision_yaw=None if vyaw is None else VisionYaw.from_dict(vyaw),
-                   glass=None if glass is None else Glass.from_dict(glass))
+                   glass=None if glass is None else Glass.from_dict(glass),
+                   doors=None if doors is None else Doors.from_dict(doors))
 
     def with_seed(self, seed: int) -> EstimateProfile:
         """The same profile with another seed (fault anchor and everything else kept)."""
@@ -171,7 +178,8 @@ class EstimateProfile:
                 "gps": None if self.gps is None else self.gps.to_dict(),
                 "gps_faults": [f.to_dict() for f in self.gps_faults],
                 "vision_yaw": None if self.vision_yaw is None else self.vision_yaw.to_dict(),
-                "glass": None if self.glass is None else self.glass.to_dict()}
+                "glass": None if self.glass is None else self.glass.to_dict(),
+                "doors": None if self.doors is None else self.doors.to_dict()}
 
     def bridge(self, dt: float | None = None, divisor: int | None = None) -> EstimateBridge:
         """The bridge this profile describes (``dt`` / ``divisor`` overrides for replays)."""

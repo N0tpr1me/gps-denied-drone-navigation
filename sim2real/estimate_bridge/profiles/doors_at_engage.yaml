@@ -1,0 +1,10 @@
+# vio_at_engage with doors slamming in the building (doors.py): 10 s into the hold and every 20 s
+# after it the barometer's height steps by 0.2 to 1 m, up or down, over about a second, and
+# stays there. The sizes are the mock's `baro_doors` row (docs/environment-factors.md).
+# The _at_hover twin differs only in its anchor.
+name: doors_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+doors: {every_s: 20.0, first_s: 10.0, step_m: [0.2, 1.0], tau_s: 1.0}
