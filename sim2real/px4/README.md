@@ -330,7 +330,7 @@ cd /path/to/PX4-Autopilot && make px4_sitl_default
 ```
 
 v1.17.0 is the benchmark release. The same source also builds and passes its simulator
-flights on v1.16.2 and v1.18.0-rc1, picking up PX4 v1.18's changes at build time
+flights on v1.16.2 and v1.18.0, picking up PX4 v1.18's changes at build time
 (`setpoint_config`, the new `ModuleBase`, YAML parameters generated from
 `structure_hold_params.c` by `tools/params_yaml.py`); `version_check.sh <tag>` checks a
 release in one command. What was checked on each and what was not: `docs/px4-versions.md`.
