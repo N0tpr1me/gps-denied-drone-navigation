@@ -64,7 +64,7 @@ CONTROLLERS = ("hold", "stock")
 DEFAULT_FAILSAFES = {"NAV_RCL_ACT": 2, "NAV_DLL_ACT": 0, "COM_RC_LOSS_T": 0.5,
                      "COM_FAIL_ACT_T": 5.0, "COM_LOW_BAT_ACT": 3, "SIM_BAT_DRAIN": 60.0}
 ARMED = 2  # vehicle_status.arming_state
-DECK_CONTACT_M = 0.25  # the x500's prop plane sits about this far above the logged position
+DECK_CONTACT_M = 0.32  # PX4 logs the x500 at its feet; its rotors are 0.30 m above that
 DOWN_M = 0.3  # lower than this above the take-off height counts as on the ground
 
 
