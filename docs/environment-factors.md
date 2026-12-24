@@ -33,7 +33,7 @@ the row says so. A partner's flight logs are what turn the guesses into numbers
 | Shelter close to the wall | Less wind near the surface | yes | yes | `wall_floor`, `wall_decay` |
 | Flow turned by the wall, the bubble in its lee, wake turbulence, vortex shedding | The air next to a facade is not the free wind | yes | yes | Off by default; `docs/near-wall-flow.md`, `*_flow` scenarios |
 | A deck overhead, a pier's wake | A second surface's shelter and the vortices off its edges | yes | yes | `docs/bridge-holds.md`, `bridge_deck` and `bridge_pier` worlds |
-| Up and down draughts (a shaft, a stairwell, ventilation, the updraught on a sunlit or windward face) | A steady vertical wind: the drone has to climb or sink through it, and it eats thrust headroom | **new** | partly | `disturbance.mean_vertical`, Structure Hold and Route Follow. Gazebo: the wind plugin takes the vertical mean wind as it is; `wall1m_draught_up_4ms` and `wall1m_draught_down_4ms` (the 4 m/s benchmark hold plus 2 m/s up or down) are ready, not flown yet |
+| Up and down draughts (a shaft, a stairwell, ventilation, the updraught on a sunlit or windward face) | A steady vertical wind: the drone has to climb or sink through it, and it eats thrust headroom | **new** | partly | `disturbance.mean_vertical`, Structure Hold and Route Follow. Gazebo: the wind plugin takes the vertical mean wind as it is; `wall1m_draught_up_4ms` and `wall1m_draught_down_4ms` (the 4 m/s benchmark hold plus 2 m/s up or down), flown 2026-12-24 ("Draughts in Gazebo" below) |
 | Draught along a tunnel | Wind that follows the route | yes | yes | Route Follow only: `envs/route_follow` (`_draft_force`), the four Gazebo routes |
 | A passing vehicle or train | A gust and a pressure pulse | partly | partly | The gust is a gust; the pressure pulse is the barometer row below (mock only) |
 | Wind that changes along the surface (speed-up round a corner, a jet through a gap, wind rising with height) | The wind at one end of a pass is not the wind at the other | no | no | Every wind term depends on time and distance from the surface only. Matters for the 5 m passes more than for a hold. Needs a flow field, not a formula: parked |
@@ -396,14 +396,28 @@ barometer wherever the floor climbs or is broken up**. A route that does both wo
 rangefinder as an aid to the barometer, not its replacement (`EKF2_RNG_CTRL` 1 with a terrain
 estimate), which the mock does not model. Gazebo flies neither option yet.
 
+## Draughts in Gazebo (2026-12-24)
+
+The 4 m/s benchmark hold with 2 m/s of steady air going up or down as well, 1 m from the wall, 8
+seeds each, 32 flights in the cloud. Mean p95 error on the true position (worst seed):
+
+| Draught | Tuned PX4 | v24, forward rangefinder | Change | Closest to the wall (tuned, v24) | Crashes |
+| --- | --- | --- | --- | --- | --- |
+| 2 m/s up | 0.325 m (0.737) | 0.184 m (0.361) | -43 % | 0.53 m, 0.90 m | 0 and 0 |
+| 2 m/s down | 0.325 m (0.737) | 0.183 m (0.363) | -44 % | 0.53 m, 0.90 m | 0 and 0 |
+
+Neither controller notices: without the draught they hold 0.33 and 0.18 m (`docs/baseline.md`).
+That agrees with the mock. **What it does not show:** the wind plugin pushes on the body only, and
+2 m/s is 0.14 N, under 1 % of the drone's weight; the mean thrust moved by 0.4 %. A real draught
+also changes the air going through the rotors, which neither simulator models, so this is evidence
+about the wind model's draught, not about a strong shaft or stairwell.
+
 ## Not done, and why
 
 - **Gazebo has almost none of the new factors.** The benchmark against tuned PX4 is flown
-  in Gazebo, so none of the numbers above is a benchmark number. The vertical draught is
-  ready (two scenarios, not flown); the pressure steps and glass would go in the estimate
-  bridge, which scripts sensors already. Air density, battery and rotor effects need the
-  motor model or the wind plugin extended. Worth doing for the factors the tables show the
-  hold is sensitive to: pressure steps first, then glass once the module has its check.
+  in Gazebo, so none of the mock tables above is a benchmark number. Glass (2026-12-10), the
+  pressure steps and the draughts (2026-12-24) have flown there since. Air density, battery
+  and rotor effects need the motor model or the wind plugin extended.
 - **Training** on the factors was tried once (above): it helps a drifting IMU, not glass.
 - **Severities are assumed** for the poor-seeing rows, the rotor effects near a wall and
   rain. The tools to measure them exist: rendered flights through Basalt
