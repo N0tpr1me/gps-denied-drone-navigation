@@ -6,7 +6,7 @@ benchmark, once with Structure Hold and once with tuned PX4 in Hold, and scores 
 position from the moment of the event until the drone is down (docs/failsafes-near-a-wall.md):
 
 - ``min_clearance_m``: closest to the wall (``contact`` under ``eval.field_faults.CONTACT_M``),
-  and under a deck ``min_clearance_deck_m`` (``deck_contact`` under ``DECK_CONTACT_M``);
+  and under a deck or slab ``min_clearance_deck_m`` (``deck_contact`` under ``DECK_CONTACT_M``);
 - ``max_climb_m``, ``max_horizontal_m``: the largest move from where the drone was;
 - ``modes``: every PX4 mode after the event, from the log, seconds after it;
 - ``landed``: down at the end of the log, and how long that took.
@@ -65,6 +65,9 @@ DEFAULT_FAILSAFES = {"NAV_RCL_ACT": 2, "NAV_DLL_ACT": 0, "COM_RC_LOSS_T": 0.5,
                      "COM_FAIL_ACT_T": 5.0, "COM_LOW_BAT_ACT": 3, "SIM_BAT_DRAIN": 60.0}
 ARMED = 2  # vehicle_status.arming_state
 DECK_CONTACT_M = 0.32  # PX4 logs the x500 at its feet; its rotors are 0.30 m above that
+# The wall world has a slab overhead that its scenarios leave out of the wind model; a drone
+# that climbs home meets it all the same.
+SLABS = {"wall_slab": Surface([0.0, 0.0, 5.0], [0.0, 0.0, 1.0])}
 BATTERY_LOW = 0.07  # PX4's critical level, BAT_CRIT_THR
 DOWN_M = 0.3  # lower than this above the take-off height counts as on the ground
 
@@ -132,7 +135,7 @@ def score_run(out: Path) -> dict[str, Any]:
     armed = np.asarray(status[STATUS]["arming_state"]) == ARMED
     disarmed = (int(status[STATUS]["timestamp"][armed][-1]) - start_us2) * 1e-6
     deck = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-            if sc.surface2_normal_toward is not None else None)
+            if sc.surface2_normal_toward is not None else SLABS.get(sc.world))
     row.update(score(trace, flight["event_boot_s"] - start_us * 1e-6,
                      Surface(sc.wall_point, sc.wall_normal_toward), deck,
                      [m for m in modes(status, start_us2)["sequence"] if m["t"] <= disarmed]))
@@ -195,6 +198,15 @@ def checked_row(out: Path) -> dict[str, Any]:
     return row
 
 
+def rescore(folder: Path, runs_dir: Path) -> None:
+    """Score a flown batch again from its logs."""
+    batch = json.loads((folder / "batch.json").read_text())
+    batch["rows"] = [checked_row(runs_dir / r["run"]) for r in batch["rows"]]
+    (folder / "batch.json").write_text(json.dumps(batch, indent=2) + "\n")
+    (folder / "table.md").write_text(table(batch["rows"]))
+    print(table(batch["rows"]))
+
+
 def table(rows: list[dict[str, Any]]) -> str:
     cols = ["scenario", "controller", "event", "seed", "clearance_at_event_m", "min_clearance_m",
             "contact", "min_clearance_deck_m", "max_climb_m", "max_horizontal_m",
@@ -213,12 +225,14 @@ def table(rows: list[dict[str, Any]]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--label", required=True)
-    ap.add_argument("--event", choices=("radio", "battery"), required=True)
+    ap.add_argument("--rescore", nargs="+", type=Path, metavar="BATCH",
+                    help="score flown batch folders again from their logs, and stop")
+    ap.add_argument("--label")
+    ap.add_argument("--event", choices=("radio", "battery"))
     ap.add_argument("--scenario", default="wall1m_wind_4ms")
     ap.add_argument("--controllers", nargs="+", choices=CONTROLLERS, default=list(CONTROLLERS))
     ap.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3, 4, 5, 6, 7, 8])
-    ap.add_argument("--params", type=Path, required=True, help="PX4 .params file")
+    ap.add_argument("--params", type=Path, help="PX4 .params file")
     ap.add_argument("--gps", action="store_true", help="GPS on (gps_on_* profiles)")
     ap.add_argument("--home-back-m", type=float, default=0.0,
                     help="put PX4's home this far behind the drone")
@@ -227,6 +241,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--image", default=DEFAULT_IMAGE)
     ap.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs")
     args = ap.parse_args(argv)
+    if args.rescore:
+        for folder in args.rescore:
+            rescore(folder, args.runs_dir)
+        return 0
+    if not (args.label and args.event and args.params):
+        ap.error("a flight needs --label, --event and --params")
     failsafes = dict(DEFAULT_FAILSAFES)
     for item in args.set:
         name, _, value = item.partition("=")
