@@ -193,6 +193,42 @@ by 0.01 m. A difference of a few centimetres between two 8-seed means is inside 
 Runs: `experiments/LOG.md` (2026-11-09, bridge batches); the folders stay in the cloud
 container.
 
+### v24 under the deck and beside the pier (2026-12-24)
+
+The table above is v22, scored the old way, and those logs are gone. So v24, the release for a
+drone with a forward rangefinder, and tuned PX4 were both flown again in the three scenarios, 8
+seeds each, 48 flights in a cloud container, scored like for like (`docs/metrics.md`). Mean p95
+error (worst seed in brackets):
+
+| Scenario | Tuned PX4 | v24 | Change | Furthest toward the face, worst seed (tuned, v24) | Closest to the deck's underside (tuned, v24) | Crashes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `deck_corner_8ms_flow` | 0.337 m (0.738) | 0.190 m (0.353) | -44 % | 0.48 m and 0.11 m | 1.18 m and 1.23 m | 0 and 0 |
+| `deck_open_8ms_flow` | 0.338 m (0.752) | 0.192 m (0.328) | -43 % | 0.48 m and 0.18 m | 1.21 m and 1.24 m | 0 and 0 |
+| `pier_lee_8ms_flow` | 0.332 m (0.747) | 0.186 m (0.380) | -44 % | 0.49 m and 0.09 m | no deck | 0 and 0 |
+
+| p95 per seed | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Median |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Deck corner, tuned | 0.656 | 0.163 | 0.322 | 0.181 | 0.242 | 0.738 | 0.251 | 0.143 | 0.246 |
+| Deck corner, v24 | 0.189 | 0.155 | 0.167 | 0.177 | 0.159 | 0.353 | 0.174 | 0.145 | 0.170 |
+| Deck open, tuned | 0.666 | 0.169 | 0.328 | 0.192 | 0.218 | 0.752 | 0.247 | 0.130 | 0.233 |
+| Deck open, v24 | 0.192 | 0.162 | 0.136 | 0.230 | 0.156 | 0.328 | 0.178 | 0.156 | 0.170 |
+| Pier wake, tuned | 0.641 | 0.166 | 0.335 | 0.182 | 0.224 | 0.747 | 0.231 | 0.129 | 0.228 |
+| Pier wake, v24 | 0.159 | 0.165 | 0.160 | 0.172 | 0.145 | 0.380 | 0.173 | 0.137 | 0.162 |
+
+- **v24 holds the same here as at a plain wall.** 0.19 m against the 0.18 m of the flat-wall
+  benchmark, and tuned PX4 0.34 m against 0.33 m (`docs/baseline.md`). The deck and the pier's
+  wake cost neither of them anything measurable, and the margin is the usual 43 to 44 %.
+- **Most of the margin is still tuned PX4's two bad seeds, 1 and 6, but not all of it.** v24 is
+  the tighter one on 7, 6 and 7 of the 8 seeds, and its median is 0.16 to 0.17 m against 0.23 to
+  0.25 m.
+- **It stays further from the structure.** v24 came at most 0.18 m closer to the face than asked,
+  tuned PX4 0.49 m, which is half of the 1 m standoff.
+- One tuned PX4 flight (deck corner, seed 3) is flagged as a crash in the batch table and is not
+  counted as one here. Its 60 s hold is complete and touched nothing; it bounced on touchdown
+  afterwards and ended against the foot of the abutment without disarming.
+- Every 10 s stretch of all 48 flights ran at 0.98 of real time or better. Rows:
+  `experiments/LOG.md`, 2026-12-24.
+
 ## On the server
 
 `training/queues/bridge_holds.yaml` (no job needs Zain's yes: all under 1 h, one GPU each,
