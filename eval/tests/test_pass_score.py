@@ -63,6 +63,19 @@ def test_pass_numbers_split_the_error_along_the_normal_and_the_pass():
     assert out["moving_until_s"] == pytest.approx(13.0, abs=0.05)
 
 
+def test_a_skewed_path_shows_in_the_standoff_but_not_against_the_wall():
+    """The path leaves the wall by 0.5 m over the pass; a vehicle that keeps its distance on a
+    rangefinder is off the point and still where it should be."""
+    t = np.arange(0.0, 20.0, 0.01)
+    sp = _pass_reference(t)
+    pos = sp.copy()
+    sp[:, 0] -= 0.1 * np.abs(sp[:, 1] - sp[0, 1])
+    out = pass_numbers(Trace(t=t, pos=pos, pos_sp=sp), (1.0, 19.0), (1.0, 0.0, 0.0))
+    assert out["travel_along_normal_m"] == pytest.approx(-0.5)
+    assert out["standoff_p95_m"] == pytest.approx(0.5)
+    assert out["wall_p95_m"] == pytest.approx(0.0, abs=1e-9)
+
+
 def test_pass_numbers_on_a_plain_hold():
     t = np.arange(0.0, 10.0, 0.01)
     sp = np.tile([-1.0, 0.0, 2.5], (len(t), 1))

@@ -159,9 +159,9 @@ def row_from_summary(summary: dict[str, Any], ekf: dict[str, Any] | None,
     # A surface pass: the standoff error and the lag along the pass, for the table.
     flown = metrics.get("pass") or (summary.get("hold") or {}).get("pass")
     if flown:
-        row["pass"] = {k: flown.get(k) for k in ("travel_m", "standoff_p95_m", "along_p95_m",
-                                                 "p95_while_moving_m", "p95_while_still_m",
-                                                 "end_error_m")}
+        row["pass"] = {k: flown.get(k) for k in (
+            "travel_m", "travel_along_normal_m", "standoff_p95_m", "wall_p95_m", "along_p95_m",
+            "p95_while_moving_m", "p95_while_still_m", "end_error_m")}
     for key in METRICS + REFERENCE:
         row[key] = float(metrics[key]) if metrics.get(key) is not None else math.nan
     return row
@@ -225,17 +225,20 @@ def table(batch: dict[str, Any]) -> str:
     if passes:
         # Surface passes (eval/pass_score.py): the error split along the wall normal (the
         # standoff) and along the pass, and while the point moves against while it rests.
-        keys = ("standoff_p95_m", "along_p95_m", "p95_while_moving_m", "p95_while_still_m")
-        lines += ["", "| pass: scenario | seed | travel m | standoff p95 m | along p95 m "
-                  "| p95 moving m | p95 still m |", "|---|---|---|---|---|---|---|"]
+        keys = ("standoff_p95_m", "wall_p95_m", "along_p95_m", "p95_while_moving_m",
+                "p95_while_still_m")
+        lines += ["", "| pass: scenario | seed | travel m | standoff p95 m | wall p95 m "
+                  "| along p95 m | p95 moving m | p95 still m |",
+                  "|---|---|---|---|---|---|---|---|"]
         for r in passes:
             p = r["pass"]
             lines.append(f"| {r['scenario']} | {r['seed']} | {fmt(p.get('travel_m'), 2)} | "
                          + " | ".join(fmt(p.get(k)) for k in keys) + " |")
         for name in dict.fromkeys(r["scenario"] for r in passes):
             rs = [r["pass"] for r in passes if r["scenario"] == name]
-            means = [statistics.fmean(v for v in (p.get(k) for p in rs) if v is not None)
-                     for k in keys]
+            # A batch file from before wall_p95_m has no such number until it is rescored.
+            seen = [[p[k] for p in rs if p.get(k) is not None] for k in keys]
+            means = [statistics.fmean(vs) if vs else math.nan for vs in seen]
             lines.append(f"| {name} | mean of {len(rs)} | | "
                          + " | ".join(fmt(m) for m in means) + " |")
     return "\n".join(lines) + "\n"

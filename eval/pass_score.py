@@ -9,7 +9,8 @@ with care, and two numbers a plain hold has no use for:
   vehicle running ahead.
 - ``pass_numbers``: the error split along the wall normal (the standoff, the camera's
   distance to the surface, what an inspection cares about most; ``standoff_p95_m`` as
-  ``eval/gate1.py`` reports it in the mock) and along the pass (how far the vehicle lags or
+  ``eval/gate1.py`` reports it in the mock; ``wall_p95_m`` is the same against the wall
+  itself, not against a point that may leave it) and along the pass (how far the vehicle lags or
   leads the point), and how far and for how long the reference moved inside the window.
 
 Both the module's flights (``sim2real.px4.run_gazebo``, reference from its status topic)
@@ -77,6 +78,10 @@ def pass_numbers(trace: Trace, window: tuple[float, float], normal_toward) -> di
         # (anything else is a guard moving the point, or a pass that is not parallel).
         "travel_along_normal_m": float(travel @ n),
         "standoff_p95_m": float(np.percentile(np.abs(err @ n), 95)),
+        # The true distance to the surface against the one the pass started at. The two part
+        # when the reference itself is not parallel to the wall: the path is square to the
+        # heading at engage, and 6 deg of heading is 0.5 m of standoff over 5 m.
+        "wall_p95_m": float(np.percentile(np.abs((pos - sp[0]) @ n), 95)),
         "standoff_max_m": float(np.abs(err @ n).max()),
         "standoff_max_toward_m": float(max((err @ n).max(), 0.0)),
         "error_max_m": float(np.linalg.norm(err, axis=1).max()),
