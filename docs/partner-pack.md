@@ -306,6 +306,7 @@ It mirrors our Gazebo benchmark, so the real numbers sit next to the simulated o
 | Height | 1.5 to 3 m, and at least 1 m below the ceiling |
 | Wind | Calm until the calm case is done with no contact; then 4 m/s; 8 m/s only after 4 m/s is clean |
 | Battery | At least 40 % to engage; land at 30 % |
+| PX4's failsafes | Radio lost and battery critical set to **land**: `NAV_RCL_ACT` 3, `COM_LOW_BAT_ACT` 2. PX4's default for a lost radio is to climb and fly home, into whatever is overhead (`docs/failsafes-near-a-wall.md`) |
 | People | Behind a net, or at least 5 m away and never between the drone and the wall |
 | Pilot | Hands on the sticks and the mode switch for every second the drone is armed |
 

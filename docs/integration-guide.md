@@ -46,7 +46,7 @@ to arm, in every mode.
 
 | Need | Requirement | Why |
 | --- | --- | --- |
-| Firmware | PX4 v1.17.0, or a fork of exactly that release, for everything in this guide and every hold number. The same module source also builds and passes its simulator acceptance flights on v1.16.2 and v1.18.0-rc1 (`docs/px4-versions.md`) | The interface below is the same on the three releases (the module adapts to v1.18's external-mode and parameter changes at build time), but the benchmark, the bench test and the safety manual are on v1.17.0 only; a real flight on another release is a re-check on our side first |
+| Firmware | PX4 v1.17.0, or a fork of exactly that release, for everything in this guide and every hold number. The same module source also builds and passes its simulator acceptance flights on v1.16.2 and v1.18.0 (`docs/px4-versions.md`) | The interface below is the same on the three releases (the module adapts to v1.18's external-mode and parameter changes at build time), but the benchmark, the bench test and the safety manual are on v1.17.0 only; a real flight on another release is a re-check on our side first |
 | Airframe | A multicopter that flies well in stock Position mode on its own VIO with GPS off | Structure Hold flies on top of your rate loop and your estimate; it does not fix either. GPS or RTK may be fused as well, with the forward rangefinder and `SH_WALL_REQ` 1 (`docs/field-faults.md`, "GPS on") |
 | Flight controller | About 125 KB of free flash and a single-precision FPU | The policy's weights are compiled in. A 2 MB board needs the multicopter-only build (`sim2real/px4/boards/structurehold.px4board`) |
 | Position estimate | VIO into EKF2 as external vision (`ODOMETRY`, `estimator_type` VISION or VIO), logged as `vehicle_visual_odometry` | The hold point and the policy's position error come from EKF2's `vehicle_local_position`; the VIO samples tell a fresh fix from a stale one |
@@ -183,6 +183,14 @@ the policy's own setting; v24's is off, as v22's was).
 
 PX4's own failsafes (RC loss, battery, geofence, position loss for `COM_POS_FS_DELAY`)
 act on the external modes exactly as on stock modes, and they win.
+
+**Set PX4 to land, not to fly home, when it works near or under a structure**:
+`NAV_RCL_ACT` 3 (radio lost) and `COM_LOW_BAT_ACT` 2 (battery critical). PX4's Return climbs
+first and does not look up: to `RTL_RETURN_ALT` (30 m by default) from more than 10 m away
+from home, and from 2 to 10 m away to as high as home is far, at least about 4 m. In Gazebo
+it climbed into the deck or slab overhead on every flight where home was 12 m away and
+stayed there; with land it came straight down (`docs/failsafes-near-a-wall.md`).
+The geofence action (`GF_ACTION`) has the same choice.
 
 ## Parameters
 

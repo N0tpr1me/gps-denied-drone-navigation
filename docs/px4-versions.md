@@ -14,14 +14,15 @@ because a fair number needs a baseline tuned on that release first.
 ## What was checked
 
 Checked 2026-11-09 and 2026-11-10 in the cloud container (amd64, 4 cores), on the newest tag
-of each release line. **PX4 v1.18.0 has no final release yet**: v1.18.0-rc1 is its newest
-tag, so the v1.18 column is a release candidate and is worth one more run when the final
-comes out ("Checking a release" below).
+of each release line. v1.18 was a release candidate then (rc1). **The final v1.18.0 is out
+and was checked on 2026-12-24** with v24 in the module: it builds with no change to the
+source, the parameters match and the acceptance flights pass, so the v1.18 column is the
+final release now.
 
-| Check | v1.16.2 | v1.17.0 (benchmark) | v1.18.0-rc1 |
+| Check | v1.16.2 | v1.17.0 (benchmark) | v1.18.0 |
 | --- | --- | --- | --- |
 | Module builds into `px4_sitl_default` with `install.sh` | yes | yes | yes |
-| The 34 `SH_` parameters PX4 generates (names, defaults, limits, units, texts) match `structure_hold_params.c` | yes | yes | yes |
+| The `SH_` parameters PX4 generates (names, defaults, limits, units, texts; 34 of them in November, 38 on 2026-12-24) match `structure_hold_params.c` | yes | yes | yes |
 | SIH acceptance flight (`sitl_test.sh`: ground refusals, engage, 20 s hold, disengage, trip and handback, latched refusal, Structure Land, the pilot's status) | passed, 23 of 23 checks | passed, 23 of 23 | passed, 23 of 23 |
 | SIH with a simulated VIO that keeps moving on the ground (`--prearm`: arming refused, allowed again once it is still or silent) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
 | SIH with a simulated lidar and a pole (`--keep-out`) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
@@ -34,6 +35,11 @@ The first three rows are what `version_check.sh` does in one command.
 The Gazebo flights were flown twice per release, before and after main gained the pre-arm
 VIO check, on an image rebuilt each time; the SIH rows are from the later commit. Run
 folders and commits are in `experiments/LOG.md` (2026-11-09 20:15 to 2026-11-10 03:36).
+
+The whole v1.18.0 column was done again on the final release on 2026-12-24, one flight each
+(`experiments/LOG.md`). In Gazebo v24 held 0.19 m p95, closest 0.89 m, GPS off, every check passed:
+one flight, so a compatibility check and not a benchmark number. After the trip beside the creeping wall the
+guarded hover stayed at 0.81 m, closest 0.68 m.
 
 ## What PX4 v1.18 changed, and how the module copes
 

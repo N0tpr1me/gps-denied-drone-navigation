@@ -47,6 +47,9 @@ ODOMETRY's attitude with the vehicle's true attitude turned about the vertical b
 error, which EKF2 then fuses as its heading (``vision_yaw.params``). Without it the attitude
 stays NaN and EKF2's heading comes from the compass.
 
+Doors: a profile with a ``doors`` block (``doors.py``) also steps PX4's barometer height, by
+setting ``SENS_BARO_QNH`` on the same link at ``DOOR_RATE_HZ`` while a step is on its way.
+
 Rangefinder: a profile with a ``rangefinder`` entry (``run_gazebo --rangefinder``) also
 gets a forward DISTANCE_SENSOR (MAV_SENSOR_ROTATION_NONE, i.e. forward facing) on the same
 link, computed from the same truth pose against the scenario's wall (``bridge.Rangefinder``),
@@ -73,6 +76,7 @@ from pymavlink.dialects.v20 import common as mavlink
 from envs.frames import enu_to_ned
 from sim2real.estimate_bridge.bridge import TraceWriter, odometry_ned
 from sim2real.estimate_bridge.config import load_profile
+from sim2real.estimate_bridge.doors import QNH_PARAM, qnh_hpa
 from sim2real.estimate_bridge.gps import SATELLITES, WORLD_ORIGIN, enu_to_lat_lon_alt
 from sim2real.estimate_bridge.heartbeat import (
     airborne_engage,
@@ -84,6 +88,8 @@ NAN = float("nan")
 NAN21 = [NAN] * 21
 VIO_COMPONENT_ID = 197  # MAV_COMP_ID_VISUAL_INERTIAL_ODOMETRY
 HEARTBEAT_INTERVAL_US = 50_000
+DOOR_RATE_HZ = 5.0
+DOOR_RESOLUTION_M = 0.005  # a smaller change of the barometer's height is not sent
 
 
 class Bridge:
@@ -99,6 +105,10 @@ class Bridge:
         self.rangefinder = self.profile.rangefinder
         self.glass = (None if self.profile.glass is None or self.rangefinder is None
                       else self.profile.glass.face(self.profile.seed))
+        self.doors = (None if self.profile.doors is None
+                      else self.profile.doors.building(self.profile.seed))
+        self.door_error_m = 0.0  # what PX4's barometer was last told to read too high
+        self.last_door_t = -1e9
         self.vision_yaw = self.profile.vision_yaw
         self.quat_enu_flu = (1.0, 0.0, 0.0, 0.0)  # Gazebo's latest true attitude
         self.ranges_sent = 0
@@ -119,6 +129,11 @@ class Bridge:
             print(f"bridge: the rangefinder faces glass: {self.glass.extra_m:.2f} m too far "
                   f"{self.glass.frac:.0%} of the time, stretches of "
                   f"{self.glass.glass.dwell_s:.1f} s", flush=True)
+        if self.doors is not None:
+            d = self.doors.doors
+            print(f"bridge: doors move the barometer height by {d.step_m[0]:g} to "
+                  f"{d.step_m[1]:g} m every {d.every_s:g} s from {d.first_s:g} s after the "
+                  f"anchor", flush=True)
         if self.vision_yaw is not None:
             v = self.vision_yaw
             print(f"bridge: vision yaw sent, heading off by {v.offset_deg:+.1f} deg, drifting "
@@ -163,6 +178,8 @@ class Bridge:
             self.quat_enu_flu = (q.w, q.x, q.y, q.z)
             if self.rangefinder is not None:
                 self.send_range(t, pose)
+            if self.doors is not None and self.bridge.anchored:
+                self.send_doors(t)
             was_anchored = self.bridge.anchored
             if self.first_z is None:
                 self.first_z = pose.position.z
@@ -260,6 +277,19 @@ class Bridge:
             int(round(self.rangefinder.max_m * 100)), int(round(r * 100)),
             mavlink.MAV_DISTANCE_SENSOR_LASER, 0, mavlink.MAV_SENSOR_ROTATION_NONE, 0)
         self.ranges_sent += 1
+
+    def send_doors(self, t: float) -> None:
+        """The barometer's height error now, as PX4's sea level pressure (doors.py)."""
+        if t - self.last_door_t < 1.0 / DOOR_RATE_HZ - 1e-6:
+            return
+        self.last_door_t = t
+        err = self.doors.height_error_m(self.bridge.t_rel(t))
+        if abs(err - self.door_error_m) < DOOR_RESOLUTION_M:
+            return
+        self.door_error_m = err
+        self.mav.mav.param_set_send(self.mav.target_system, self.mav.target_component,
+                                    QNH_PARAM.encode(), qnh_hpa(err),
+                                    mavlink.MAV_PARAM_TYPE_REAL32)
 
     def close(self) -> None:
         with self.lock:

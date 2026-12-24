@@ -45,6 +45,7 @@ from typing import Any
 import numpy as np
 import yaml
 
+from eval.long_hold import MIN_WINDOW_S, minute_numbers
 from eval.metrics import Surface, compute_metrics
 from eval.pass_score import moving_trace, pass_numbers
 from eval.ulog import SETPOINT, gazebo_reference, reference_numbers, trace_from_topics
@@ -217,6 +218,8 @@ def score_ulog(ulog: Path, sc, params, altitude: float) -> tuple[dict[str, Any],
     metrics.update(reference_numbers(trace, logged, window))
     metrics["window_s"] = list(window) if window else None
     metrics["gusts_s"] = gusts
+    if window and window[1] - window[0] > MIN_WINDOW_S:
+        metrics["minutes"] = minute_numbers(trace, window, surface)
     return ekf, metrics
 
 

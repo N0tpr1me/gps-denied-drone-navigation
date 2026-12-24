@@ -120,6 +120,26 @@ per 10 s; slope: the ground under a 5 m pass along the wall tilted 5 to 15 deg.
 Run folders `20261210-152703`, `-152705`, `-152708` (cut off by a machine restart; their
 complete cells used) and `20261210-185112`, `-185114` (the rest).
 
+### The doors in Gazebo (2026-12-24)
+
+The same doors on PX4's own barometer path and its real EKF2: `sim2real/estimate_bridge/doors.py`
+steps the height PX4 reads from the barometer by 0.2 to 1 m, up or down, 10 s into the hold and
+every 20 s after it, over about a second. It moves `SENS_BARO_QNH`, the sea level pressure PX4
+turns every reading into a height with, because Gazebo's barometer cannot be told to change.
+`wall1m_wind_4ms`, benchmark settings (barometer height, vision height aiding), 8 seeds, cloud,
+two flights at a time, scored like the benchmark:
+
+| Controller | With doors, mean p95 (worst) | Without doors | Closest to the wall | Crashes |
+| --- | --- | --- | --- | --- |
+| Tuned PX4 | 0.328 m (0.739) | 0.33 m | 0.53 m | 0 of 8 |
+| v24 | 0.179 m (0.352) | 0.18 m | 0.90 m | 0 of 8 |
+
+During the holds the barometer's error moved by 0.6 to 2.3 m; EKF2's height error moved by
+0.05 to 0.12 m on 6 of 8 seeds and 0.31 to 0.34 m on seeds 3 and 6, the same for both
+controllers. **The doors do not reach the hold** as long as EKF2 fuses the vision height
+(`EKF2_EV_CTRL` 7), as the mock's EKF2 path said. Not flown in Gazebo: doors without the vision
+height, where the mock says they cost 12 to 17 %.
+
 ## Route Follow
 
 `eval/configs/route_follow_height_from_range.yaml`: 128 routes a set, 30 s, rangefinders on

@@ -1,0 +1,10 @@
+# vio_at_engage for the 10 minute holds (docs/long-holds.md). The one change is the cap on the bias
+# walk: 0.3 m was set for 60 s holds, and a walk of 0.01 m/sqrt(s) stopped there would hide the
+# creep a long hold is flown to see (0.24 m std per axis after 600 s, uncapped). Jumps and dropouts
+# keep the benchmark's rates, so there are about ten times as many of each as in a 60 s hold.
+name: vio_long_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {bias_max_m: 5.0}
