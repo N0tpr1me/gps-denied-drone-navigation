@@ -65,6 +65,7 @@ DEFAULT_FAILSAFES = {"NAV_RCL_ACT": 2, "NAV_DLL_ACT": 0, "COM_RC_LOSS_T": 0.5,
                      "COM_FAIL_ACT_T": 5.0, "COM_LOW_BAT_ACT": 3, "SIM_BAT_DRAIN": 60.0}
 ARMED = 2  # vehicle_status.arming_state
 DECK_CONTACT_M = 0.32  # PX4 logs the x500 at its feet; its rotors are 0.30 m above that
+BATTERY_LOW = 0.07  # PX4's critical level, BAT_CRIT_THR
 DOWN_M = 0.3  # lower than this above the take-off height counts as on the ground
 
 
@@ -100,6 +101,14 @@ def score(trace: Trace, t_event: float, wall: Surface, deck: Surface | None,
     return row
 
 
+def lowest_battery(ulog: Path) -> float:
+    """The lowest battery level PX4 saw, 0 to 1."""
+    from pyulog import ULog  # optional dependency, as in sim2real.estimate_bridge.ulog_checks
+
+    logged = ULog(str(ulog), message_name_filter_list=["battery_status"]).data_list
+    return float(min((np.min(d.data["remaining"]) for d in logged), default=1.0))
+
+
 def score_run(out: Path) -> dict[str, Any]:
     """Score one flown folder from its log."""
     config = yaml.safe_load((out / "config.yaml").read_text())
@@ -110,6 +119,10 @@ def score_run(out: Path) -> dict[str, Any]:
            "home_back_m": config["home_back_m"], "run": out.name}
     if "event_boot_s" not in flight:
         return {**row, "error": flight.get("error", "no event in the flight")}
+    if config["event"] == "battery" and lowest_battery(out / "flight.ulg") > BATTERY_LOW:
+        # PX4's battery simulator now and then stops publishing before take-off; nothing ran
+        # down, so there was no event to score. Fly the seed again.
+        return {**row, "error": "void: the simulated battery never ran down"}
     topics, start_us = load_trace_topics(out / "flight.ulg")
     trace = trace_from_topics(topics, start_us, hold_point=np.zeros(3))
     status, start_us2 = load_topics(out / "flight.ulg")
