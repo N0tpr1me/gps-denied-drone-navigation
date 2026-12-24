@@ -98,10 +98,11 @@ which failed that one check. In Gazebo, where EKF2's velocity is good, the same 
 kept 0.86 m on v1.16.2. So a `--wall` miss on the hover check alone says more about SIH
 than about the release; fly it again, and trust the Gazebo flight for the guarded hover.
 
-On 2026-12-24 v1.17.0 with v24 missed it more often than it passed: MAINTXT
-the module from before the wall guard gave the point back, 4 of 4 with the new one and
-`SH_WALL_BACK` at its default, 3 of 4 with it at 0. The closest the hover came was 0.49 to
-MAXMIN m in all twelve, so the change is not the cause; Structure Hover never gives the point back.
+On 2026-12-24 v1.17.0 with v24 missed it more often than it passed. To see whether the wall guard
+giving the point back had anything to do with it, the module from before that change and the new one
+flew `--wall` in turn, 12 flights each: both passed 4 and missed 8, and the closest the hover came was
+0.57 m on average (0.48 to 0.76) with the old one and 0.58 m (0.51 to 0.74) with the new one. The
+change is not the cause, and it cannot act there: Structure Hover never gives the point back.
 
 **The keep-out flight's last check.** The first `--keep-out` flights passed on v1.17.0 and
 failed `stock_mode_flying_after_disengage` on v1.16.2 and v1.18.0-rc1. The cause was in

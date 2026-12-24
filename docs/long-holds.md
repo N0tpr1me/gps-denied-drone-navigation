@@ -30,6 +30,9 @@ python -m eval.long_hold runs/<tuned batch>/batch.json runs/<module batch>/batch
 
 ## Result: eight 10-minute flights each
 
+**This section is v24 as it was before the wall guard gave the hold point back.** That was fixed the
+same day: v24 now holds 0.47 m over ten minutes, not 0.67 ("The guard gives the point back", below).
+
 Flown 2026-12-24 in the cloud (`experiments/LOG.md`), scored on the true position against the
 fixed hold point. v24 flew with its forward rangefinder; tuned PX4 is `px4_tuned_v2.params`.
 
@@ -155,3 +158,8 @@ v24 before this change; the same 8 seeds again with it:
 - The scorer flags seeds 2 and 6 as crashed. Neither was: no contact, both landed normally. The
   hold is timed on the wall clock, the simulator lost about 2 s while those two flew side by side,
   and 595.6 s of flight is under the scorer's 597 s for a full hold.
+
+**The other flights did not change.** The same day, same module: the 60 s benchmark holds 0.181, 0.180
+and 0.186 m at calm, 4 and 8 m/s (8 seeds each, 0 crashes, closest 0.89 m; v24's release flights 0.179,
+0.181 and 0.185 m, tuned PX4 0.33 m), the nine field faults touched nothing in 72 flights
+(`docs/fault-rates.md`), and a glass wall holds 0.18 m as before (`docs/wall-range.md`).

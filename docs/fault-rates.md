@@ -150,6 +150,25 @@ above; 64 flights, `field_<fault>_at_engage --rangefinder`):
 - Still open: silence and freeze still slide up to 1.0 and 1.4 m along the wall after the trip
   (seed 7 both times), where Structure Hover has only the rangefinder; nothing measures that axis.
 
+**Flown again the same day with the wall guard giving the hold point back** (`SH_WALL_BACK`, image from
+`621abd4`, the same faults, seeds and wind; the degrade row was last flown on 2026-11-27):
+
+| Fault | FMEA | Touched the wall | Closest, worst (median) | Largest move, worst (median) | p95 of the hold, mean, before / after |
+| --- | --- | --- | --- | --- | --- |
+| reset | F1 | 0 of 8 | 0.95 m (0.96) | 0.10 m (0.07) | 0.123 / 0.124 m |
+| restart | F2 | 0 of 8 | 0.94 m (0.96) | 0.26 m (0.10) | 0.135 / 0.144 m |
+| silence | F4 | 0 of 8 | 0.87 m (0.95) | 0.87 m (0.33) | hands back in 8 of 8 |
+| freeze | F6 | 0 of 8 | 0.88 m (0.94) | 1.33 m (0.25) | hands back in 8 of 8 |
+| drift | F7 | 0 of 8 | 0.94 m (0.95) | 0.38 m (0.35) | 0.364 / 0.379 m |
+| degrade | F36 | 0 of 8 | 0.74 m (0.87) | 1.23 m (0.68) | not kept / 0.711 m |
+| gps jump | F27 | 0 of 8 | 0.93 m (0.97) | 0.55 m (0.52) | 0.800 / 0.779 m |
+| rtk float | F38 | 0 of 8 | 0.93 m (0.97) | 0.11 m (0.07) | 0.093 / 0.098 m |
+| gps loss | F39 | 0 of 8 | 0.92 m (0.97) | 0.18 m (0.11) | 0.267 / 0.270 m |
+
+No contact in 72 flights, and nothing got worse beyond what the same seed does from one flight to
+the next. The GPS jump did not get better either: there v24 backs away by itself, the guard does not
+move the point, so there is nothing to give back.
+
 How much 8 flights can say: no contact in 8 rules out only rates above about 1 in 3 (Wilson
 95 % upper bound 0.32); 1 in 8 is consistent with anything from 2 % to 47 %. These flights
 show what happens and roughly how often; the mock runs above (on the server queue, not
