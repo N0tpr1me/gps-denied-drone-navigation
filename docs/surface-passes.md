@@ -307,9 +307,24 @@ distance to the wall against the one the pass started at.
 
 | Pass | Controller | Distance to the wall, p95 m, mean / worst | Standoff against the line, p95 m, mean / worst | Along the pass p95 m, mean / worst | Closest to the wall m | Crashes |
 | --- | --- | --- | --- | --- | --- | --- |
-PASS_ROWS
+| Calm | v24 | 0.098 / 0.180 | 0.420 / 0.590 | 0.121 / 0.184 | 0.92 | 0 of 8 |
+| 4 m/s | tuned PX4 | 0.532 / 1.170 | 0.161 / 0.755 | 0.136 / 0.202 | 0.95 | 0 of 8 |
+| 4 m/s | v24 | **0.080** / 0.156 | 0.316 / 0.522 | 0.120 / 0.186 | 0.91 | 0 of 8 |
+| 8 m/s | tuned PX4 | 0.351 / 0.897 | 0.171 / 0.762 | 0.141 / 0.196 | 0.67 | 0 of 8 |
+| 8 m/s | v24 | **0.071** / 0.127 | 0.194 / 0.369 | 0.122 / 0.179 | 0.89 | 0 of 8 |
 
-PASS_TEXT
+- **v24 keeps its distance to the wall about five times better than tuned PX4** (0.07 to 0.08 m
+  against 0.35 to 0.53 m, -80 to -85 %), and it is slightly closer to its place along the wall.
+  Tuned PX4 is stock Offboard on trajectory setpoints, on the same estimate and the same camera
+  faults (`vio_at_engage` for both).
+- **Most of tuned PX4's number is the tilted line, not poor flying.** Against the line itself it is
+  the closer of the two (0.16 against 0.32 m at 4 m/s, 0.17 against 0.19 m at 8 m/s). Stock PX4 has
+  no way to know that the wall is not parallel to its line; v24 measures it.
+- Which way the line tilts is luck. Most of these tilted away from the wall. On the two 8 m/s seeds
+  where it tilted toward it tuned PX4 came to 0.67 and 0.78 m, and a longer pass would go on
+  closing. v24 was never closer than 0.89 m.
+- Seed 6 is tuned PX4's worst flight in both winds (1.17 and 0.90 m, away from the wall): the camera
+  jump during the pass. Without it its means are 0.44 and 0.27 m, so the finding does not rest on it.
 
 - The wall guard stepped in on 3 of the 24 flights, by 0.01 m at most. It has nothing to do on
   a pass that starts at 1 m and holds.
