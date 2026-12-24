@@ -120,6 +120,36 @@ What the 8 seeds say, in plain words:
 - **RTK float and GPS loss (F38, F39)**: neither touched; v22 held at the guard (0.70 m and
   0.73 m closest), tuned PX4 came to 0.64 to 0.65 m.
 
+### v24 on the other eight faults (2026-12-24)
+
+The table above has v24 only in the degrade row. The other eight were flown on 2026-12-24
+(cloud, two flights at a time, image from `98717ee` with v24 in the module, everything else as
+above; 64 flights, `field_<fault>_at_engage --rangefinder`):
+
+| Fault | FMEA | Touched the wall | Closest to the wall, worst (median) | Largest move, worst (median) | Still flying at the end | Trip |
+| --- | --- | --- | --- | --- | --- | --- |
+| reset | F1 | 0 of 8 | 0.93 m (0.96) | 0.12 m (0.07) | 8 of 8 | none |
+| restart | F2 | 0 of 8 | 0.93 m (0.96) | 0.21 m (0.10) | 8 of 8 | none |
+| silence | F4 | 0 of 8 | 0.88 m (0.95) | 1.01 m (0.41) | 8 of 8 | `estimate_invalid` in 8 |
+| freeze | F6 | 0 of 8 | 0.88 m (0.95) | 1.36 m (0.35) | 8 of 8 | `estimate_frozen` in 8 |
+| drift | F7 | 0 of 8 | 0.93 m (0.96) | 0.38 m (0.34) | 8 of 8 | none |
+| gps jump | F27 | 0 of 8 | 0.92 m (0.97) | 0.60 m (0.54) | 8 of 8 | none |
+| rtk float | F38 | 0 of 8 | 0.92 m (0.96) | 0.11 m (0.08) | 8 of 8 | none |
+| gps loss | F39 | 0 of 8 | 0.91 m (0.96) | 0.18 m (0.11) | 8 of 8 | none |
+
+- **No contact in 64 flights** (72 with the degrade row), and all 64 were still flying.
+- **On the faults that pull the drone at the wall v24 stays further off than v22**: closest
+  0.93 against 0.67 m on the drift, 0.92 against 0.68 m on the GPS jump, 0.92 against 0.70 m on
+  the RTK float. v22 is carried in until the wall guard stops it; v24 reads the wall distance.
+- **After the GPS jump v24 backs away and does not come back.** The table's window ends 25 s
+  after the fault. Over the rest of the hold it kept drifting away from the wall at 2 to 3 cm/s
+  and ended about 0.8 m further off than it started (hold p95 0.75 to 0.92 m), although its
+  rangefinder and its hold point both said to come closer. It is the safe side and nothing
+  tripped, but the hold is lost. It fits the reading above (a sudden step is not chased), and
+  is a training candidate: position and rangefinder disagreeing by 1.5 m.
+- Still open: silence and freeze still slide up to 1.0 and 1.4 m along the wall after the trip
+  (seed 7 both times), where Structure Hover has only the rangefinder; nothing measures that axis.
+
 How much 8 flights can say: no contact in 8 rules out only rates above about 1 in 3 (Wilson
 95 % upper bound 0.32); 1 in 8 is consistent with anything from 2 % to 47 %. These flights
 show what happens and roughly how often; the mock runs above (on the server queue, not

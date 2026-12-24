@@ -75,6 +75,20 @@ Mean real-time factor 0.97 to 1.01 on every flight. Scored like for like (the de
 | `wall1m_along_12ms` | 0.345 (0.742) m | 0.256 (0.401) m | -26 % | 0.164 → 0.075 m | 0.54 / 0.87 m | 0 of 8 each |
 | `wall1m_lee_12ms` (from behind the wall) | 0.343 (0.753) m | 0.465 (0.740) m | **+36 %** | 0.198 → 0.009 m | 0.49 / 0.94 m | 0 of 8 each |
 
+**v24, the released policy, on the same four edges (2026-12-24).** 32 flights on the image built
+from `98717ee`, same settings, seeds and scoring, two flights at a time:
+
+| Scenario | Tuned PX4 (above) | v24 | Against tuned PX4 | Against v22 | Worst toward the wall, mean | Closest to the wall | Crashes, failsafes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `wall1m_wind_14ms` | 0.344 (0.741) m | 0.195 (0.322) m | -43 % | -16 % | 0.091 m | 0.77 m | 0 of 8 |
+| `wall1m_along_10ms` | 0.346 (0.748) m | 0.212 (0.368) m | -39 % | -16 % | 0.073 m | 0.90 m | 0 of 8 |
+| `wall1m_along_12ms` | 0.345 (0.742) m | 0.227 (0.376) m | -34 % | -11 % | 0.085 m | 0.87 m | 0 of 8 |
+| `wall1m_lee_12ms` | 0.343 (0.753) m | 0.277 (0.501) m | -19 % | -40 % | 0.086 m | 0.84 m | 0 of 8 |
+
+v24 is tighter than tuned PX4 on all four, the lee included, where v22 was 36 % looser. It
+still loses most of its margin there: seeds 1 and 6 settle 0.4 to 0.5 m off. These winds are
+outside the 8 m/s envelope, so no envelope claim changes.
+
 As scored before the decision (against the setpoint as logged) the same flights read tuned
 PX4 0.50 to 0.52 m and v22 0.33 to 0.36 m at the first three edges (-31 to -33 %) and
 0.52 against 0.53 m in the lee (+2 %); pooled files `runs/week2_pooled/*_edges_seeds1-8.json`.
