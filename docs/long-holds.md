@@ -84,14 +84,35 @@ One of them, second by second (seed 2; distance to the wall in metres):
 | 208 s, the jump has faded | 1.74 | 1.74 | 1.75 | 0.76 |
 | 316 s | 1.75 | 1.56 | 1.75 | 0.76 |
 
-- **The first move is right.** While the estimate is 1.2 m wrong, flying to the old hold point
-  would put the drone into the wall. The guard measures the wall and moves the point back so
-  that at least 0.7 m is left (`SH_WALL_MIN`).
+- **The first move does what the guard is for.** While the estimate is 1.2 m wrong, a controller
+  that trusts it and flies to the old hold point heads into the wall. The guard measures the wall
+  and moves the point back so that at least 0.7 m is left (`SH_WALL_MIN`). It does not know that
+  v24 reads the rangefinder itself (next section).
 - **Staying there is the cost.** The jump fades within 10 to 15 s and the old point is safe
   again, but the guard only ever moves the point away from the wall (`WallGuard.hpp`, Decided:
   a long or missing range reading must never walk the drone toward the wall). So every jump
   leaves the drone a little further out, and the camera loses its distance.
 - It is on the safe side: nothing came near the wall because of it.
+
+## The same flights with the guard off
+
+Seeds 1 to 4 again with `SH_WALL_MIN` 0, nothing else changed:
+
+| Seeds 1 to 4, p95 over the whole 10 minutes | Mean m | Per seed m | Closest to the wall m |
+| --- | --- | --- | --- |
+| Tuned PX4 | 0.53 | 0.63, 0.48, 0.40, 0.61 | 0.41 |
+| v24, guard on (as released) | 0.62 | 0.49, 0.86, 0.32, 0.83 | 0.90 |
+| v24, guard off | **0.37** | 0.44, 0.31, 0.31, 0.43 | 0.90 |
+
+- **The guard's steps are what makes v24 the looser one.** Without them it is 30 % tighter than
+  tuned PX4 on the same seeds, and it sits within 0.03 m of the distance it was asked for after
+  ten minutes instead of half a metre out. What is left is the creep along the wall and in height.
+- **v24 did not need the steps on these flights.** Through the same 1.2 m jump (seed 2, 196 s) it
+  stayed between 0.97 and 1.01 m from the wall with the guard off, because it holds its distance
+  on the rangefinder. It came no closer than with the guard on.
+- **That is not a reason to fly without the guard.** It is 4 flights with one kind of fault. The
+  guard is there for the cases this did not fly: a policy that gets it wrong, v22 (which has no
+  rangefinder input), a trip that hands over to Structure Hover. Leave `SH_WALL_MIN` at its default.
 
 **Proposed, not built:** let the point come back slowly once the rangefinder has shown for a few
 seconds that there is room, never past where it was at the engage and never inside
