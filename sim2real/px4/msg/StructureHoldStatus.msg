@@ -46,7 +46,7 @@ bool vio_runaway              # the fix ran away from the IMU and is not trusted
 bool arming_blocked           # disarmed, and the VIO reports motion with the vehicle at rest (SH_WD_GND_V): arming refused in every mode
 float32 wall_distance_m       # [m] forward rangefinder, perpendicular to the wall (WallGuard.hpp); -1 without a usable sample
 float32 hold_clearance_m      # [m] hold point to the measured wall along the structure x axis; -1 without a sample
-float32 standoff_shift_m      # [m] how far the wall guard has moved the hold point back since engage
+float32 standoff_shift_m      # [m] how far back the wall guard has the hold point: moved back since engage, less what it gave back (SH_WALL_BACK)
 float32 keep_out_m            # [m] keep-out flown (SH_KO_DIST, or PX4's CP_DIST at its default -1); 0 = off (KeepOut.hpp)
 float32 obstacle_clearance_m  # [m] hold point to the nearest obstacle point (not the structure); -1 without one
 float32 keep_out_shift_m      # [m] how far the keep-out has moved the hold point since engage

@@ -171,6 +171,7 @@ void StructureHold::updateParams()
 	sanitizeParam(_param_hb_range, param_limits::SH_HB_RANGE, "SH_HB_RANGE");
 	sanitizeParam(_param_ko_dist, param_limits::SH_KO_DIST, "SH_KO_DIST");
 	sanitizeParam(_param_shift_max, param_limits::SH_SHIFT_MAX, "SH_SHIFT_MAX");
+	sanitizeParam(_param_wall_back, param_limits::SH_WALL_BACK, "SH_WALL_BACK");
 	sanitizeParam(_param_gcs_per, param_limits::SH_GCS_PER, "SH_GCS_PER");
 	sanitizeParam(_param_pass_len, param_limits::SH_PASS_LEN, "SH_PASS_LEN");
 	sanitizeParam(_param_pass_dir, param_limits::SH_PASS_DIR, "SH_PASS_DIR");
@@ -219,6 +220,7 @@ void StructureHold::updateParams()
 	wall.min_standoff_m = _param_wall_min.get();
 	wall.spike_gate_m = policy::RANGE_SPIKE_GATE_M;  // short returns off dust (WallGuard.hpp)
 	wall.max_total_shift_m = _param_shift_max.get();  // the retreat cap (WallGuard.hpp)
+	wall.give_back_mps = _param_wall_back.get();
 	_wall_guard.setLimits(wall);
 	_range_ref.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
 	_hover_surface.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
@@ -485,6 +487,7 @@ void StructureHold::engage(const vehicle_local_position_s &lpos)
 	_keep_out_warned = false;
 	_no_room_warned = false;
 	_wall_capped_warned = false;
+	_wall_returning = false;
 	_keep_out_capped_warned = false;
 
 	if (_keep_out.enabled() && !keepOutDataFresh(hrt_absolute_time())) {
@@ -575,6 +578,7 @@ void StructureHold::engageGuarded(const vehicle_local_position_s &lpos, bool des
 	_keep_out_warned = false;
 	_no_room_warned = false;
 	_wall_capped_warned = false;
+	_wall_returning = false;
 	_keep_out_capped_warned = false;
 	_range_hover.stop();
 	_range_hover_xy_back_us = 0;
@@ -902,7 +906,27 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 	// the wall-range input (WallGuard.hpp); a longer step in range needs the estimate to have moved
 	_range_ref.update(_wall_out, _range.timestamp_us, pos_ned[0] * normal[0] + pos_ned[1] * normal[1]);
 
+	// Room at the wall again after a shift: the point eases back (WallGuard::giveBack). Only in
+	// Structure Hold: the guarded modes fly after a trip, or down to a landing, and a keep-out
+	// that has moved the point has its own reason for where it is.
+	const bool may_return = _state == structure_hold_status_s::STATE_ENGAGED && !_fallback_active
+				&& _stale_s <= _param_fix_gap.get() && !(_keep_out.totalShift() > 0.f);
+	const float back = _wall_guard.giveBack(_wall_out, now, may_return, _range_ref.surfaceOffset(), normal, hold);
+
+	if (back > 0.f) {
+		_setpoint.pos = Vector3f(hold);
+		_policy.moveHold(hold);
+		_range_ref.moveBack(-back);
+
+		if (!_wall_returning) {
+			_wall_returning = true;
+			mavlink_log_info(&_mavlink_log_pub, "Structure Hold: wall guard has room again, hold point going back %.2f m toward the wall",
+					 (double)(_wall_guard.totalShift() + back));
+		}
+	}
+
 	if (_wall_out.shift_m > 0.f) {
+		_wall_returning = false;
 		_setpoint.pos = Vector3f(hold);
 
 		if (_state == structure_hold_status_s::STATE_ENGAGED) {
@@ -2148,8 +2172,9 @@ int StructureHold::print_status()
 		 _policy.rule().forced ? "forced" : (_policy.rule().enabled ? "on" : "off"),
 		 (double)resolveRateMax(_param_rate_max.get()));
 	const hrt_abstime now = hrt_absolute_time();
-	PX4_INFO("wall guard: %s (SH_WALL_MIN %.2f m, SH_WALL_REQ %d), forward range %s %.2f m, %.2f s old",
+	PX4_INFO("wall guard: %s (SH_WALL_MIN %.2f m, SH_WALL_REQ %d, SH_WALL_BACK %.2f m/s), forward range %s %.2f m, %.2f s old",
 		 _wall_guard.enabled() ? "on" : "off", (double)_param_wall_min.get(), (int)_param_wall_req.get(),
+		 (double)_param_wall_back.get(),
 		 rangeFresh(now) ? "fresh" : "none", (double)_range.distance_m,
 		 _range.timestamp_us > 0 && now >= _range.timestamp_us ? (double)((now - _range.timestamp_us) * 1e-6f) : -1.0);
 
@@ -2163,7 +2188,7 @@ int StructureHold::print_status()
 			 (double)_setpoint.pos(2), (double)math::degrees(_setpoint.yaw));
 		PX4_INFO("error NED: %.2f %.2f %.2f m, thrust %.2f", (double)_last_output.pos_err(0),
 			 (double)_last_output.pos_err(1), (double)_last_output.pos_err(2), (double)_last_output.thrust);
-		PX4_INFO("wall %.2f m, hold point clearance %.2f m, moved back %.2f m since engage%s",
+		PX4_INFO("wall %.2f m, hold point clearance %.2f m, moved back %.2f m%s",
 			 (double)_wall_out.wall_m, (double)_wall_out.clearance_m, (double)_wall_guard.totalShift(),
 			 _wall_guard.capped() ? ", AT THE CAP" : "");
 		PX4_INFO("keep-out: %d points, nearest obstacle %.2f m from the hold point, moved %.2f m since engage%s%s",

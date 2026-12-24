@@ -392,7 +392,7 @@ PARAM_DEFINE_FLOAT(SH_FB_TILT, 4.0f);
  * With a forward-facing rangefinder (distance_sensor, orientation forward), the hold point
  * is kept at least this far from the wall it measures, along the heading at engage: when
  * the range says the hold point is closer, the point moves straight back by the shortfall
- * and never forward again during that hold (WallGuard.hpp). This is the floor for the
+ * at once, and comes back only as SH_WALL_BACK allows (WallGuard.hpp). This is the floor for the
  * Gazebo seed 3 strike, where a hold point captured on a jumped estimate lay on the wall
  * face (docs/real-flight-gap.md). Without a usable range sample (stale over 0.2 s, out of
  * the sensor's range, bad signal, or the vehicle yawed more than 35 deg off the wall
@@ -406,6 +406,26 @@ PARAM_DEFINE_FLOAT(SH_FB_TILT, 4.0f);
  * @group Structure Hold
  */
 PARAM_DEFINE_FLOAT(SH_WALL_MIN, 0.7f);
+
+/**
+ * Wall guard: speed at which the hold point goes back toward the wall
+ *
+ * A jump of the position estimate can make the guard move the hold point back although the
+ * drone never came close to the wall, and the jump fades in 10 to 15 s. In Structure Hold,
+ * once the forward range has shown at least SH_WALL_MIN + 0.1 m for the vehicle and for the
+ * hold point for 5 s without a break, the point goes back toward the wall at this speed, never
+ * past where the guard first took it from and never closer than SH_WALL_MIN + 0.1 m
+ * (WallGuard::giveBack). A missing or stale reading, another surface under the beam (glass), a
+ * stale position fix or a keep-out that has moved the point stops it. 0 keeps the point back
+ * for the rest of the hold, as it was before this parameter.
+ *
+ * @unit m/s
+ * @min 0.0
+ * @max 0.3
+ * @decimal 2
+ * @group Structure Hold
+ */
+PARAM_DEFINE_FLOAT(SH_WALL_BACK, 0.1f);
 
 /**
  * Keep-out: minimum distance from obstacles that PX4's collision prevention sees
