@@ -328,6 +328,7 @@ private:
 	structure_hold::KeepOutOutput _keep_out_out{};
 	param_t _param_cp_dist{PARAM_INVALID};  // PX4's CP_DIST, if this build has it
 	bool _keep_out_warned{false};          // "keep-out moved the hold point" sent this engage
+	bool _wall_returning{false};           // "going back toward the wall" sent since the last shift
 	bool _wall_capped_warned{false};       // the wall guard's retreat cap message sent this engage
 	bool _keep_out_capped_warned{false};   // the keep-out's retreat cap message sent this engage
 	bool _no_room_warned{false};
@@ -402,6 +403,7 @@ private:
 		(ParamFloat<px4::params::SH_RATE_MAX>) _param_rate_max,
 		(ParamFloat<px4::params::SH_WALL_MIN>) _param_wall_min,
 		(ParamInt<px4::params::SH_WALL_REQ>) _param_wall_req,
+		(ParamFloat<px4::params::SH_WALL_BACK>) _param_wall_back,
 		(ParamInt<px4::params::SH_LAND_EN>) _param_land_en,
 		(ParamInt<px4::params::SH_HB_GUARD>) _param_hb_guard,
 		(ParamInt<px4::params::SH_HB_RANGE>) _param_hb_range,

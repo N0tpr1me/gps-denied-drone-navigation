@@ -257,8 +257,8 @@ when the glass shows during the hover and when the hover starts with the beam th
 **What it gives up.** A move during a range dropout that the estimate did not see, or a
 move faster than the gate between two quick readings, is taken for a change of surface, so
 the input does not correct it. The policy then holds where the estimate says, as v22 does
-for every hold, and the wall guard, whose own gate is unchanged (it only ever moves the
-hold point away from the wall), still keeps `SH_WALL_MIN`. An error that grows while the
+for every hold, and the wall guard, whose own gate is unchanged (it moves the hold
+point back, and since 2026-12-24 gives it back only on the same surface), still keeps `SH_WALL_MIN`. An error that grows while the
 sensor reads, which is how an estimate jump shows (the vehicle follows the jumped estimate
 reading by reading), is followed as before. Short returns off dust are changes of surface
 too: the input no longer backs the policy off on them (the wall guard still does, F37).
@@ -304,6 +304,10 @@ the wall, 4 m/s into it), 8 seeds, v24 with `--rangefinder`, the module built at
 | no glass (`vio_at_engage`) | (v24's release flights: 0.181 m) | 0.178 m, worst 0.339 m, 0 of 8 tripped, closest 0.90 m |
 | beam through the glass 70 to 95 % of the time (`glass_behind_at_engage`) | 0.902 m, worst 1.346 m; **4 of 8 backed off to the 2 m hold-error trip** and handed back; none touched (closest 0.50 m) | 0.180 m, worst 0.320 m, 0 of 8 tripped, closest 0.90 m |
 | beam through the glass 20 to 80 % of the time (`glass_at_engage`) | 0.961 m, worst 1.734 m; **3 of 8 backed off to the 2 m hold-error trip**; none touched (closest 0.85 m) | 0.180 m, worst 0.348 m, 0 of 8 tripped, closest 0.89 m |
+
+(The last row flown again on 2026-12-24 with the wall guard giving the hold point back,
+`SH_WALL_BACK`: 0.177 m, worst 0.350 m, 0 of 8 tripped, closest 0.90 m. The guard moved the point on two
+seeds and gave neither back: the same-surface rule, or no 5 s of room before the hold ended.)
 
 On glass the new module holds as tight as without it: seed for seed within 1.3 cm of the
 no-glass flights with the beam through part of the time, within 9 cm with it through most

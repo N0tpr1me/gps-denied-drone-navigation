@@ -18,9 +18,10 @@
  * second how far the hold point sits ahead of the vehicle along the normal n. Both are in
  * the estimate's own frame, so an offset in the estimate cancels: the clearance is where
  * the vehicle will end up once it reaches the hold point. When it is below the minimum
- * standoff, the hold point moves straight back along -n by the shortfall. It only ever
- * moves away from the wall (a ratchet): a longer range later never pulls the point in, so
- * a spurious long reading or a lost sensor cannot walk the vehicle toward the surface.
+ * standoff, the hold point moves straight back along -n by the shortfall. apply() only ever
+ * moves it away from the wall (a ratchet): a longer range later does not pull the point in,
+ * so a spurious long reading or a lost sensor cannot walk the vehicle toward the surface.
+ * What it moved back can be given back, slowly and on conditions: giveBack() below.
  *
  * A sample counts only when it is fresh, inside the sensor's own min/max range, not
  * flagged bad (signal_quality 0), and the body x axis points within max_off_axis_rad of
@@ -37,13 +38,30 @@
  * once; the gate belongs to the sensor, so it carries across engages. It is the same rule
  * as RangeReference's gate below (the env's RangeSensor.spike_gate_m), applied first.
  *
- * Retreat cap (max_total_shift_m, 0 off; SH_SHIFT_MAX): the ratchet never moves the hold
- * point back more than this in one hold. A sensor stuck reading short, or anything else the
+ * Retreat cap (max_total_shift_m, 0 off; SH_SHIFT_MAX): the ratchet never has the hold
+ * point further back than this in one hold (what was given back no longer counts). A sensor stuck reading short, or anything else the
  * gate lets through tick after tick, would otherwise walk the vehicle backwards without
  * limit, possibly toward something no sensor sees. At the cap the point stops and
  * ``capped`` is set, so the module can tell the pilot once; the cap is well above the
  * biggest estimate jump in the envelope (1.5 m with GPS on), which the guard must still be
  * free to answer in full.
+ *
+ * Giving it back (give_back_mps, 0 off; SH_WALL_BACK). A jump of the estimate away from the
+ * wall moves the point back by up to the jump and fades in 10 to 15 s; without a way back
+ * the drone stayed out there, and after ten minutes of such jumps v24 held half a metre too
+ * far from the wall (docs/long-holds.md). So the point eases back toward the wall at
+ * give_back_mps when, for give_back_after_us without a break,
+ *
+ * - every tick had a usable, accepted reading, taken on the surface the last shift was
+ *   measured on (glass reads too far, and a longer reading is no proof of room);
+ * - the vehicle and the hold point were both give_back_margin_m or more outside the
+ *   standoff, so while the estimate is still off, or the wall really is that close, nothing
+ *   moves;
+ * - the module allowed it (Structure Hold only, a fresh position fix, no keep-out in use).
+ *
+ * It never passes the place the guard first took it from: it only undoes shifts. The first
+ * tick that fails any of these stops it and starts the wait again, and apply() answers a
+ * wall that comes closer at once, as before.
  *
  * Plain C++, no PX4 headers, so tests/test_wall_guard.cpp runs it in a bare g++ build.
  */
@@ -64,6 +82,9 @@ struct WallGuardLimits {
 	float back_off_gain{2.f};             // [1/s] back-off speed per m the vehicle is inside the standoff
 	float max_back_off_mps{0.5f};         // [m/s] cap on that speed
 	float max_total_shift_m{0.f};         // SH_SHIFT_MAX: the point moves back at most this per hold; 0 = no cap
+	float give_back_mps{0.f};             // SH_WALL_BACK: speed of the way back; 0 = never
+	uint64_t give_back_after_us{5000000}; // room for this long first
+	float give_back_margin_m{0.1f};       // room means this much more than min_standoff_m
 };
 
 /** One forward rangefinder reading, as PX4's distance_sensor carries it. */
@@ -92,9 +113,13 @@ public:
 	bool enabled() const { return _limits.min_standoff_m > 0.f; }
 
 	/** New hold: forget the shift of the previous one. */
-	void engage() { _total_shift_m = 0.f; }
+	void engage()
+	{
+		_total_shift_m = 0.f;
+		_room_since_us = 0;
+	}
 
-	/** Total distance the hold point has moved back since engage. */
+	/** How far back the hold point is now: moved back since engage, less what was given back. */
 	float totalShift() const { return _total_shift_m; }
 
 	/** True when the sample may be used at now_us (freshness and the sensor's own flags). */
@@ -195,6 +220,50 @@ public:
 		return out;
 	}
 
+	/**
+	 * After apply() with its output: gives back some of the shift when the conditions at the
+	 * top hold. ``surface_m`` names the surface the beam is on (RangeReference::surfaceOffset).
+	 * Moves ``hold_ned`` toward the wall and returns by how much (m, 0 most ticks).
+	 */
+	float giveBack(const WallGuardOutput &out, uint64_t now_us, bool allowed, float surface_m,
+		       const float normal_ned[2], float hold_ned[3])
+	{
+		if (out.shift_m > 0.f) { _shift_surface_m = surface_m; }
+
+		const float room = _limits.min_standoff_m + _limits.give_back_margin_m;
+
+		if (!(allowed && enabled() && _limits.give_back_mps > 0.f && _total_shift_m > 0.f
+		      && out.range_ok && !(out.shift_m > 0.f)
+		      && std::fabs(surface_m - _shift_surface_m) < SAME_SURFACE_M
+		      && out.wall_m >= room && out.clearance_m >= room)) {
+			_room_since_us = 0;
+			return 0.f;
+		}
+
+		if (_room_since_us == 0) {
+			_room_since_us = now_us;
+			_give_back_us = now_us;
+		}
+
+		float dt = (now_us - _give_back_us) * 1e-6f;
+		_give_back_us = now_us;
+
+		if (now_us - _room_since_us < _limits.give_back_after_us) { return 0.f; }
+
+		if (dt > MAX_TICK_S) { dt = MAX_TICK_S; }
+
+		float back = _limits.give_back_mps * dt;
+
+		if (back > out.clearance_m - room) { back = out.clearance_m - room; }
+
+		if (back > _total_shift_m) { back = _total_shift_m; }
+
+		hold_ned[0] += back * normal_ned[0];
+		hold_ned[1] += back * normal_ned[1];
+		_total_shift_m -= back;
+		return back;
+	}
+
 	/** True once the retreat cap is used up for this hold. */
 	bool capped() const
 	{
@@ -229,8 +298,14 @@ public:
 	}
 
 private:
+	static constexpr float SAME_SURFACE_M = 0.05f;  // a remembered surface comes back exactly
+	static constexpr float MAX_TICK_S = 0.05f;      // a late tick is not a big step
+
 	WallGuardLimits _limits{};
 	float _total_shift_m{0.f};
+	float _shift_surface_m{0.f};   // the beam's surface when the point was last moved back
+	uint64_t _room_since_us{0};    // room without a break since then; 0 = none now
+	uint64_t _give_back_us{0};     // the last tick counted
 	uint64_t _gate_sample_us{0};
 	bool _gate_ok{false};
 	float _accepted_m{0.f};
@@ -281,8 +356,7 @@ private:
  *   so flicker between the glass and what is behind it, however long it goes on, adds no
  *   error. A third distance replaces the one remembered. Short returns off dust are surface
  *   changes too: the vehicle holds, rather than backing off as it did before 2026-12-10
- *   (the wall guard, which only ever moves the point away from the wall, still takes them
- *   on its own gate).
+ *   (the wall guard still takes them on its own gate, and moves the point back).
  * - With no estimate (``along_m`` not finite, as in the range hover), after a gap: a shorter
  *   step is a move, on the sensor's word (away from the wall), and a longer one is not used
  *   until the readings come back to within the gate of the last accepted distance.
@@ -364,7 +438,8 @@ public:
 		return true;
 	}
 
-	/** The keep-out moved the hold point ``m`` farther from the wall (negative: nearer). */
+	/** The hold point was moved ``m`` farther from the wall (negative: nearer) by something
+	 *  other than WallGuard::apply: the keep-out, or WallGuard::giveBack. */
 	void moveBack(float m)
 	{
 		if (_valid) { _ref_m += m; }

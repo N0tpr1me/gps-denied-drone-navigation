@@ -645,6 +645,145 @@ int main()
 		CHECK(near(free.totalShift(), 4.0f) && !free.capped());
 	}
 
+	// Giving the hold point back (SH_WALL_BACK): after a jump the guard answered has faded, the
+	// point eases back to where it was, once the range has shown room for give_back_after_us.
+	{
+		WallGuardLimits l{};
+		l.min_standoff_m = 0.7f;
+		l.give_back_mps = 0.1f;
+
+		// One hold: the vehicle is really still at `wall` m; the estimate is off by `off` (minus
+		// is away from the wall, as in docs/long-holds.md seed 2).
+		struct Hold {
+			WallGuard g{};
+			uint64_t t{NOW};
+			float hold[3] = {0.f, 0.f, -2.5f};
+			float back{0.f};
+			WallGuardOutput tick(float wall, float off, float surface = 0.f, bool allowed = true, bool blind = false)
+			{
+				const float n[2] = {1.f, 0.f};
+				const float bx[3] = {1.f, 0.f, 0.f};
+				const float pos[3] = {off, 0.f, -2.5f};
+				t += 20000;
+				RangeSample r = range(wall);
+				r.timestamp_us = blind ? t - 500000 : t;
+				const WallGuardOutput o = g.apply(r, t, pos, n, bx, hold);
+				back = g.giveBack(o, t, allowed, surface, n, hold);
+				return o;
+			}
+			void run(int ticks, float wall, float off, float surface = 0.f, bool allowed = true)
+			{
+				for (int i = 0; i < ticks; i++) { tick(wall, off, surface, allowed); }
+			}
+		};
+
+		// A 1.1 m jump away from the wall: 0.8 m back at once, and no return while it lasts.
+		Hold h{};
+		h.g.setLimits(l);
+		h.run(10, 1.0f, 0.f);
+		CHECK(near(h.hold[0], 0.f));
+		h.run(500, 1.0f, -1.1f);
+		CHECK(near(h.g.totalShift(), 0.8f) && near(h.hold[0], -0.8f));
+		const Hold jumped = h;
+
+		// Faded: nothing for the first 5 s, then 0.1 m/s, then it stops at the engage point.
+		h.run(249, 1.0f, 0.f);
+		CHECK(near(h.g.totalShift(), 0.8f));
+		h.run(101, 1.0f, 0.f);  // 2 s of return
+		CHECK(near(h.g.totalShift(), 0.6f, 0.005f) && near(h.hold[0], -0.6f, 0.005f));
+		CHECK(near(h.back, 0.002f, 1e-4f));
+		h.run(1000, 1.0f, 0.f);
+		CHECK(near(h.g.totalShift(), 0.f) && near(h.hold[0], 0.f, 1e-3f) && near(h.back, 0.f));
+
+		// Off (0, the default): the point stays where it is, as before.
+		h = jumped;
+		WallGuardLimits never = l;
+		never.give_back_mps = 0.f;
+		h.g.setLimits(never);
+		h.run(2000, 1.0f, 0.f);
+		CHECK(near(h.hold[0], -0.8f));
+
+		// The jump only half faded: it stops give_back_margin_m clear of the standoff, never at it.
+		h = jumped;
+		h.run(3000, 1.0f, -0.6f);
+		CHECK(near(h.hold[0], -0.4f, 0.003f));  // 1.0 - (hold + 0.6) = 0.8 m of clearance
+		CHECK(near(h.g.totalShift(), 0.4f, 0.003f));
+
+		// The vehicle itself still close to the wall: not yet, wherever the point is.
+		h = jumped;
+		h.run(2000, 0.75f, 0.f);
+		CHECK(near(h.hold[0], -0.8f));
+
+		// A break in the range (stale), or a tick the module does not allow (a stale fix, a
+		// guarded mode, the keep-out in use), starts the 5 s again.
+		for (int which = 0; which < 2; which++) {
+			h = jumped;
+
+			for (int i = 0; i < 20; i++) {
+				h.run(200, 1.0f, 0.f);
+				h.tick(1.0f, 0.f, 0.f, which == 0, which == 0);
+				h.tick(1.0f, 0.f, 0.f, which != 1);
+			}
+
+			CHECK(near(h.hold[0], -0.8f));
+		}
+
+		// Another surface (glass: the beam reads what is behind, 2 m too far): never on it; back
+		// on the one the shift was measured on, after 5 s.
+		h = jumped;
+		h.run(2000, 3.0f, 0.f, 2.f);
+		CHECK(near(h.hold[0], -0.8f));
+		h.run(240, 1.0f, 0.f, 0.f);
+		CHECK(near(h.hold[0], -0.8f));
+		h.run(1200, 1.0f, 0.f, 0.f);
+		CHECK(near(h.hold[0], 0.f, 1e-3f));
+
+		// Part of the way back the wall comes closer: the ratchet answers at once and in full.
+		h = jumped;
+		h.run(550, 1.0f, 0.f);
+		CHECK(near(h.hold[0], -0.2f, 0.005f));
+		h.tick(0.3f, 0.f);
+		CHECK(near(h.hold[0], -0.4f, 1e-3f) && near(h.back, 0.f));
+		h.run(240, 1.0f, 0.f);
+		CHECK(h.hold[0] <= -0.4f + 1e-3f);  // and the wait starts again
+
+		// A long gap between ticks does not turn into a big step.
+		h = jumped;
+		h.run(300, 1.0f, 0.f);
+		const float before = h.hold[0];
+		h.t += 100000;
+		h.tick(1.0f, 0.f);
+		CHECK(h.hold[0] - before < 0.006f);
+
+		// Guard off, or a NaN normal: nothing moves.
+		h = jumped;
+		WallGuardLimits off = l;
+		off.min_standoff_m = 0.f;
+		h.g.setLimits(off);
+		h.run(2000, 1.0f, 0.f);
+		CHECK(near(h.hold[0], -0.8f));
+
+		// The wall-range input's reference follows the point, both ways.
+		Hold k{};
+		k.g.setLimits(l);
+		RangeReference ref{};
+		float err = 0.f;
+		const auto both = [&](int ticks, float off_m) {
+			for (int i = 0; i < ticks; i++) {
+				const WallGuardOutput o = k.tick(1.0f, off_m, ref.surfaceOffset());
+				ref.update(o, k.t, off_m);
+				ref.moveBack(-k.back);
+			}
+			CHECK(ref.error(k.tick(1.0f, off_m, ref.surfaceOffset()), err));
+		};
+		both(10, 0.f);
+		CHECK(near(err, 0.f));
+		both(10, -1.1f);
+		CHECK(near(err, 0.8f, 1e-3f));
+		both(1500, 0.f);
+		CHECK(near(err, 0.f, 3e-3f));
+	}
+
 	if (failures == 0) {
 		std::printf("wall guard tests: all passed\n");
 		return 0;

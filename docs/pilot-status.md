@@ -64,7 +64,7 @@ for a radio to the SD card's `etc/extras.txt`.
 | 1 | `hold_error` | m | Distance from the hold point as the watchdog measures it (xy only in Structure Land); -1 when no hold point is flown |
 | 2 | `wall` | m | Forward rangefinder: perpendicular wall distance while a mode flies, the raw reading before engaging; -1 without a usable reading |
 | 3 | `clearance` | m | Hold point to the measured wall (the wall guard keeps it at `SH_WALL_MIN` or more); -1 without a range |
-| 4 | `guard_shift` | m | How far the wall guard has moved the hold point back since engage |
+| 4 | `guard_shift` | m | How far back the wall guard has the hold point now: moved back since engage, less what it gave back (`SH_WALL_BACK`) |
 | 5 | `fix_age` | s | Time since the last position fix |
 | 6 | `wd_seconds` | s | Time left before the no-fix trip (`SH_WD_EST_TO`); -1 when no mode flies |
 | 7 | `wd_used` | % | How much of the closest watchdog limit is used (100 trips); -1 when no mode flies |

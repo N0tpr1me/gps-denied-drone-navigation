@@ -204,6 +204,7 @@ a warning (`ParamLimits.hpp`). "Reboot" means the change applies after a reboot.
 | `SH_WALL_MIN` | 0.7 | 0 to 5 | m | The hold point never comes closer than this to the measured wall; set your prop reach plus at least 0.3 m. 0 turns the guard off |
 | `SH_KO_DIST` | -1.0 | -1 to 5 | m | Keep-out from obstacles PX4's collision-prevention sensors see (not the structure ahead, which keeps `SH_WALL_MIN`). -1 follows PX4's `CP_DIST` (off unless you set it); 0 off |
 | `SH_WALL_REQ` | 0 | 0 or 1 | | 1: the mode is unavailable without a usable forward range. Set 1 on any drone with one |
+| `SH_WALL_BACK` | 0.1 | 0 to 0.3 | m/s | In Structure Hold, the speed at which the wall guard gives the hold point back after it moved it, once the rangefinder has shown at least `SH_WALL_MIN` + 0.1 m for 5 s. Never past where the point was first. 0: the point stays back until you engage again |
 | `SH_SHIFT_MAX` | 3.0 | 0 to 10 | m | Retreat cap: the wall guard and the keep-out each move the hold point at most this far in one hold, then stop and tell the pilot. Keep it above the biggest estimate jump your drone can meet (1.5 m with GPS on). 0 removes the cap |
 | `SH_PASS_LEN` | 0.0 | -10 to 10 | m | Surface pass: after the engage the hold point moves this far along the wall at the same standoff, then holds there. Positive to the right of the nose, negative to the left (up and down with `SH_PASS_DIR` 1). 0 no pass: a plain hold. Read at each engage |
 | `SH_PASS_DIR` | 0 | 0 or 1 | | Pass direction: 0 along the wall, 1 up or down it |
@@ -266,6 +267,7 @@ Inspector).
 | Critical | `Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL <a> to <b>) until it restarts or disarm` | `SH_WD_EV_CUT` 1, a runaway caught while a Structure mode flies or hands back |
 | Critical | `Structure Hold: arming blocked, the VIO reports motion with the vehicle on the ground (SH_WD_GND_V)` | The pre-arm VIO check, disarmed only; repeated every 15 s while it lasts |
 | Warning | `Structure Hold: wall guard moved the hold point <s> m back, to <d> m from the wall` | The guard pushed the hold point |
+| Info | `Structure Hold: wall guard has room again, hold point going back <s> m toward the wall` | The guard gives it back (`SH_WALL_BACK`); the drone moves toward the wall and stops where it was |
 | Warning | `Structure Hold: keep-out moved the hold point <s> m, to <d> m from the nearest obstacle` | The keep-out pushed the hold point (first push of each engage) |
 | Warning | `Structure Hold: keep-out <d> m is on but no obstacle data is coming in` | At engage, with the keep-out on and no fresh `obstacle_distance` or side range |
 | Warning | `Structure Hold: pass stopped after <s> m: <reason>` | A surface pass ended early (`keep-out`, `wall guard cap` or `ground`); the hold point stays where it stopped |

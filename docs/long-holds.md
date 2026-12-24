@@ -30,6 +30,9 @@ python -m eval.long_hold runs/<tuned batch>/batch.json runs/<module batch>/batch
 
 ## Result: eight 10-minute flights each
 
+**This section is v24 as it was before the wall guard gave the hold point back.** That was fixed the
+same day: v24 now holds 0.47 m over ten minutes, not 0.67 ("The guard gives the point back", below).
+
 Flown 2026-12-24 in the cloud (`experiments/LOG.md`), scored on the true position against the
 fixed hold point. v24 flew with its forward rangefinder; tuned PX4 is `px4_tuned_v2.params`.
 
@@ -114,8 +117,49 @@ Seeds 1 to 4 again with `SH_WALL_MIN` 0, nothing else changed:
   guard is there for the cases this did not fly: a policy that gets it wrong, v22 (which has no
   rangefinder input), a trip that hands over to Structure Hover. Leave `SH_WALL_MIN` at its default.
 
-**Proposed, not built:** let the point come back slowly once the rangefinder has shown for a few
-seconds that there is room, never past where it was at the engage and never inside
-`SH_WALL_MIN`. That changes a Decided behaviour and the module, so it needs Zain's yes first.
-Until then a pilot can disengage and engage again at the distance wanted, which starts a new
-hold point.
+## The guard gives the point back
+
+Built and flown 2026-12-24 (Decided, Zain; `SH_WALL_BACK`, `docs/decisions.md`): once the
+rangefinder has shown for 5 s without a break that there is room, the hold point goes back at
+0.1 m/s to where it was at the engage, never past it and never closer than `SH_WALL_MIN` + 0.1 m.
+Only Structure Hold does this. `SH_WALL_BACK` 0 is the old behaviour. The table in "Result" above is
+v24 before this change; the same 8 seeds again with it:
+
+| Over the whole hold, 8 seeds | Tuned PX4 | v24 before | v24 with the point given back |
+| --- | --- | --- | --- |
+| p95 error, mean (worst seed) | 0.52 m (0.63) | 0.67 m (0.96) | **0.47 m** (0.65) |
+| p95 of the distance to the wall alone, off the 1 m asked for, mean (worst) | 0.33 m (0.44) | 0.53 m (0.86) | **0.17 m** (0.40) |
+| Closest to the wall | 0.32 m | 0.90 m | 0.90 m |
+| Hold point still moved back at the end of the hold | does not apply | 8 of 8, 0.06 to 0.82 m | 1 of 8, 0.24 m, a step the guard had just made |
+| Wall contacts | 0 | 0 | 0 |
+
+| p95 per seed, m | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v24 before | 0.49 | 0.86 | 0.32 | 0.83 | 0.58 | 0.96 | 0.71 | 0.58 |
+| v24 with the point given back | 0.44 | 0.65 | 0.31 | 0.47 | 0.42 | 0.56 | 0.41 | 0.46 |
+
+- **Every seed is tighter, by 3 to 43 %, 30 % on average.** The drone now sits within
+  0.06 m of the distance it was asked for in every minute, on average, where it used to end half a
+  metre out.
+- **Over ten minutes v24 is now 10 % tighter than tuned PX4, not 29 % looser.** That is a small
+  lead for 8 flights. The distance to the wall is where the difference is: half of tuned PX4's error.
+- **It does not undo every step.** The point comes back only while the beam is on the surface the
+  step was measured on. When a short return off dust caused the step, clear air is another surface
+  to the module, and the point stays where the guard put it, as it always did (one of 8 dust flights,
+  0.46 m, the same day). An object that moved in front of the drone may still be next to it, so this
+  stays on the safe side; engaging again starts a new hold point.
+- **What is left is mostly height and the creep along the wall**, which both controllers have:
+  the barometer drifts by up to half a metre over ten minutes, by a different amount each flight,
+  and the estimate walks. The guard has no part in either.
+- **It wobbles more than before** (about 0.2 m p95 within a minute, against 0.12 m), because the
+  drone now goes out on a jump and comes back.
+- The guard still steps back on every jump, as it should. With the guard off v24 was tighter still
+  on seeds 1 to 4 (0.37 against 0.47 m), for the reasons above that is not a setting to fly.
+- The scorer flags seeds 2 and 6 as crashed. Neither was: no contact, both landed normally. The
+  hold is timed on the wall clock, the simulator lost about 2 s while those two flew side by side,
+  and 595.6 s of flight is under the scorer's 597 s for a full hold.
+
+**The other flights did not change.** The same day, same module: the 60 s benchmark holds 0.181, 0.180
+and 0.186 m at calm, 4 and 8 m/s (8 seeds each, 0 crashes, closest 0.89 m; v24's release flights 0.179,
+0.181 and 0.185 m, tuned PX4 0.33 m), the nine field faults touched nothing in 72 flights
+(`docs/fault-rates.md`), and a glass wall holds 0.18 m as before (`docs/wall-range.md`).
