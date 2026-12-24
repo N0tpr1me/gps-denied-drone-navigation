@@ -22,7 +22,7 @@ final release now.
 | Check | v1.16.2 | v1.17.0 (benchmark) | v1.18.0 |
 | --- | --- | --- | --- |
 | Module builds into `px4_sitl_default` with `install.sh` | yes | yes | yes |
-| The `SH_` parameters PX4 generates (names, defaults, limits, units, texts; 34 of them in November, 38 on 2026-12-24) match `structure_hold_params.c` | yes | yes | yes |
+| The `SH_` parameters PX4 generates (names, defaults, limits, units, texts; 34 of them in November, 39 on 2026-12-24 with `SH_WALL_BACK`) match `structure_hold_params.c` | yes | yes | yes |
 | SIH acceptance flight (`sitl_test.sh`: ground refusals, engage, 20 s hold, disengage, trip and handback, latched refusal, Structure Land, the pilot's status) | passed, 23 of 23 checks | passed, 23 of 23 | passed, 23 of 23 |
 | SIH with a simulated VIO that keeps moving on the ground (`--prearm`: arming refused, allowed again once it is still or silent) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
 | SIH with a simulated lidar and a pole (`--keep-out`) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
@@ -40,6 +40,11 @@ The whole v1.18.0 column was done again on the final release on 2026-12-24, one 
 (`experiments/LOG.md`). In Gazebo v24 held 0.19 m p95, closest 0.89 m, GPS off, every check passed:
 one flight, so a compatibility check and not a benchmark number. After the trip beside the creeping wall the
 guarded hover stayed at 0.81 m, closest 0.68 m.
+
+Later the same day the wall guard learned to give the hold point back (`SH_WALL_BACK`, v24). That
+module builds on all three releases, its 39 parameters match on each, and the acceptance flight passes
+on each. `--wall` passes on v1.16.2 (closest 0.67 m in the guarded hover) and v1.18.0 (0.64 m); on
+v1.17.0 it misses the hover's limit, and so does the module from before the change (below).
 
 ## What PX4 v1.18 changed, and how the module copes
 
@@ -92,6 +97,11 @@ SIH lands close to that on every release: v1.17.0 ended at 0.59 and 0.65 m, v1.1
 which failed that one check. In Gazebo, where EKF2's velocity is good, the same hand-over
 kept 0.86 m on v1.16.2. So a `--wall` miss on the hover check alone says more about SIH
 than about the release; fly it again, and trust the Gazebo flight for the guarded hover.
+
+On 2026-12-24 v1.17.0 with v24 missed it more often than it passed: MAINTXT
+the module from before the wall guard gave the point back, 4 of 4 with the new one and
+`SH_WALL_BACK` at its default, 3 of 4 with it at 0. The closest the hover came was 0.49 to
+MAXMIN m in all twelve, so the change is not the cause; Structure Hover never gives the point back.
 
 **The keep-out flight's last check.** The first `--keep-out` flights passed on v1.17.0 and
 failed `stock_mode_flying_after_disengage` on v1.16.2 and v1.18.0-rc1. The cause was in

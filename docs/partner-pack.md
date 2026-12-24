@@ -214,6 +214,7 @@ every `SH_` value the benchmark flew, so your parameter dump records them. Then 
 | --- | --- | --- |
 | `SH_WALL_MIN` | Your prop reach plus at least 0.3 m (0.7 m for a 0.36 m reach) | The hold point never comes closer to the measured wall than this |
 | `SH_WALL_REQ` | 1 (in the file) | The mode refuses to engage without a usable forward range |
+| `SH_WALL_BACK` | 0.1 m/s (the default) | After the guard moved the hold point back, it comes back this fast once the rangefinder has shown room for 5 s; 0 leaves it where the guard put it |
 | `SH_FIX_GAP` | About twice your VIO's sample period (0.1 s for 20 Hz or faster) | When the policy is told its fix is stale |
 | `SH_WD_EST_TO`, `SH_WD_POS_ERR`, `SH_WD_TILT` | Leave at 5 s, 2 m, 45 deg for scored runs; 1 m and 30 deg for step 4 | The watchdog: no fix for this long, this far off the hold point, or this much tilt hands back to stock PX4 |
 | `SH_LAND_EN`, `SH_HB_GUARD` | 1 (in the file) | Structure Land (a landing that keeps the wall guard) and Structure Hover (where a trip next to a wall hands back to first) |

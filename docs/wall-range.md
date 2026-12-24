@@ -257,8 +257,8 @@ when the glass shows during the hover and when the hover starts with the beam th
 **What it gives up.** A move during a range dropout that the estimate did not see, or a
 move faster than the gate between two quick readings, is taken for a change of surface, so
 the input does not correct it. The policy then holds where the estimate says, as v22 does
-for every hold, and the wall guard, whose own gate is unchanged (it only ever moves the
-hold point away from the wall), still keeps `SH_WALL_MIN`. An error that grows while the
+for every hold, and the wall guard, whose own gate is unchanged (it moves the hold
+point back, and since 2026-12-24 gives it back only on the same surface), still keeps `SH_WALL_MIN`. An error that grows while the
 sensor reads, which is how an estimate jump shows (the vehicle follows the jumped estimate
 reading by reading), is followed as before. Short returns off dust are changes of surface
 too: the input no longer backs the policy off on them (the wall guard still does, F37).
