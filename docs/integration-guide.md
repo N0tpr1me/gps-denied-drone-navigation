@@ -184,6 +184,14 @@ the policy's own setting; v24's is off, as v22's was).
 PX4's own failsafes (RC loss, battery, geofence, position loss for `COM_POS_FS_DELAY`)
 act on the external modes exactly as on stock modes, and they win.
 
+**Set PX4 to land, not to fly home, when it works near or under a structure**:
+`NAV_RCL_ACT` 3 (radio lost) and `COM_LOW_BAT_ACT` 2 (battery critical). PX4's Return climbs
+first and does not look up: to `RTL_RETURN_ALT` (30 m by default) from more than 10 m away
+from home, and from 2 to 10 m away to as high as home is far, at least about 4 m. In Gazebo
+it climbed into the deck or slab overhead on every flight where home was 12 m away and
+stayed there; with land it came straight down (`docs/failsafes-near-a-wall.md`).
+The geofence action (`GF_ACTION`) has the same choice.
+
 ## Parameters
 
 All under `SH_`, in QGC's "Structure Hold" group. The module clamps every value to the
