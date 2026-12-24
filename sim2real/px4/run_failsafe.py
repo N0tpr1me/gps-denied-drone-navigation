@@ -17,8 +17,8 @@ position from the moment of the event until the drone is down (docs/failsafes-ne
 PX4's failsafe settings are its hardware defaults (``DEFAULT_FAILSAFES``), not the ones its
 simulator lays over them, except the battery action, whose default is to only warn: it is set to
 the usual "return, then land". ``--set NAME=VALUE`` changes one. ``--gps`` flies with the scripted
-GPS on (``gps_on_*`` profiles), where PX4 can really fly home; without it Return is not
-available and PX4 falls back to Land.
+GPS on (``gps_on_*`` profiles). Return works without GPS too: the VIO companion tells PX4 where
+its origin is on the globe (as ours does), and that is all PX4 needs for a home position.
 """
 
 from __future__ import annotations
@@ -221,14 +221,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--params", type=Path, required=True, help="PX4 .params file")
     ap.add_argument("--gps", action="store_true", help="GPS on (gps_on_* profiles)")
     ap.add_argument("--home-back-m", type=float, default=0.0,
-                    help="PX4's home this far behind the drone (needs --gps)")
+                    help="put PX4's home this far behind the drone")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                     help="change one failsafe parameter")
     ap.add_argument("--image", default=DEFAULT_IMAGE)
     ap.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs")
     args = ap.parse_args(argv)
-    if args.home_back_m > 0 and not args.gps:
-        ap.error("--home-back-m needs --gps")
     failsafes = dict(DEFAULT_FAILSAFES)
     for item in args.set:
         name, _, value = item.partition("=")

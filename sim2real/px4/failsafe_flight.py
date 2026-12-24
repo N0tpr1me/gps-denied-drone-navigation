@@ -19,7 +19,7 @@ Sequence: take off, settle in stock Hold, engage Structure Hold (or stay in Hold
     PX4's critical level) and, ``BATTERY_LAST_S`` after PX4 first reacts, to empty.
 
 Then nobody touches the controls until the drone is down and disarmed, or ``--watch-s`` runs out.
-``--home-back-m`` moves PX4's home that far behind the drone first (GPS on only): a pilot
+``--home-back-m`` moves PX4's home that far behind the drone first: a pilot
 rarely takes off right at the spot he inspects, and Return flies differently from further away.
 """
 
@@ -113,7 +113,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--event-at-s", type=float, default=20.0, help="after the engage, s")
     p.add_argument("--watch-s", type=float, default=120.0, help="longest wait after the event, s")
     p.add_argument("--home-back-m", type=float, default=0.0,
-                   help="put PX4's home this far behind the drone (needs GPS on)")
+                   help="put PX4's home this far behind the drone")
     p.add_argument("--ready-timeout-s", type=float, default=300.0)
     return p.parse_args(argv)
 
@@ -139,7 +139,7 @@ def fly(args: argparse.Namespace) -> dict:
     v.wait_for(lambda: ground_down - v.tel.down >= args.altitude - 0.3, 60, "takeoff altitude")
     v.pump(args.settle_s)
     if args.home_back_m > 0:
-        assert not math.isnan(v.lat), "no global position: --home-back-m needs GPS on"
+        assert not math.isnan(v.lat), "no global position, so no home to move"
         home = behind(v.lat, v.lon, v.tel.yaw, args.home_back_m)
         checks["home_set"] = set_home(v, *home, ground_alt) == mavlink.MAV_RESULT_ACCEPTED
 
