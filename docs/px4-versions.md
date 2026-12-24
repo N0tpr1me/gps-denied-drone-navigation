@@ -36,8 +36,9 @@ The Gazebo flights were flown twice per release, before and after main gained th
 VIO check, on an image rebuilt each time; the SIH rows are from the later commit. Run
 folders and commits are in `experiments/LOG.md` (2026-11-09 20:15 to 2026-11-10 03:36).
 
-The v1.18.0 column's build, parameter and SIH rows were done again on the final release on
-2026-12-24, one flight each (`experiments/LOG.md`). After the trip beside the creeping wall the
+The whole v1.18.0 column was done again on the final release on 2026-12-24, one flight each
+(`experiments/LOG.md`). In Gazebo v24 held 0.19 m p95, closest 0.89 m, GPS off, every check passed:
+one flight, so a compatibility check and not a benchmark number. After the trip beside the creeping wall the
 guarded hover stayed at 0.81 m, closest 0.68 m.
 
 ## What PX4 v1.18 changed, and how the module copes
