@@ -88,7 +88,9 @@ def score(trace: Trace, t_event: float, wall: Surface, deck: Surface | None,
         "max_climb_m": round(float(max(move[:, 2].max(), 0.0)), 3),
         "max_horizontal_m": round(float(np.hypot(move[:, 0], move[:, 1]).max()), 3),
         "landed": bool(down[-1]),
-        "down_after_s": round(float(t[np.argmax(down)] - t[0]), 1) if down.any() else None,
+        # Down for good: a drone thrown off a deck can touch the ground and climb again.
+        "down_after_s": (round(float(t[len(t) - np.argmax(air[::-1])] - t[0]), 1)
+                         if down[-1] and air.any() else None),
         "landed_clearance_m": round(float(clear[-1]), 3),
         "modes": [{"after_s": round(m["t"] - t_event, 1), "mode": m["mode"]}
                   for m in sequence if m["t"] >= t_event],
