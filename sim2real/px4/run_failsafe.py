@@ -42,7 +42,7 @@ from sim2real.estimate_bridge.bridge import Rangefinder
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import to_environment
 from sim2real.estimate_bridge.run_estimate import px4_params_for
-from sim2real.estimate_bridge.ulog_checks import load_topics, modes
+from sim2real.estimate_bridge.ulog_checks import STATUS, load_topics, modes
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import (
@@ -63,6 +63,7 @@ CONTROLLERS = ("hold", "stock")
 # default; 3 is return at critical, land at emergency. SIM_BAT_DRAIN 60 is the simulator's own.
 DEFAULT_FAILSAFES = {"NAV_RCL_ACT": 2, "NAV_DLL_ACT": 0, "COM_RC_LOSS_T": 0.5,
                      "COM_FAIL_ACT_T": 5.0, "COM_LOW_BAT_ACT": 3, "SIM_BAT_DRAIN": 60.0}
+ARMED = 2  # vehicle_status.arming_state
 DECK_CONTACT_M = 0.25  # the x500's prop plane sits about this far above the logged position
 DOWN_M = 0.3  # lower than this above the take-off height counts as on the ground
 
@@ -112,11 +113,14 @@ def score_run(out: Path) -> dict[str, Any]:
     topics, start_us = load_trace_topics(out / "flight.ulg")
     trace = trace_from_topics(topics, start_us, hold_point=np.zeros(3))
     status, start_us2 = load_topics(out / "flight.ulg")
+    # Once disarmed PX4 goes back to the mode the pilot last asked for; that is not a flight.
+    armed = np.asarray(status[STATUS]["arming_state"]) == ARMED
+    disarmed = (int(status[STATUS]["timestamp"][armed][-1]) - start_us2) * 1e-6
     deck = (Surface(sc.surface2_point, sc.surface2_normal_toward)
             if sc.surface2_normal_toward is not None else None)
     row.update(score(trace, flight["event_boot_s"] - start_us * 1e-6,
                      Surface(sc.wall_point, sc.wall_normal_toward), deck,
-                     modes(status, start_us2)["sequence"]))
+                     [m for m in modes(status, start_us2)["sequence"] if m["t"] <= disarmed]))
     row["mode_before"] = flight["mode_before"]
     row["checks_ok"] = bool(flight.get("passed"))
     row["rtf_min"] = (flight.get("real_time_factor") or {}).get("min")
