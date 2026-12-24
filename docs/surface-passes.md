@@ -290,6 +290,32 @@ under a second, as in the earlier cloud batches (`docs/bridge-holds.md` "Run qua
 scored window is the 30 s less its first 2 s for tuned PX4 and a second longer for the
 module, whose script takes that long to hand back.
 
+### v24 on the same passes, and the wall itself (2026-12-24)
+
+v24, the release for a drone with a forward rangefinder, flew the three passes on the same 8
+seeds with the rangefinder on (`--rangefinder`), so this is also the first time the wall guard
+was live on a Gazebo pass. 24 flights, no crash, no wall contact, closest 0.89 m.
+
+**The line is not always parallel to the wall.** The module and `pass_flight.py` both draw the
+pass square to the drone's heading at the engage, and take that heading for the wall's normal. In
+these flights the heading was up to about 6 degrees off, so over 5 m the line left the wall by up
+to 0.55 m (0.29 m on average over the 24 flights). A controller that follows the line changes its
+distance to the wall by as much, and the standoff column, which is measured against the line,
+calls that perfect. v24 reads the wall on its rangefinder and keeps its distance instead, and the
+same column calls that an error. So `eval/pass_score.py` now also reports `wall_p95_m`: the true
+distance to the wall against the one the pass started at.
+
+| Pass | Controller | Distance to the wall, p95 m, mean / worst | Standoff against the line, p95 m, mean / worst | Along the pass p95 m, mean / worst | Closest to the wall m | Crashes |
+| --- | --- | --- | --- | --- | --- | --- |
+PASS_ROWS
+
+PASS_TEXT
+
+- The wall guard stepped in on 3 of the 24 flights, by 0.01 m at most. It has nothing to do on
+  a pass that starts at 1 m and holds.
+- What a pilot should do: face the wall squarely before engaging a pass. What the module could do
+  later: turn the line as the rangefinder shows the wall coming closer or going away. Not built.
+
 ### What the first batch changed in the module
 
 The first module build braked the pass whenever the fix was older than 0.5 s. v22's first 8
@@ -428,8 +454,9 @@ pass-trained policy is Zain's call. Flights: `runs/20261110-093928`, `-122418` (
   recipe on v24, the release for drones with a rangefinder, is ready to run on the server:
   `training/queues/surface_passes_v24.yaml` (three seeds, each checked against v24 by
   `eval/configs/gazebo_check_pass_v24.yaml`), not started.
-- **Guards in Gazebo.** The Gazebo pass flights have no rangefinder and no lidar, so they
-  score the pass, not the wall guard or the keep-out on it; those are SIH only.
+- **Guards in Gazebo.** The 2026-11 pass flights had no rangefinder; v24's (2026-12-24) did,
+  and its guard had nothing to stop. A pass that runs toward the wall, and the keep-out on a
+  pass, are SIH only.
 - **Faster, longer, up the wall.** Gazebo flew 5 m along at 0.5 m/s. 1 m/s, a pass up a pier
   and the raster are mock only.
 - **A raster or a route in the module.** One line per engage; chaining lines is the
