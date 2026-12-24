@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from eval.metrics import Surface, Trace
-from sim2real.px4.failsafe_flight import EARTH_M_PER_DEG, behind
 from sim2real.px4.run_failsafe import score
 
 WALL = Surface([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])
@@ -46,6 +45,10 @@ def test_a_climb_reaches_the_deck():
 
 
 def test_home_goes_behind_the_drone():
+    # The flight script runs in the SITL image; CI has no pymavlink.
+    pytest.importorskip("pymavlink")
+    from sim2real.px4.failsafe_flight import EARTH_M_PER_DEG, behind
+
     lat, lon = behind(47.0, 8.0, math.pi / 2, 12.0)  # facing east, the wall there
     assert lat == pytest.approx(47.0, abs=1e-9)
     assert (8.0 - lon) * EARTH_M_PER_DEG * math.cos(math.radians(47.0)) == pytest.approx(12.0)
