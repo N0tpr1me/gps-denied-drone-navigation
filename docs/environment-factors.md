@@ -92,7 +92,7 @@ the row says so. A partner's flight logs are what turn the guesses into numbers
 | Factor | What it does | Mock | Gazebo | Where |
 | --- | --- | --- | --- | --- |
 | Barometer noise and slow walk | The height reference wanders | yes | yes | `fusion.height_source: baro`, numbers from EKF2 on Gazebo hovers |
-| Pressure steps: a door or shutter opening, ventilation starting, a train entering the tunnel, a gust front | 12 Pa reads as 1 m. The height estimate steps and the drone follows it, unless the vision height aids it (`EKF2_EV_CTRL` 7, the benchmark's), which holds the height through most of a step (2026-12-10, `docs/height-from-range.md`) | **new** | no | `fusion.baro_step_*`; `range_ctrl`, `ev_height` for EKF2's own handling |
+| Pressure steps: a door or shutter opening, ventilation starting, a train entering the tunnel, a gust front | 12 Pa reads as 1 m. The height estimate steps and the drone follows it, unless the vision height aids it (`EKF2_EV_CTRL` 7, the benchmark's), which holds the height through most of a step (2026-12-10, `docs/height-from-range.md`) | **new** | yes (2026-12-24) | `fusion.baro_step_*`; `range_ctrl`, `ev_height` for EKF2's own handling. Gazebo: `doors:` in an estimate profile (`doors_at_*`, `sim2real/estimate_bridge/doors.py`) |
 | Wind on the barometer's port | A pressure error that grows with airspeed squared, so height moves with every gust | **new** | no | `ambient.baro_wind_m_per_mps2` |
 | The fix: height from a downward rangefinder (`EKF2_HGT_REF` 2) | Pressure no longer reaches the height. With EKF2's own range logic (2026-12-10) a floor that climbs or a box under the drone does not move it either; PX4's default `EKF2_RNG_CTRL` 1 with barometer height does follow the floor | **new** (2026-11-26) | no | `fusion.height_source: range`, `range_ctrl`, `envs/estimate/floor.py`; `docs/height-from-range.md` |
 | The rotors' own pressure near the ground | A height error on take-off and landing | no | no | Constant at a fixed height, so the hold does not see it. It would matter for Structure Land, which PX4's own controller flies |
@@ -221,7 +221,8 @@ What the table says, row group by row group:
   mock's fitted barometer model, which leaves out the vision height. The benchmark fuses it
   (`EKF2_EV_CTRL` 7) and in EKF2 it holds the height through a step: on EKF2's own height
   path the same doors cost v22 and v24 about 1 % (0.18 and 0.16 m), checked against PX4's
-  EKF2 code. Without the vision height (`EKF2_EV_CTRL` 5) they cost 12 to 17 %.
+  EKF2 code, and flown in Gazebo on 2026-12-24 they cost nothing (`docs/height-from-range.md`
+  "The doors in Gazebo"). Without the vision height (`EKF2_EV_CTRL` 5) they cost 12 to 17 %.
 - **A drifting or vibrating IMU: 20 to 40 % looser for the policies**, 2 to 10 % for the PD.
   The policies read the gyro directly and were trained on little gyro noise and no bias;
   they still hold a third tighter than the PD in absolute terms.
