@@ -5,7 +5,7 @@
 | Document | Structure Hold safety manual, with the failure table (FMEA) |
 | Version | 1.18, **not signed yet**; the last signed version is 1.17 (2026-12-25, section 8) |
 | Date | 2026-12-24 |
-| Checked against | `main` at `868aeb4` (1.0) plus the pilot status messages of 1.1, the `field_degrade` flights of 1.2 (`def668f`), the GPS-on flights of 1.3 (`abc8fe7`, module unchanged), the height-reference value of 1.4, the wall guard spike gate of 1.5 (`9e0324e`), the keep-out of 1.6 (`cbb68ba`), the guarded modes' back-off of 1.7, the guards' retreat cap of 1.8 (`SH_SHIFT_MAX`), the VIO runaway trip and pre-arm VIO check of 1.9 (`SH_WD_VIO_DV`, `SH_WD_EV_CUT`, `SH_WD_GND_V`) the surface pass of 1.10 (`SH_PASS_LEN`, off by default) and the Gate 2 numbers scored like for like of 1.11 (F8, no module change), the rangefinder's surface memory of 1.15 (`RangeReference`, range input and Structure Hover on the rangefinder) the glass and water envelope row of 1.16 (no module change) and the wall guard giving the hold point back of 1.17 (`SH_WALL_BACK`): module parameters, trips, handback order and pilot messages as in `sim2real/px4/structure_hold/`; results as in `docs/baseline.md`, `docs/field-faults.md` and `docs/surface-passes.md` |
+| Checked against | `main` at `868aeb4` (1.0) plus the pilot status messages of 1.1, the `field_degrade` flights of 1.2 (`def668f`), the GPS-on flights of 1.3 (`abc8fe7`, module unchanged), the height-reference value of 1.4, the wall guard spike gate of 1.5 (`9e0324e`), the keep-out of 1.6 (`cbb68ba`), the guarded modes' back-off of 1.7, the guards' retreat cap of 1.8 (`SH_SHIFT_MAX`), the VIO runaway trip and pre-arm VIO check of 1.9 (`SH_WD_VIO_DV`, `SH_WD_EV_CUT`, `SH_WD_GND_V`) the surface pass of 1.10 (`SH_PASS_LEN`, off by default) and the Gate 2 numbers scored like for like of 1.11 (F8, no module change), the rangefinder's surface memory of 1.15 (`RangeReference`, range input and Structure Hover on the rangefinder) the glass and water envelope row of 1.16 (no module change) the wall guard giving the hold point back of 1.17 (`SH_WALL_BACK`) and the range input and range hover changes of 1.18 (`RangeReference`, `RangeHover.hpp`, no new parameter): module parameters, trips, handback order and pilot messages as in `sim2real/px4/structure_hold/`; results as in `docs/baseline.md`, `docs/field-faults.md` and `docs/surface-passes.md` |
 | Owner | Zain |
 | Companion | `docs/integration-guide.md` (the interface: inputs, modes, trips, parameters, messages) |
 
@@ -120,7 +120,7 @@ Each layer works without the one above it. Only the first contains learning.
 | Surface pass | Off by default (`SH_PASS_LEN` 0). The hold point moves along a straight line parallel to the wall at a limited speed and acceleration (`PassPath.hpp`); every layer below acts on the moved point. It waits once the position fix has been stale for 2 s (from `SH_FB_T` with the brake-and-hover fallback on) and goes on when it is fresh. It brakes to a stop, for the rest of the hold, when an obstacle is within the keep-out of where it would come to rest, when the wall guard has used up its retreat cap, or within 1 m of the ground on a pass down; the pilot is told | No |
 | Wall guard | The hold point never comes closer than `SH_WALL_MIN` (0.7 m) to the wall the rangefinder measures, whatever the estimate says. It moves the point back at most `SH_SHIFT_MAX` (3 m) in one hold, then stops and says so. In Structure Hold it gives the point back (`SH_WALL_BACK`, 0.1 m/s): only once the rangefinder has shown at least `SH_WALL_MIN` + 0.1 m for the drone and for the point for 5 s without a break, on the same surface, with a fresh position fix and no keep-out in use, and never past where the point was first. Structure Hover and Structure Land never give it back | No |
 | Keep-out | With collision-prevention sensors, the hold point (in all three modes) never comes closer than the keep-out to an obstacle they see; the structure ahead keeps `SH_WALL_MIN` instead. It only moves the point away, it does not avoid or plan, and at most `SH_SHIFT_MAX` (3 m) in one hold | No |
-| Guarded modes | Structure Hover and Structure Land: PX4's own position controller, with the wall guard on its target point, and a back-off away from the wall when the vehicle itself is inside `SH_WALL_MIN` on the measured range (PX4's loop carried past the point). With `SH_HB_RANGE` 1, Structure Hover holds the wall distance on the rangefinder alone while the position estimate is gone, and brakes along the wall on the IMU (1.5 m/s^2 at most) | No |
+| Guarded modes | Structure Hover and Structure Land: PX4's own position controller, with the wall guard on its target point, and a back-off away from the wall when the vehicle itself is inside `SH_WALL_MIN` on the measured range (PX4's loop carried past the point). With `SH_HB_RANGE` 1, Structure Hover holds the wall distance on the rangefinder alone while the position estimate is gone, brakes along the wall on the IMU (1.5 m/s^2 at most), and goes back to the estimate only when its speed has agreed with the rangefinder's for 2 s | No |
 | Entry checks | Refuses to engage on the ground, while a trip is latched, on an invalid, frozen or runaway estimate, and (optionally) right after an EKF reset (`SH_RST_HOLD`) or without a usable range (`SH_WALL_REQ`) | No |
 | Pre-arm VIO check | While the vehicle is disarmed and at rest (the land detector's IMU-only flag), a VIO that reports more than `SH_WD_GND_V` (0.3 m/s) for 2 s blocks arming in every mode, stock modes included, through an arming check the module registers with PX4. It lifts after the VIO has been still for 10 s, or silent for 5 s. It never acts once armed | No |
 | Parameter clamps | The module clamps every `SH_` parameter to its range (`ParamLimits.hpp`); PX4 itself does not enforce limits | No |
@@ -151,7 +151,7 @@ Each layer works without the one above it. Only the first contains learning.
 | `Structure Hold: policy produced a non-finite action` | critical | The last-step check replaced the output. It should never happen | Take Position mode and land; send the log |
 | `Structure Hold: engaged on the ground (SH_BENCH 1), props off only` | warning | Bench-test setting left on | Props off. Set `SH_BENCH` 0 before any flight |
 | `Structure Hover: position lost, holding X m from the wall on the rangefinder` | critical | `SH_HB_RANGE` 1: the horizontal estimate is gone and Structure Hover holds the distance on the range alone. Along the wall it brakes to a stop on the IMU and then drifts slowly, faster the longer it lasts | Take over and land soon; nothing measures the position along the wall |
-| `Structure Hover: position back, holding on the estimate` | info | The estimate came back | Continue or land |
+| `Structure Hover: position back, holding on the estimate` | info | The estimate came back, and for 2 s its speed toward the wall has agreed with the rangefinder's | Continue or land |
 | `<mode>: no position fix for X s, watchdog hands back at Y s` | warning | No fix for half of `SH_WD_EST_TO`; at Y s the watchdog hands back | Be ready for the handback; move away from the structure if you can |
 | `Structure Hold: VIO velocity ran X m/s from the IMU's (SH_WD_VIO_DV), VIO not trusted until it restarts` | critical | The VIO's velocity changed by more than the IMU says the drone's did over 3 s: a VIO running away in dust, fog or low light (F46). The watchdog trips with it, and the hand back treats the position as lost (Structure Hover on the rangefinder, else Altitude mode) | Take over: Position mode would fly the same runaway estimate. Back off on sight and land; check the VIO after landing |
 | `Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL X to Y) until it restarts or disarm` | critical | `SH_WD_EV_CUT` 1: the module took the runaway VIO out of EKF2 (F46). EKF2 dead-reckons, then holds the drone level; the position estimate goes invalid | Take over in Altitude mode (or stay in Structure Hover on the rangefinder), back off and land |
@@ -320,9 +320,17 @@ table are checked against the module by `sim2real/px4/tests/test_safety_manual.p
 
 - **No real flight.** Gate 3 is on a partner's drone (`docs/partner-pack.md`). Every
   residual above is a simulation number.
-- F1, F2, F6 and F7 are one flight each on the earlier vision-height set-up; they should be
-  re-flown on barometer height over more seeds and winds. F4 has seeds 1 to 4; seeds 5 to 8
-  and longer silences are next (`docs/field-faults.md`, Next).
+- F1, F2, F4, F6 and F7 are flown on 8 seeds at one wind (4 m/s, F4 also at 0 and 8 m/s); a silence of
+  more than 8 s has not been flown.
+- The range hover (F4, F59, F60, `docs/combined-faults.md`) has been flown for at most 10 s at a
+  time. Along the wall it brakes on the IMU alone, which drifts: it buys time to take over, it
+  does not hold a place.
+- When the camera goes silent, PX4's own failsafe can act in the same instant as the module's
+  trip and take the vehicle down (Descend) before Structure Hover is reached: 1 of 8 flights in
+  dust, 0.97 m from the wall. The operator's failsafe settings decide this
+  (`docs/failsafes-near-a-wall.md`).
+- Between the legs of a planned job the module is not in charge: stock PX4 flies the drone from
+  one pass to the next with no wall guard (`docs/whole-job.md`).
 - No test yet for F12 (wrong heading) or F15 (wrong surface). F54 (a rangefinder reading
   long on glass or a wet face) is unit tests, mock episodes and Gazebo flights with a
   scripted reading and assumed numbers (0.5 to 3 m too far, 20 to 80 % or 70 to 95 % of
@@ -330,9 +338,9 @@ table are checked against the module by `sim2real/px4/tests/test_safety_manual.p
   only. The envelope allows glass and water since 1.16 on those assumed numbers: a
   partner's first holds near glass should log the forward rangefinder at full rate so the
   numbers can be checked. Water below a downward rangefinder used as the height reference is not modelled.
-- F36 and F37 (dust, fog, low light) are one `degrade` setting on two seeds; a harsher
-  degrade, more seeds and a longer cloud are next.
-- F46 (VIO runaway) is one setting on two seeds in Gazebo. After the trip the drone coasts
+- F36 and F37 (dust, fog, low light) are one `degrade` setting on 8 seeds, on a hold, in gusts
+  and on a pass; a harsher degrade and a longer cloud are next.
+- F46 (VIO runaway) is one setting on 8 seeds in Gazebo. After the trip the drone coasts
   along the wall with nothing on board to stop it; a slow runaway (under about 0.3 m/s^2)
   or a slow drift is not caught; `SH_WD_EV_CUT` writes `EKF2_EV_CTRL` in flight (restored on
   the VIO restart, disarm or module stop).
@@ -340,14 +348,12 @@ table are checked against the module by `sim2real/px4/tests/test_safety_manual.p
   with a scripted VIO; the limit has not been checked against a real VIO's start-up, and
   the check blocks arming in every mode, so a false block keeps the drone on the ground.
 - The surface pass (F48 to F53) is tested in unit tests and in PX4 SIH with a simulated
-  rangefinder and lidar; its Gazebo flights (`docs/surface-passes.md`) have neither sensor,
-  so they score the pass itself, not its guards. F50 and F52 have no test. A pass has not
-  been flown faster than 0.5 m/s outside the mock, and the policy that flew it (v22) was not
-  trained on a moving hold point; v24, the release since version 1.13, has not flown a
-  pass in Gazebo; in the mock, with a rangefinder, it holds the
-  passes 12 to 21 % tighter than v22 with no crash (`docs/wall-range.md`). The 2 s wait of F51 is a first value, set on one seed's
-  two 1.5 s dropouts and confirmed on the same eight seeds; a dropout of over 2 s while the
-  point moves has not been flown.
+  rangefinder and lidar; its Gazebo flights have the forward rangefinder at most, no lidar,
+  so they score the pass and the wall guard, not the keep-out. F50 and F52 have no test. A pass has not
+  been flown faster than 0.5 m/s outside the mock, and v24 was not trained on a moving hold
+  point; it flies passes in Gazebo with the rangefinder (`docs/surface-passes.md`), five field
+  faults in the middle of one (`docs/combined-faults.md`) and whole jobs of five legs
+  (`docs/whole-job.md`).
 - The GPS faults (F27, F38 to F40) are one seed on one scenario except the jump; a jump
   along the wall is untested and uncaught.
 - The keep-out (F41 to F45) is tested in unit tests and one SIH lidar case, not in Gazebo

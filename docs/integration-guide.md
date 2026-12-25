@@ -277,7 +277,7 @@ Inspector).
 | Info | `Structure Hold: pass <l> m at <v> m/s` / `pass done` | A surface pass starts moving (`SH_PASS_LEN`, `SH_PASS_SPD`) and reaches its end |
 | Info | `Structure Hold: locked out until disarm` | After a latched trip |
 | Info | `Structure Hold: handing back to <mode>` | Each handback target in turn |
-| Info | `Structure Hover: position back, holding on the estimate` | `SH_HB_RANGE` 1 only |
+| Info | `Structure Hover: position back, holding on the estimate` | `SH_HB_RANGE` 1 only: the estimate has been fresh, with its speed toward the wall within 0.3 m/s of the rangefinder's, for 2 s |
 | Info | `Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL <a>)` | The VIO restarted or the vehicle disarmed after the cut |
 | Info | `Structure Hold: arming allowed again, the VIO is still or silent` | The pre-arm block lifted |
 
