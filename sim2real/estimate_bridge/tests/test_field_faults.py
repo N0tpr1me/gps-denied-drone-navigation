@@ -5,6 +5,7 @@ from sim2real.estimate_bridge.bridge import TraceWriter
 from sim2real.estimate_bridge.config import EstimateProfile, load_profile
 from sim2real.estimate_bridge.field_faults import FieldFault, parse_field_faults
 from sim2real.estimate_bridge.verify_trace import verify
+from sim2real.gazebo.scenario import load_scenario
 
 DT = 0.02
 
@@ -241,7 +242,8 @@ def test_bad_field_faults_are_rejected(bad):
 
 @pytest.mark.parametrize("name", ["field_reset", "field_restart", "field_silence",
                                   "field_freeze", "field_drift", "field_degrade",
-                                  "field_runaway"])
+                                  "field_runaway", "field_dust_silence",
+                                  "field_dust_gps_jump"])
 @pytest.mark.parametrize("runner", ["engage", "hover"])
 def test_shipped_field_profiles_pair_up(name, runner):
     """Each field fault ships as a hold-runner and a stock-runner profile that differ only in
@@ -250,6 +252,19 @@ def test_shipped_field_profiles_pair_up(name, runner):
     other = load_profile(f"{name}_at_{'hover' if runner == 'engage' else 'engage'}")
     assert p.fault_anchor == ("engage" if runner == "engage" else "altitude")
     assert p.field_faults and p.field_faults == other.field_faults
+    assert p.gps == other.gps and p.gps_faults == other.gps_faults
     assert p.estimate == other.estimate and p.bias_from_anchor and other.bias_from_anchor
     assert p.estimate.jump_rate_hz == 0 and p.estimate.dropout_rate_hz == 0
     assert all(isinstance(f, FieldFault) for f in p.field_faults)
+
+
+@pytest.mark.parametrize("name", ["reset", "silence", "freeze", "drift", "degrade"])
+def test_pass_profiles_fault_while_the_hold_point_moves(name):
+    """One profile for both controllers, keyed to the engage, with the failure inside the 3 to
+    14 s in which the pass scenarios move (docs/combined-faults.md)."""
+    p = load_profile(f"field_pass_{name}")
+    assert p.fault_anchor == "engage" and p.bias_from_anchor
+    assert p.estimate.jump_rate_hz == 0 and p.estimate.dropout_rate_hz == 0
+    sp = load_scenario("wall1m_pass_wind_4ms").surface_pass
+    moves_until = sp.start_s + sp.length_m / sp.speed_mps + sp.speed_mps / 0.5
+    assert all(sp.start_s <= f.at_s < moves_until for f in p.field_faults)

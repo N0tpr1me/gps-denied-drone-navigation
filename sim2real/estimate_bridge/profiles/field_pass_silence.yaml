@@ -1,0 +1,13 @@
+# Field-failure profile for a surface pass (docs/combined-faults.md): vio_default's delay, noise
+# and bias walk, its random jumps and dropouts off, and one scripted failure while the hold point
+# is moving. Both controllers fly this one profile: the fault clock starts at the engage, which for
+# stock PX4 is the switch to Offboard (pass_flight.py). The pass scenarios move from 3 to 14 s.
+# Nothing reaches PX4 for 8 s from halfway along the pass.
+name: field_pass_silence
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: silence, at_s: 8.0, duration_s: 8.0}

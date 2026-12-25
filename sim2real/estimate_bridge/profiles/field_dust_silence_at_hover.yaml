@@ -1,0 +1,17 @@
+# Two field failures at once on a hold (docs/combined-faults.md): vio_default's delay, noise and
+# bias walk, its random jumps and dropouts off.
+# field_degrade's dust, and in the middle of it the VIO stops for 8 s: the module has to hand
+# back to a hover that has only a dust-spoiled rangefinder left.
+# This copy is for the stock runner (keyed to reaching the hover altitude); the _at_engage twin differs only in its anchor.
+name: field_dust_silence_at_hover
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null   # the stock runner fills it from the scenario
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: degrade, at_s: 20.0, duration_s: 20.0, ramp_s: 5.0, noise_m: 0.05,
+     vel_noise_mps: 0.2, walk_mps: 0.1, loss_hz: 0.25, loss_s: 0.5,
+     range_noise_m: 0.05, range_loss_frac: 0.2, range_short_frac: 0.1}
+  - {kind: silence, at_s: 28.0, duration_s: 8.0}

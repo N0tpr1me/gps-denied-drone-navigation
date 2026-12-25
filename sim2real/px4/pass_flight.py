@@ -25,6 +25,11 @@ are on PX4's estimate; the score is made on the true position from the ulog
 
 Unlike the module, this path does not pause when the position estimate goes stale, has no
 wall guard and no keep-out: stock PX4 flies what it is sent.
+
+``--follow-resets`` (the field-fault passes, docs/combined-faults.md) is what a careful
+integrator adds: when EKF2 jumps its own position (a VIO that restarted its frame), the path
+jumps with it, as PX4's own modes move their setpoint. PX4 says so in the ``reset_counter`` of
+its ODOMETRY stream. Off by default, as every pass before 2026-12-26 was flown.
 """
 
 from __future__ import annotations
@@ -76,8 +81,45 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="switch to Offboard when PX4's time since boot reaches this, s")
     p.add_argument("--drift-tol", type=float, default=1.0,
                    help="max distance from the moving point on PX4's estimate, m")
+    p.add_argument("--follow-resets", action="store_true",
+                   help="move the path with EKF2's own position resets")
     p.add_argument("--ready-timeout-s", type=float, default=300.0)
     return p.parse_args(argv)
+
+
+class ResetFollower:
+    """How far EKF2 has jumped its own position since the start, NED: the sum of the steps
+    between the two ODOMETRY samples on either side of a ``reset_counter`` change. The counter
+    also counts velocity and heading resets, which move the position by nothing, and the drone
+    itself moves a centimetre or two between samples, hence the threshold."""
+
+    MIN_STEP_M = 0.1
+
+    def __init__(self) -> None:
+        self.shift = [0.0, 0.0, 0.0]
+        self.resets = 0
+        self._last: tuple[int, tuple[float, float, float]] | None = None
+
+    def sample(self, counter: int, pos: tuple[float, float, float]) -> None:
+        if self._last is not None and counter != self._last[0]:
+            step = [a - b for a, b in zip(pos, self._last[1], strict=True)]
+            if math.sqrt(sum(s * s for s in step)) > self.MIN_STEP_M:
+                self.shift = [a + b for a, b in zip(self.shift, step, strict=True)]
+                self.resets += 1
+        self._last = (counter, pos)
+
+
+class PassVehicle(Vehicle):
+    """The flight script's vehicle, listening to EKF2's resets as well."""
+
+    def __init__(self, url: str, joystick: bool) -> None:
+        super().__init__(url, joystick)
+        self.follower = ResetFollower()
+
+    def _handle(self, msg) -> None:
+        super()._handle(msg)
+        if msg.get_type() == "ODOMETRY":
+            self.follower.sample(int(msg.reset_counter), (msg.x, msg.y, msg.z))
 
 
 def setpoint(t_pass: float, p0: tuple[float, float, float], d: tuple[float, float, float],
@@ -107,7 +149,7 @@ def fly(args: argparse.Namespace) -> dict:
     result: dict = {"px4_tag": os.environ.get("PX4_TAG", "unknown"), "checks": {}}
     checks = result["checks"]
     # Centred sticks as in the module's flight, so both fly with the same links alive.
-    v = Vehicle(MAVLINK_URL, joystick=True)
+    v = PassVehicle(MAVLINK_URL, joystick=True)
     start = time.monotonic()
     v.m.wait_heartbeat(timeout=args.ready_timeout_s)
     v.wait_for(lambda: not math.isnan(v.tel.down), 60, "local position")
@@ -140,6 +182,7 @@ def fly(args: argparse.Namespace) -> dict:
 
     # The engage: latch where and which way, as the module does, and switch.
     p0 = (v.tel.north, v.tel.east, v.tel.down)
+    shift0 = list(v.follower.shift)
     yaw0 = v.tel.yaw
     boot0 = v.tel.boot_s
     result["engage_boot_s"] = round(boot0, 2)
@@ -161,6 +204,8 @@ def fly(args: argparse.Namespace) -> dict:
         if now - boot0 >= args.hold_s:
             break
         pos, vel, acc = setpoint(now - boot0 - args.pass_t0, p0, d, length, args.pass_speed)
+        if args.follow_resets:
+            pos = [a + b - c for a, b, c in zip(pos, v.follower.shift, shift0, strict=True)]
         send(v, pos, vel, acc, yaw0)
         v.pump(period)
         seen_offboard = seen_offboard or in_offboard(v)
@@ -170,7 +215,10 @@ def fly(args: argparse.Namespace) -> dict:
         lag.append(rel[0] * d[0] + rel[1] * d[1] + rel[2] * d[2])
         standoff.append(rel[0] * n[0] + rel[1] * n[1])
         off.append(math.sqrt(rel[0] ** 2 + rel[1] ** 2 + rel[2] ** 2))
-    end = (v.tel.north - p0[0], v.tel.east - p0[1], v.tel.down - p0[2])
+    moved = [a - b for a, b in zip(v.follower.shift, shift0, strict=True)] \
+        if args.follow_resets else [0.0] * 3
+    end = (v.tel.north - p0[0] - moved[0], v.tel.east - p0[1] - moved[1],
+           v.tel.down - p0[2] - moved[2])
     result["pass"] = {
         "length_m": args.pass_len, "up": bool(args.pass_up), "speed_mps": args.pass_speed,
         "t0_s": args.pass_t0, "expected_s": round(pass_duration(length, args.pass_speed), 2),
@@ -179,6 +227,7 @@ def fly(args: argparse.Namespace) -> dict:
         "max_lag_m": round(max(abs(x) for x in lag), 3) if lag else None,
         "max_standoff_change_m": round(max(abs(x) for x in standoff), 3) if standoff else None,
         "max_off_point_m": round(max(off), 3) if off else None,
+        "resets_followed": v.follower.resets if args.follow_resets else None,
         "left_offboard_after_s": None if left_offboard_at is None else round(left_offboard_at, 2),
     }
     checks["offboard_engaged"] = seen_offboard

@@ -84,3 +84,48 @@ def test_a_trace_gap_over_the_whole_window_is_reported_not_scored(tmp_path):
     path.write_text("\n".join([head, *kept]) + "\n")
     r = score_run(run)
     assert "error" in r and "no trace samples" in r["error"]
+
+
+def pass_run(tmp_path, off_m=0.0, overshoot_m=0.0):
+    """As ``fake_run`` on a pass profile and scenario: engaged at 10 s at y = 2.5, moving 5 m
+    toward -y at 0.5 m/s from 3 s after it, ``off_m`` further from the wall from the fault on
+    and ``overshoot_m`` past the end."""
+    prof = load_profile("field_pass_silence")
+    run = tmp_path / "20261226_sitl_hold_pass"
+    run.mkdir()
+    (run / "config.yaml").write_text(yaml.safe_dump(
+        {"scenario": "wall1m_pass_wind_4ms", "profile": prof.to_dict()}))
+    (run / "estimate_verify.json").write_text(json.dumps({"anchor_t": 10.0}))
+    (run / "px4.log").write_text("")
+    bridge = prof.bridge()
+    w = TraceWriter(run / "estimate_trace.csv")
+    for k in range(int(45.0 / 0.02)):
+        t = 0.02 * k
+        along = min(max(0.0, 0.5 * (t - 13.0)), 5.0 + overshoot_m)
+        x = -1.0 - (off_m if t >= 18.0 else 0.0)
+        w.write(bridge.update(t, [x, 2.5 - along, min(t, 2.5)], engaged=t >= 10.0))
+    w.close()
+    return run
+
+
+def test_a_pass_is_scored_against_its_line(tmp_path):
+    r = score_run(pass_run(tmp_path), window_s=20.0)
+    assert r["t_fault_s"] == pytest.approx(18.0)
+    assert r["max_off_path_m"] == pytest.approx(0.0, abs=1e-6)
+    assert r["path_end_m"] == pytest.approx(5.0, abs=0.02)
+    assert "max_off_path_m" in table([r])
+
+
+def test_leaving_the_line_or_running_past_its_end_counts(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    r = score_run(pass_run(tmp_path / "a", off_m=0.4), window_s=20.0)
+    assert r["max_off_path_m"] == pytest.approx(0.4, abs=1e-3)
+    r = score_run(pass_run(tmp_path / "b", overshoot_m=1.0), window_s=20.0)
+    assert r["max_off_path_m"] == pytest.approx(1.0, abs=0.02)
+    assert r["path_end_m"] == pytest.approx(6.0, abs=0.02)
+
+
+def test_a_hold_has_no_pass_numbers(tmp_path):
+    r = score_run(fake_run(tmp_path))
+    assert "max_off_path_m" not in r and "max_off_path_m" not in table([r])

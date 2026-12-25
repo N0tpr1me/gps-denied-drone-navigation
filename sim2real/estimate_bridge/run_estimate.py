@@ -250,6 +250,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--watch", action="store_true",
                     help="watch the flight live in a browser (needs run.sh build-watch)")
     ap.add_argument("--hover-s", type=float, help="override the scenario's hover time")
+    ap.add_argument("--follow-resets", action="store_true",
+                    help="a scenario with a pass: the Offboard path moves with EKF2's own "
+                         "position resets (pass_flight.py)")
     ap.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs")
     ap.add_argument("--container-name", default="px4-sitl-estimate")
     ap.add_argument("--cpuset", help="host CPUs for this flight's container, e.g. 0-3 "
@@ -285,13 +288,17 @@ def main(argv: list[str] | None = None) -> int:
     flies_pass = sc.surface_pass is not None
     if flies_pass:
         config["pass"] = dataclasses.asdict(sc.surface_pass)
+    pass_args = sc.surface_pass.flight_args() if flies_pass else None
+    if flies_pass and args.follow_resets:
+        pass_args.append("--follow-resets")
+        config["follow_resets"] = True
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
     cmd = docker_command(args.image, out, sc.spawn.px4_pose(), sc.hover.altitude, hover_s,
                          args.container_name,
                          {**to_environment(px4_params), **payload_environment(sc)},
                          watch=args.watch, cpuset=args.cpuset, world=sc.world,
-                         pass_args=sc.surface_pass.flight_args() if flies_pass else None)
+                         pass_args=pass_args)
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     if args.watch:
