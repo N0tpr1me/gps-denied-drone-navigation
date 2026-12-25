@@ -1553,6 +1553,7 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx,
 				   _coast.x() * nx + _coast.y() * ny);
 		_range_hover_seen_us = now;
+		_range_hover_step_us = now;
 		_range_hover_xy_back_us = 0;
 
 		if (!PX4_ISFINITE(_setpoint.pos(2))) {
@@ -1601,7 +1602,11 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		return;
 	}
 
-	const float a_n = _range_hover.step(wall, _range.timestamp_us, CONTROL_INTERVAL * 1e-6f,
+	// The real time since the last step: the control tick is a multiple of the gyro's, 12 ms
+	// in simulation for a CONTROL_INTERVAL of 10, and the IMU is integrated over it.
+	const float dt = math::constrain((now - _range_hover_step_us) * 1e-6f, 0.002f, 0.05f);
+	_range_hover_step_us = now;
+	const float a_n = _range_hover.step(wall, _range.timestamp_us, dt,
 					    _local_position.ax * nx + _local_position.ay * ny);
 	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);

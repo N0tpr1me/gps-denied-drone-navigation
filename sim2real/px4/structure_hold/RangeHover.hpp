@@ -189,10 +189,12 @@ struct RangeHoverGains {
 	float max_correction{3.f};   // m/s^2, on top of the feed-forward
 	float max_integral{1.5f};    // m/s^2
 	// How fast the readings correct the distance (1/s) and its rate (1/s^2): both poles at
-	// 8 rad/s. An accelerometer 0.3 m/s^2 off then costs 0.08 m/s of rate; slower poles pass
-	// less of the dust and more of that.
-	float obs_dist{16.f};
-	float obs_rate{64.f};
+	// 5 rad/s. Slower poles pass less of the dust and more of an accelerometer's error: 0.3
+	// m/s^2 of it costs 0.12 m/s of rate here. One reading counts for ``obs_max_m`` at most, so
+	// a return off dust that got through the spike gate is not a wall that jumped.
+	float obs_dist{10.f};
+	float obs_rate{25.f};
+	float obs_max_m{0.1f};
 	float max_sample_gap_s{0.5f};  // after a longer gap the reading is taken as it is
 	float kv{2.0f};              // m/s^2 per m/s along the wall
 	float max_brake{1.5f};       // m/s^2, along the wall
@@ -250,7 +252,7 @@ public:
 					    : static_cast<float>(sample_us - _last_sample_us) * 1e-6f;
 
 			if (gap_s > 0.f && gap_s <= _gains.max_sample_gap_s) {
-				const float off = wall_m - _dist_m;
+				const float off = clamp(wall_m - _dist_m, _gains.obs_max_m);
 				const float k = gap_s / (1.f + _gains.obs_dist * gap_s);
 				_dist_m += _gains.obs_dist * k * off;
 				_rate += _gains.obs_rate * k * off;

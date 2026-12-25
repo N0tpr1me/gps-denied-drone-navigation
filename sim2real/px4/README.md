@@ -184,7 +184,9 @@ What it does today:
   distance on the forward range alone (never under `SH_WALL_MIN`), leaning into the wind it
   held against before the estimate went, with the height on PX4's own altitude control
   (`RangeHover.hpp`: an acceleration-only xy `trajectory_setpoint`, as Altitude mode flies).
-  The estimate back and fresh for 1 s: it holds a point on the estimate again. No usable
+  The distance and its rate come from the range and the IMU together, and the speed along the
+  wall is braked on the IMU. The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
+  the range sees: it holds a point on the estimate again. No usable
   range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
   no longer needs a local position to be selected.
 - **Frozen-fix trip** (`SH_WD_FRZ_T`, seconds, default 1.0 since 2026-11-02,
@@ -514,7 +516,8 @@ broken readings real drivers and MAVLink send (inf, 0, negative, 65535 cm, unset
 limits, bad quality, the age and range edges). `test_handback.cpp` walks every handback
 sequence of the decided rows (including the `SH_HB_RANGE` one); `test_range_hover.cpp`
 flies the range hover on a point mass with a tilt lag (a 4 m/s wind into the wall, with and
-without the wind feed-forward, a drifting entry, an entry inside the standoff);
+without the wind feed-forward, a drifting entry, an entry inside the standoff, dust on the range,
+an accelerometer that is off, a slide along the wall after a frozen camera);
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);

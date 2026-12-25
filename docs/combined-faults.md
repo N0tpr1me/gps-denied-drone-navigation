@@ -60,11 +60,11 @@ pair). A touch is the drone's centre within 0.40 m of the wall, as everywhere.
 
 @@TABLE@@
 
-### What the first flights found: two mistakes in the range hover
+### What the first flights found: three mistakes in the range hover
 
 When the position estimate is gone and a wall is ahead, the module hands back to Structure Hover,
 which keeps the distance to the wall on the rangefinder alone (`SH_HB_RANGE`). Nothing measures
-the drone's place along the wall then. Two of these tests showed it doing worse than it needs to.
+the drone's place along the wall then. These tests showed it doing worse than it needs to.
 
 **It did not stop.** On `field_pass_freeze` the camera's position freezes while the drone flies
 along the wall at 0.5 m/s. The hand-back came a second later, as it should, and the distance to the
@@ -89,4 +89,19 @@ reading at that instant was a short return off the dust. The spike gate threw it
 and the start then had no wall and gave the drone to PX4's Altitude mode, which does not know the
 wall is there: 0.24 m from it. Once running, the same hover waits half a second for the next good
 reading; now its start does too.
+
+**It shook in dust, and believed the camera too early.** With those two fixed, the same test still
+came within 0.40 m of the wall on 2 of 8 flights (0.29 and 0.36 m). Two causes, one after the
+other:
+
+- *The shaking.* The hover worked out how fast the wall was coming closer from the difference
+  between two readings. Dust puts 5 cm of noise on each and loses a third of them, and that
+  difference shook the drone at 0.3 to 0.8 m/s. The speed now comes from the rangefinder and the
+  IMU together, each reading correcting it a little. Replayed on the 14 recorded flights, its error
+  falls from 0.50 to 0.20 m/s.
+- *The early hand-back.* The camera came back in the same dust, and one second later the hover gave
+  the drone to PX4's position hold. EKF2's position was good again but its speed was not yet, after
+  8 s of flying without a fix, and PX4 swung the drone a metre either way on it. The hover now goes
+  on until EKF2's speed toward the wall has agreed with the rangefinder's, within 0.3 m/s, for two
+  seconds.
 

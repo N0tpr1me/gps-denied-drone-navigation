@@ -345,6 +345,7 @@ private:
 	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
+	hrt_abstime _range_hover_step_us{0};
 	hrt_abstime _range_hover_wait_us{0};  // since when its start waits for a reading, 0 = not
 	hrt_abstime _range_hover_xy_back_us{0};
 	bool _range_hover_handback{false};  // the handback running started from a range hover
