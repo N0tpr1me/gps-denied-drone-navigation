@@ -461,8 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         prof = prof.with_seed(args.seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # only an "altitude" anchor changes
     if args.rangefinder:
-        prof = dataclasses.replace(prof, rangefinder=Rangefinder(sc.wall_point,
-                                                                 sc.wall_normal_toward))
+        prof = dataclasses.replace(prof, rangefinder=Rangefinder.for_scenario(sc))
     px4_params = px4_params_for(prof, args.params)
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")

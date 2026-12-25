@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -268,7 +269,11 @@ class Rangefinder:
     flat wall, from Gazebo truth: the input of the module's wall guard (``SH_WALL_MIN``),
     which the PX4 x500 model does not carry. ``normal_toward`` points from the vehicle's
     side to the wall (``Scenario.wall_normal_toward``), ENU. No noise: the first real
-    flight logs the sensor's own (docs/logging-flight.md)."""
+    flight logs the sensor's own (docs/logging-flight.md).
+
+    ``recesses`` are stretches where the beam goes past the wall's front, as (from, to, depth):
+    metres along the wall from ``wall_point``, + to the right of someone facing it, and how far
+    behind the front it ends (a warehouse rack, docs/racking.md). The same at every height."""
 
     wall_point: tuple[float, float, float]
     normal_toward: tuple[float, float, float]
@@ -278,16 +283,27 @@ class Rangefinder:
     # Below this cosine between body x and the normal the beam is treated as missing the
     # wall (about 78 deg); the module itself ignores readings beyond 35 deg off axis.
     min_cos: float = 0.2
+    recesses: tuple[tuple[float, float, float], ...] = ()
 
     def __post_init__(self) -> None:
+        if any(not (a < b and depth >= 0) for a, b, depth in self.recesses):
+            raise ValueError("a rangefinder recess needs from < to and depth >= 0")
         if not (self.rate_hz > 0 and 0 <= self.min_m < self.max_m):
             raise ValueError("rangefinder needs rate_hz > 0 and 0 <= min_m < max_m")
         if not np.isclose(np.linalg.norm(self.normal_toward), 1.0, atol=1e-6):
             raise ValueError("rangefinder normal_toward must be a unit vector")
 
+    @classmethod
+    def for_scenario(cls, sc) -> Rangefinder:
+        """The rangefinder facing a Gazebo scenario's wall, or its rack."""
+        recesses = ()
+        if sc.world == "racking":
+            from sim2real.gazebo.racking import FACE as recesses  # noqa: N811 (host side only)
+        return cls(sc.wall_point, sc.wall_normal_toward, recesses=recesses)
+
     def range_m(self, pos_enu, quat_wxyz) -> float | None:
-        """Distance along body x to the wall plane, or None when the beam misses it or the
-        reading is outside the sensor's range."""
+        """Distance along body x to the wall, or None when the beam misses it or the reading
+        is outside the sensor's range."""
         w, x, y, z = (float(v) for v in quat_wxyz)
         body_x = np.array([1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)])
         n = np.asarray(self.normal_toward, dtype=float)
@@ -295,16 +311,39 @@ class Rangefinder:
         if cos < self.min_cos:
             return None
         perp = float((np.asarray(self.wall_point, dtype=float) - np.asarray(pos_enu)) @ n)
+        if self.recesses:
+            right = np.cross(n, [0.0, 0.0, 1.0])
+            slope = float(body_x @ right) / cos
+            at = float((np.asarray(pos_enu) - np.asarray(self.wall_point)) @ right) + slope * perp
+            perp += self._behind_front(at, slope)
         r = perp / cos
         return r if self.min_m <= r <= self.max_m else None
 
+    def _behind_front(self, at: float, slope: float) -> float:
+        """How far behind the front the beam ends when it crosses it at ``at``, leaning
+        ``slope`` metres along the wall per metre inward. A slanted beam may leave one recess
+        for the next, or end on the side of a gap."""
+        went = 0.0
+        while True:
+            ahead = at + math.copysign(1e-9, slope)
+            here = next((r for r in self.recesses if r[0] <= ahead < r[1]), None)
+            if here is None or here[2] <= went:
+                return went
+            side = abs((here[1] if slope > 0 else here[0]) - at)
+            if slope == 0 or went + side / abs(slope) >= here[2]:
+                return here[2]
+            went, at = went + side / abs(slope), here[1] if slope > 0 else here[0]
+
     def to_dict(self) -> dict:
-        return {k: list(v) if isinstance(v, tuple) else v
-                for k, v in dataclasses.asdict(self).items()}
+        d = {k: list(v) if isinstance(v, tuple) else v
+             for k, v in dataclasses.asdict(self).items()}
+        d["recesses"] = [list(r) for r in self.recesses]
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Rangefinder:
         d = dict(d)
+        d["recesses"] = tuple(tuple(float(v) for v in r) for r in d.get("recesses") or ())
         for k in ("wall_point", "normal_toward"):
             if k in d:
                 d[k] = tuple(float(v) for v in d[k])

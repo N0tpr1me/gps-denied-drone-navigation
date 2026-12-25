@@ -257,6 +257,21 @@ class SensorNoise:
         return cls(**d)
 
 
+# A warehouse rack as a forward rangefinder reads it (docs/racking.md): stretches along it,
+# metres to the right of someone facing it, and how far behind the rack's front the beam ends
+# there. 0.0 to 0.3 m is a box on its pallet, 1.3 m the back of the other half through a gap or an
+# empty slot, 3.5 m the next aisle through an empty bay. What is not listed is an upright, at the
+# front. Three bays, 8.25 m, which the mock repeats; sim2real/gazebo/racking.py draws the same ones.
+RACK_FACE = (
+    (-4.075, -4.0, 1.3), (-4.0, -3.2, 0.05), (-3.2, -3.1, 1.3), (-3.1, -2.3, 0.15),
+    (-2.3, -2.25, 1.3), (-2.25, -1.45, 0.0), (-1.45, -1.425, 1.3),
+    (-1.325, -0.45, 1.3), (-0.45, 0.35, 0.08), (0.35, 0.45, 1.3), (0.45, 1.25, 0.3),
+    (1.25, 1.325, 1.3),
+    (1.425, 2.6, 3.5), (2.6, 3.4, 0.05), (3.4, 3.5, 1.3), (3.5, 4.0, 0.2), (4.0, 4.075, 1.3),
+)
+RACK_LENGTH_M = 8.25
+
+
 @dataclass(frozen=True)
 class RangeSensor:
     """A forward rangefinder along the body x axis, read by policies with the wall-range
@@ -310,6 +325,11 @@ class RangeSensor:
     gap that the estimate saw is a move. Without a finite estimate, after a gap a shorter
     step is a move and a longer one waits (``RangeReference``, WallGuard.hpp).
 
+    With ``rack_prob`` the structure is a warehouse rack (``RACK_FACE``) and not a flat wall: the
+    beam ends on a box, or goes through a gap to what stands behind, wherever along the rack the
+    episode's own draw puts the drone. The hold's distance and a contact are still judged from
+    the rack's front.
+
     ``latch_reference`` takes the input's reference the way the module does: the hold
     point's wall distance as the first accepted reading after an engage measures it (the
     second that agrees, so a stray return is not latched), on the estimate. Off, the
@@ -336,6 +356,7 @@ class RangeSensor:
     glass_extra_m: tuple[float, float] = (0.5, 3.0)
     glass_frac: tuple[float, float] = (0.2, 0.8)
     glass_dwell_s: float = 0.5
+    rack_prob: float = 0.0
     long_step_check: bool = True  # False is the gate as it was before 2026-11-26
     surface_memory: bool = True  # False is the check as it was 2026-11-26 to 2026-12-10
     latch_reference: bool = False
@@ -347,6 +368,8 @@ class RangeSensor:
             raise ValueError("range glass_prob must lie in [0, 1]")
         if self.glass_extra_m[0] < 0 or self.glass_frac[0] < 0 or self.glass_frac[1] > 1:
             raise ValueError("range glass_extra_m must be >= 0 and glass_frac in [0, 1]")
+        if not 0.0 <= self.rack_prob <= 1.0:
+            raise ValueError("range rack_prob must lie in [0, 1]")
         if self.glass_dwell_s <= 0:
             raise ValueError("range glass_dwell_s must be positive")
         if not 0.0 <= self.present_prob <= 1.0 or not 0.0 <= self.outlier_prob <= 1.0:

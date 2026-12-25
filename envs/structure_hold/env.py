@@ -98,7 +98,12 @@ from envs.sims.torch_quad import (
     quat_rotate,
     quat_rotate_inverse,
 )
-from envs.structure_hold.config import RATE_LOOP_LAG_FLOOR_S, StructureHoldConfig
+from envs.structure_hold.config import (
+    RACK_FACE,
+    RACK_LENGTH_M,
+    RATE_LOOP_LAG_FLOOR_S,
+    StructureHoldConfig,
+)
 from envs.structure_hold.passes import PassPaths
 
 OBS = {
@@ -318,6 +323,11 @@ class StructureHoldEnv:
         self.glass = torch.zeros(n, dtype=torch.bool, device=dev)
         self.glass_through = torch.zeros(n, dtype=torch.bool, device=dev)
         self.glass_extra, self.glass_frac = zeros(), zeros()
+        # A rack instead of a flat wall (cfg.range.rack_prob): where along it each episode is.
+        self.rack_rng = np.random.default_rng([int(seed), 0x4AC])
+        self.rack = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.rack_at = zeros()
+        self.rack_face = torch.tensor(RACK_FACE, dtype=dt, device=dev)
         self.hold_vel = torch.zeros(n, 3, dtype=dt, device=dev)
         self.pass_time = torch.zeros(n, dtype=dt, device=dev)
         self.step_hold = torch.zeros(n, 3, dtype=dt, device=dev)
@@ -514,6 +524,10 @@ class StructureHoldEnv:
             self.glass_frac[env_ids] = t(frac)
             self.glass_through[env_ids] = torch.as_tensor(g.random(n) < frac,
                                                           device=self.device)
+        if rc.rack_prob > 0:
+            g = self.rack_rng
+            self.rack[env_ids] = torch.as_tensor(g.random(n) < rc.rack_prob, device=self.device)
+            self.rack_at[env_ids] = t(g.uniform(0.0, RACK_LENGTH_M, size=n))
         self.range_before[env_ids] = math.nan
         self.range_steady[env_ids] = 0
         self.range_since[env_ids] = 0.0
@@ -537,6 +551,9 @@ class StructureHoldEnv:
         true = torch.where(true > 0, true, torch.full_like(true, math.inf))
         if rc.glass_prob > 0:  # through the glass: the thing behind it answers
             true = torch.where(self.glass & self.glass_through, true + self.glass_extra, true)
+        if rc.rack_prob > 0:
+            true = torch.where(self.rack, true + self._behind_rack_front() / cos.clamp(min=1e-3),
+                               true)
         n = self.num_envs
         noise = torch.randn(n, generator=self.range_gen, device=self.device, dtype=self.dtype)
         r = true * (1.0 + self.range_scale) + noise * (rc.noise_std_m + rc.noise_frac
@@ -546,6 +563,34 @@ class StructureHoldEnv:
             r = torch.where(u[:, 0] < rc.outlier_prob, rc.min_m + u[:, 1] * (rc.max_m - rc.min_m),
                             r)
         return r
+
+    def _behind_rack_front(self) -> torch.Tensor:
+        """How far behind the rack's front the beam ends, along the wall's normal, (N,). A
+        slanted beam may leave one stretch for the next, or end on the side of a gap
+        (``bridge.Rangefinder._behind_front``, the same steps)."""
+        fwd = torch.tensor([1.0, 0.0, 0.0], dtype=self.dtype, device=self.device)
+        beam = quat_rotate(self.sim.state.quat, fwd.expand(self.num_envs, 3))
+        # Facing the wall is +x, so along the rack to the right is -y.
+        slope = -beam[:, 1] / self._beam_cos().clamp(min=1e-3)
+        lean, steep = torch.where(slope >= 0, 1.0, -1.0), slope.abs().clamp(min=1e-6)
+        half = RACK_LENGTH_M / 2
+        at = -self.sim.state.pos[:, 1] + slope * self.clearance() + self.rack_at
+        at = torch.remainder(at + half, RACK_LENGTH_M) - half
+        begin, end, depth = self.rack_face.T
+        went = torch.zeros_like(at)
+        going = torch.ones_like(at, dtype=torch.bool)
+        for _ in range(4):  # a beam within the 35 deg the sensor counts crosses no more
+            ahead = (at + 1e-5 * lean)[:, None]
+            inside = (ahead >= begin) & (ahead < end)
+            back = (inside * depth).sum(-1)  # 0 at an upright
+            going = going & (back > went)
+            edge = (inside * torch.where(slope[:, None] >= 0, end, begin)).sum(-1)
+            reach = went + (edge - at).abs() / steep
+            stops = going & (reach >= back)
+            went = torch.where(stops, back, torch.where(going, reach, went))
+            at = torch.where(going, edge, at)
+            going = going & ~stops
+        return went
 
     def _update_range(self) -> None:
         """Advance the rangefinder one step: age, dropouts, and a new sample when due."""

@@ -121,7 +121,7 @@ def score(trace: Trace, job: Job, legs: list[dict[str, Any]], t_land: float, t_d
     landing = window(t_land, t_down)
     airborne = whole[whole[:, 2] - ground > DOWN_M]
     land_air = landing[landing[:, 2] - ground > DOWN_M]
-    closest = float(wall.distance(airborne).min())
+    closest = max(float(wall.distance(airborne).min()), 0.0)  # 0: it tumbled past the wall
     return {
         "legs_done": int(done),
         "standoff_at_engage_m": round(standoff, 3),
@@ -186,8 +186,7 @@ def fly(args: argparse.Namespace, controller: str, seed: int) -> Path:
     # Both controllers key the faults to the first engage: Offboard counts as one.
     prof = load_profile(args.profile).with_seed(seed).with_anchor_altitude(sc.hover.altitude)
     if controller == "hold":
-        prof = dataclasses.replace(prof, rangefinder=Rangefinder(sc.wall_point,
-                                                                 sc.wall_normal_toward))
+        prof = dataclasses.replace(prof, rangefinder=Rangefinder.for_scenario(sc))
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(args.runs_dir, f"{stamp}_job_{controller}_{sc.name}_{prof.name}_{commit}")
