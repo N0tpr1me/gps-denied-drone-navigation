@@ -703,7 +703,7 @@ def test_range_surface_memory_follows_the_module():
 
 def test_range_input_is_dropped_over_an_uneven_front():
     # Racking (test_wall_guard.cpp's sequence, RangeReference::uneven): the third surface not
-    # seen before within 10 s drops the input, 10 s without one bring it back, latched afresh.
+    # seen before within 10 s drops the input until the next engage.
     rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0,
                      latch_reference=True)
     env = StructureHoldEnv(still_air(range=rc), num_envs=2, seed=5)
@@ -716,7 +716,6 @@ def test_range_input_is_dropped_over_an_uneven_front():
         for _ in range(round(seconds / 0.05)):
             env.range_since += 0.05
             env.range_new_ago += 0.05
-            env.range_uneven_ago += 0.05
             env._take_range(take, wall + extra)
         ok = env.range_input()[1]
         assert ok.all() or not ok.any()
@@ -725,10 +724,25 @@ def test_range_input_is_dropped_over_an_uneven_front():
     assert see(0.0, 1.0)
     assert see(0.6, 1.0) and see(1.2, 1.0) and see(0.6, 1.0)  # a bay, its back, the bay again
     assert not see(0.0, 1.0)  # forgotten by now: the third
-    assert not see(0.0, 8.5)
-    assert see(0.0, 1.5)
-    assert float(env.range_input()[0].abs().max()) < 0.05
+    assert not see(0.0, 20.0)
+    env.reset()
+    env.step(hover_action(env))
+    wall = env.clearance()
+    assert see(0.0, 1.0) and float(env.range_input()[0].abs().max()) < 0.05
     assert see(0.6, 6.0) and see(1.2, 6.0) and see(1.8, 6.0) and see(2.4, 6.0)  # too slow
+
+    # The beam slides along the side of a box, 0.15 m deeper at each reading, every one inside
+    # the gate, and the estimate says the vehicle stands still: surfaces, not motion.
+    env.reset()
+    env.step(hover_action(env))
+    wall = env.clearance()
+    assert see(0.0, 1.0)
+    for i in range(6):
+        see(0.15 * (i + 1), 0.05)
+    assert float(env.range_input()[0].abs().max()) < 0.25
+    for i in range(6, 20):
+        see(0.15 * (i + 1), 0.05)
+    assert not see(3.0, 0.5)
 
     off = StructureHoldEnv(still_air(range=dataclasses.replace(rc, uneven_check=False)),
                            num_envs=2, seed=5)

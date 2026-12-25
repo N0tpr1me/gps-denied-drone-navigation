@@ -135,6 +135,8 @@ RANGE_STEADY_READINGS = 40
 # RANGE_SURFACE_GAP_US, WallGuard.hpp; cfg.range.surface_memory).
 RANGE_SURFACE_GAP_S = 0.25
 RANGE_UNEVEN_S = 10.0  # RANGE_UNEVEN_US there: three new surfaces within this long
+RANGE_SLIP_M = 0.2  # RANGE_SLIP_M there: a reading the vehicle's speed does not explain
+RANGE_SLIP_TAU_S = 0.5  # RANGE_SLIP_TAU_S there
 
 # The wall: a point on it and the normal pointing from the drone toward it (structure x).
 WALL_POINT = (0.0, 0.0, 0.0)
@@ -287,7 +289,11 @@ class StructureHoldEnv:
         # Uneven surfaces (RangeReference::uneven): how long ago the last two new surfaces were
         # met, older first, and the third in a row; inf when none was.
         self.range_new_ago = torch.full((n, 2), math.inf, dtype=dt, device=dev)
-        self.range_uneven_ago = torch.full((n,), math.inf, dtype=dt, device=dev)
+        self.range_uneven = torch.zeros(n, dtype=torch.bool, device=dev)
+        # The distance followed with the vehicle's own speed, and how many readings in a row
+        # are off it (RangeReference::slide).
+        self.range_track = torch.zeros(n, dtype=dt, device=dev)
+        self.range_slips = torch.zeros(n, dtype=torch.long, device=dev)
         # No reading accepted since the engage: the first step then passes either way
         # (RangeReference::engage). And, with cfg.range.latch_reference, whether the
         # reference has been latched from a reading yet (always true without it).
@@ -540,7 +546,8 @@ class StructureHoldEnv:
         self.range_off[env_ids] = 0.0
         self.range_alt[env_ids] = math.nan
         self.range_new_ago[env_ids] = math.inf
-        self.range_uneven_ago[env_ids] = math.inf
+        self.range_uneven[env_ids] = False
+        self.range_slips[env_ids] = 0
         self.range_fresh[env_ids] = True
         self.range_latched[env_ids] = not rc.latch_reference
         take = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -605,7 +612,6 @@ class StructureHoldEnv:
         self.range_age += dt
         self.range_since += dt
         self.range_new_ago += dt
-        self.range_uneven_ago += dt
         self.range_timer -= dt
         self.range_drop_left = (self.range_drop_left - dt).clamp(min=0.0)
         if rc.dropout_rate_hz > 0:
@@ -687,20 +693,12 @@ class StructureHoldEnv:
             self.range_off = torch.where(sw, alt, torch.where(nw, new_off, off))
             self.range_alt = torch.where(sw | nw, off, alt)
             if rc.uneven_check:
+                nw = nw | self._slide(took & near & ~first, wall)
                 third = nw & (self.range_new_ago[:, 0] <= RANGE_UNEVEN_S)
-                self.range_uneven_ago = torch.where(third, torch.zeros_like(wall),
-                                                    self.range_uneven_ago)
+                self.range_uneven = self.range_uneven | third  # until the next engage
                 met = torch.stack([self.range_new_ago[:, 1], torch.zeros_like(wall)], -1)
                 self.range_new_ago = torch.where(nw[:, None], met, self.range_new_ago)
-                # Even again for as long: latched afresh, as at an engage.
-                over = took & (self.range_uneven_ago > RANGE_UNEVEN_S)
-                again = over & torch.isfinite(self.range_uneven_ago)
-                self.range_uneven_ago = torch.where(over, torch.full_like(wall, math.inf),
-                                                    self.range_uneven_ago)
-                if rc.latch_reference:
-                    self.range_latched = self.range_latched & ~again
-                else:
-                    self.range_off = torch.where(again, torch.zeros_like(wall), self.range_off)
+                self.range_track = torch.where(took & ~near, wall, self.range_track)
             self.range_along = torch.where(took, along, self.range_along)
         elif check:
             stepped = took & step
@@ -736,6 +734,31 @@ class StructureHoldEnv:
                                          self.range_pending)
         self.range_rejected = torch.where(take, ~accept, self.range_rejected)
 
+    def _slide(self, took: torch.Tensor, wall: torch.Tensor) -> torch.Tensor:
+        """Readings inside the gate (``took``) that slide along a surface instead of following
+        the vehicle: ``RangeReference::slide``. Returns the envs on a surface not seen before."""
+        speed = self.to_latched(self.estimate_vel) @ self.wall_normal
+        known = took & ~self.range_fresh & (self.range_since <= RANGE_SURFACE_GAP_S)
+        known = known & torch.isfinite(speed)
+        track = self.range_track - speed * self.range_since
+        slip = wall - track
+        small = slip.abs() <= RANGE_SLIP_M
+        slips = torch.where(small, torch.zeros_like(self.range_slips), self.range_slips + 1)
+        slid = known & (slips >= 2)
+        self.range_slips = torch.where(known & ~slid, slips, torch.where(
+            took, torch.zeros_like(slips), self.range_slips))
+        keep = track + torch.where(small, slip * self.range_since
+                                   / (RANGE_SLIP_TAU_S + self.range_since),
+                                   torch.zeros_like(slip))
+        self.range_track = torch.where(known & ~slid, keep,
+                                       torch.where(took, wall, self.range_track))
+        off, alt = self.range_off, self.range_alt
+        new_off = off + slip
+        on_alt = (new_off - alt).abs() <= 0.5 * RANGE_SLIP_M  # NaN: none remembered
+        self.range_off = torch.where(slid, torch.where(on_alt, alt, new_off), off)
+        self.range_alt = torch.where(slid, off, alt)
+        return slid & ~on_alt
+
     def range_input(self) -> tuple[torch.Tensor, torch.Tensor]:
         """The wall-range input as the module computes it: (error, usable), each (N,).
 
@@ -746,7 +769,7 @@ class StructureHoldEnv:
         rc = self.cfg.range
         cos = self._beam_cos()
         ok = (self.range_present & ~self.range_rejected & self.range_latched
-              & torch.isinf(self.range_uneven_ago)
+              & ~self.range_uneven
               & (self.range_age <= rc.max_age_s + 1e-6)
               & (self.range_meas >= rc.min_m) & (self.range_meas <= rc.max_m)
               & (cos >= self.cos_range_off) & torch.isfinite(self.range_meas))
@@ -1124,7 +1147,8 @@ class StructureHoldEnv:
         self.range_fresh[ids] = True
         self.range_before[ids] = math.nan
         self.range_new_ago[ids] = math.inf
-        self.range_uneven_ago[ids] = math.inf
+        self.range_uneven[ids] = False
+        self.range_slips[ids] = 0
         self.range_latched[ids] = not cfg.range.latch_reference
         self.last_action[ids] = 0.0
         self.engage_time[ids] = 0.0
