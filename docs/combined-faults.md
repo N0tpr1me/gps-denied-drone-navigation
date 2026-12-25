@@ -95,10 +95,12 @@ came within 0.40 m of the wall on 2 of 8 flights (0.29 and 0.36 m). Two causes, 
 other:
 
 - *The shaking.* The hover worked out how fast the wall was coming closer from the difference
-  between two readings. Dust puts 5 cm of noise on each and loses a third of them, and that
-  difference shook the drone at 0.3 to 0.8 m/s. The speed now comes from the rangefinder and the
-  IMU together, each reading correcting it a little. Replayed on the 14 recorded flights, its error
-  falls from 0.50 to 0.20 m/s.
+  between two readings. Dust puts 5 cm of noise on each, loses two in ten and shortens one in ten,
+  and the rangefinder sits 24 cm below the drone's centre in Gazebo (`docs/gazebo_check.md`), so
+  every tilt moves the reading as well. The hover answered all of that and shook the drone at 0.3
+  to 0.8 m/s. The speed now comes from the rangefinder and the IMU together: the IMU carries it from
+  one reading to the next, each reading corrects it a little, and no single reading counts for more
+  than 10 cm. Replayed on the 14 recorded flights, its error falls from 0.50 to 0.19 m/s.
 - *The early hand-back.* The camera came back in the same dust, and one second later the hover gave
   the drone to PX4's position hold. EKF2's position was good again but its speed was not yet, after
   8 s of flying without a fix, and PX4 swung the drone a metre either way on it. The hover now goes

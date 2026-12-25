@@ -68,4 +68,37 @@ wall, v24, v22 (no rangefinder) and the PD.
 
 ## Results
 
-Not flown yet.
+Flown 2026-12-25 in the cloud, v24 twice: with the module as released, and with what those flights
+led to (`docs/wall-range.md` "A whole job, and racking"). Eight seeds per row, the true position.
+
+| Flight | Controller | Within 0.40 m | Closest | Distance to the rack, error p95 (mean) | Hold or pass p95 (mean) |
+| --- | --- | --- | --- | --- | --- |
+| `rack_pass` | v24, module as released | **2 of 8** | 0.23 m | 1.27 m | 1.04 m |
+| | **v24, fixed module** | 0 of 8 | 0.76 m | **0.45 m** | 0.25 m |
+| | tuned PX4 | 0 of 8 | 0.94 m | 0.54 m | 0.24 m |
+| `rack_pass_from_gap` | v24, module as released | 0 of 8 | 0.56 m | 1.61 m | 1.36 m |
+| | **v24, fixed module** | 0 of 8 | 0.89 m | **0.47 m** | **0.20 m** |
+| | tuned PX4 | 0 of 8 | 0.94 m | 0.53 m | 0.31 m |
+| `rack_hold_edge` | **v24, fixed module** | 0 of 8 | 0.59 m | | **0.21 m** |
+| | tuned PX4 | 0 of 8 | 0.52 m | | 0.33 m |
+
+**As released, v24 was worse than stock PX4 along a rack, and unsafe.** The rangefinder's memory
+of what it is looking at holds one other surface. A rack shows a new one every half metre, each
+change left a small error behind, and the errors added up: v24 strayed 1 to 2 m, twice to within
+0.27 m of the boxes. No earlier test had shown it, because every wall so far was one surface, or a
+wall and one pane of glass.
+
+**Fixed, it passes the rack as it passes a wall.** After three new surfaces within ten seconds the
+policy stops using the rangefinder until the next engage, says so to the pilot ("uneven surface,
+distance no longer held on the rangefinder") and flies on the position estimate, which is what v22 always
+does. The wall guard and its 0.70 m floor go on. The price is what the rangefinder was good for:
+its distance error is 0.45 m, where it is 0.07 to 0.08 m on the same pass along a flat wall
+(`docs/surface-passes.md`).
+
+Against the marks: 1 is met. 2 is met on the passes and missed by a centimetre on one hold
+(0.594 m on seed 1, whose position estimate jumped; tuned PX4 came to 0.52 m on seed 3). 3 is met.
+4 @@MOCK@@
+
+An uneven face stays outside the envelope (`docs/safety-manual.md` section 2): these are eight
+seeds of one drawn rack with a perfect thin beam. A real sensor's beam is wider and sees the edge
+of a box and what is behind it at once.
