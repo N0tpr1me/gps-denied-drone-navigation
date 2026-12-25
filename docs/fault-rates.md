@@ -174,7 +174,17 @@ move the point, so there is nothing to give back.
 "Mistakes found"; image from `744d52f`, the same faults, seeds and wind; flights that lost more than 2 % of
 the IMU samples flown again, `docs/metrics.md`). "Before" is the table above:
 
-@@FTAB@@
+| Fault | FMEA | Touched the wall | Closest, worst (median) | Largest move, worst (median) | Trip | p95 of the hold, mean, before / now |
+| --- | --- | --- | --- | --- | --- | --- |
+| reset | F1 | 0 of 8 | 0.93 m (0.96) | 0.11 m (0.08) | none in 8 | 0.124 / 0.122 m |
+| restart | F2 | 0 of 8 | 0.94 m (0.96) | 0.22 m (0.14) | none in 8 | 0.144 / 0.167 m |
+| silence | F4 | 0 of 8 | 0.91 m (0.96) | 0.92 m (0.48) | `estimate_invalid` in 8 | hands back |
+| freeze | F6 | 0 of 8 | 0.87 m (0.95) | 0.59 m (0.23) | `estimate_frozen` in 8 | hands back |
+| drift | F7 | 0 of 8 | 0.92 m (0.95) | 0.11 m (0.08) | none in 8 | 0.379 / 0.141 m |
+| degrade | F36 | 0 of 8 | 0.67 m (0.81) | 0.64 m (0.46) | none in 8 | 0.711 / 0.425 m |
+| gps jump | F27 | 0 of 8 | 0.91 m (0.97) | 0.15 m (0.08) | none in 8 | 0.779 / 0.117 m |
+| rtk float | F38 | 0 of 8 | 0.91 m (0.96) | 0.11 m (0.06) | none in 8 | 0.098 / 0.091 m |
+| gps loss | F39 | 0 of 8 | 0.92 m (0.96) | 0.17 m (0.12) | none in 8 | 0.270 / 0.125 m |
 
 No contact in 72 flights again, and the three faults whose hold was loose are tight now. **The
 December reading of the GPS jump was wrong.** It put the 0.8 m retreat down to the network (a

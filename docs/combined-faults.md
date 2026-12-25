@@ -58,7 +58,56 @@ pair). A touch is the drone's centre within 0.40 m of the wall, as everywhere.
 
 ## Results
 
-@@TABLE@@
+| Test | Controller | Touched the wall | Closest | Furthest off its line or point | Pass flown | Still flying | Trip |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Pass, VIO reset | v24, module as released | 0 of 8 | 0.93 m | 0.05 to 0.14 m | 2.3 to 2.8 m | 8 of 8 | `position_error` |
+|  | **v24, fixed module** | 0 of 8 | 0.95 m | 0.06 to 0.30 m | 2.3 to 2.8 m | 8 of 8 | `position_error` |
+|  | tuned PX4 | 0 of 8 | 1.09 m | 0.31 to 0.54 m | 4.8 to 5.1 m | 8 of 8 |  |
+| Pass, camera silent 8 s | v24, module as released | 0 of 8 | 0.87 m | 0.11 to 0.87 m | 4.7 to 5.5 m | 8 of 8 | `estimate_invalid` |
+|  | **v24, fixed module** | 0 of 8 | 0.91 m | 0.07 to 0.72 m | 3.6 to 5.5 m | 8 of 8 | `estimate_invalid` |
+|  | tuned PX4 | **3 of 8** | 0.29 m | 1.16 to 4.48 m | 4.6 to 5.4 m | 8 of 8 |  |
+| Pass, camera frozen 5 s | v24, module as released | 0 of 8 | 0.96 m | 35.68 to 55.80 m | 40.7 to 60.8 m | 8 of 8 | `estimate_frozen` |
+|  | **v24, fixed module** | 0 of 8 | 0.94 m | 0.28 to 1.38 m | 5.2 to 6.1 m | 8 of 8 | `estimate_frozen` |
+|  | tuned PX4 | 0 of 8 | 0.95 m | 21.76 to 24.09 m | 21.3 to 23.4 m | 8 of 8 |  |
+| Pass, slow drift | v24, module as released | 0 of 8 | 0.92 m | 0.07 to 0.23 m | 4.9 to 5.1 m | 8 of 8 |  |
+|  | **v24, fixed module** | 0 of 8 | 0.91 m | 0.08 to 0.21 m | 4.9 to 5.1 m | 8 of 8 |  |
+|  | tuned PX4 | 0 of 8 | 0.78 m | 0.16 to 0.24 m | 4.9 to 5.1 m | 8 of 8 |  |
+| Pass, 20 s of dust | v24, module as released | 0 of 8 | 0.74 m | 0.43 to 0.71 m | 4.9 to 5.2 m | 8 of 8 |  |
+|  | **v24, fixed module** | 0 of 8 | 0.73 m | 0.35 to 0.83 m | 4.8 to 5.3 m | 8 of 8 |  |
+|  | tuned PX4 | 0 of 8 | 0.71 m | 0.34 to 0.99 m | 4.6 to 5.2 m | 8 of 8 |  |
+| Dust and gusts | v24, module as released | 0 of 8 | 0.78 m | 0.40 to 1.24 m |  | 8 of 8 |  |
+|  | **v24, fixed module** | 0 of 8 | 0.55 m | 0.35 to 0.70 m |  | 8 of 8 |  |
+|  | tuned PX4 | **3 of 8** | 0.35 m | 0.29 to 0.84 m |  | 8 of 8 |  |
+| Camera frozen 5 s, gusts | v24, module as released | 0 of 8 | 0.66 m | 0.07 to 1.12 m |  | 8 of 8 | `estimate_frozen` |
+|  | **v24, fixed module** | 0 of 8 | 0.77 m | 0.11 to 0.55 m |  | 8 of 8 | `estimate_frozen` |
+|  | tuned PX4 | **4 of 8** | 0.12 m | 0.39 to 23.28 m |  | 7 of 8 |  |
+| Dust, then camera silent | v24, module as released | **1 of 8** | 0.24 m | 0.94 to 7.34 m |  | 8 of 8 | `estimate_invalid` |
+|  | **v24, fixed module** | 0 of 8 | 0.44 m | 0.71 to 3.62 m |  | 8 of 8 | `estimate_invalid` |
+|  | tuned PX4 | **4 of 8** | 0.24 m | 0.37 to 23.59 m |  | 0 of 8 |  |
+| Dust, RTK 1.5 m jump | **v24, fixed module** | 0 of 8 | 0.75 m | 0.15 to 0.78 m |  | 8 of 8 |  |
+|  | tuned PX4 | **8 of 8** | past the wall | 2.73 to 77.11 m |  | 4 of 8 |  |
+
+**v24 with the fixed module: no touch in 72 flights. Tuned PX4: 22.** It touched in 3 of 40 pass flights and 19
+of 32 with two faults at once. The module as released touched once in 64 (`dust_gps_jump` was
+first flown on the fixed one). "Furthest" is off the line on a pass and from the hold point otherwise, over the
+20 or 35 s after the fault.
+
+Against the marks: 1 and 2 are met. 3 is met, at 1.38 m from the line at worst (a frozen camera), where the module as
+released slid 36 to 56 m. 4 is met: 4.9 to 5.1 m of the pass through the drift and 4.8 to 5.3 m through the dust.
+
+- **A reset during a pass ends it.** The estimate snaps back to the take-off point, about 2.5 m back along the
+  wall, and the `position_error` trip hands back 2.3 to 2.8 m along. Tuned PX4 follows
+  the snap and finishes. This is the one test where stock does more than v24, and both stay clear of the wall.
+- **Dust and then no camera is the hardest.** The closest flight of all, 0.44 m, is in it, and the
+  drone ends up to 3.6 m along the wall. Tuned PX4 ends all eight on the ground.
+- **A jump of the RTK position in dust is caught by the rangefinder alone.** v24 stays within 0.78 m;
+  tuned PX4 follows the jump into the wall every time.
+
+How much this says: none in 72 rules out only rates above about 5 % over the nine tests together
+(Wilson, 95 %), and above about 1 in 3 for any one of them.
+
+Flights that lost more than 2 % of the IMU samples to a busy machine were flown again, ours and tuned PX4's alike and
+whatever their result (`docs/metrics.md`).
 
 ### What the first flights found: five mistakes
 
