@@ -329,7 +329,9 @@ Position mode included, and while still on the ground.
   seeds the drone was carried 33 to 198 m along the wall in 35 s, up to 18 m/s: EKF2's tilt was 0.2 to 0.4
   m/s^2 wrong when the VIO was cut, the IMU's velocity said the drone moved one way while it moved the
   other, and the brake fed the error. The brake now stays off after a runaway (`InertialVelocity`),
-  and the hover flies the lean of before, as above. Eight seeds of that: @@RUN@@
+  and the hover flies the lean of before, as above. Eight seeds of that:
+  0 of 8 touched, closest 0.53 m, 24 to 41 m along the wall in 25 s (the two of November: 22 and
+  32 m). It is still a coast that the pilot has to stop.
 - *No false trips seen.* The same image flew the `degrade` dust (seeds 1, 2) and nominal
   holds (`vio_at_engage`, seeds 1 and 6) without a trip; replayed over the whole flight
   (`python -m eval.vio_runaway replay <ulog>`), the largest disagreement was 0.50 m/s in the
