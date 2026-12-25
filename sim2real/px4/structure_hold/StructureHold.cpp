@@ -1550,7 +1550,8 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		windLean(lean);
 		const float fx = lean[0];
 		const float fy = lean[1];
-		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx);
+		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx,
+				   _coast.x() * nx + _coast.y() * ny);
 		_range_hover_seen_us = now;
 		_range_hover_xy_back_us = 0;
 
@@ -1562,9 +1563,14 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 				     (double)_range_hover.reference());
 	}
 
-	// The estimate back and fresh for a second: hold the point on it again, where the
-	// vehicle is now (the wall guard keeps that off the wall).
-	if (good) {
+	// The estimate back, fresh, and for two seconds with the speed the wall sees: hold the
+	// point on it again, where the vehicle is now (the wall guard keeps that off the wall).
+	// EKF2 needs a while to find its velocity again after flying without a fix, and PX4's
+	// position loop on a velocity half the true one swung 1 m either way, into the wall
+	// (docs/combined-faults.md).
+	const float speed = _local_position.vx * nx + _local_position.vy * ny;
+
+	if (good && fabsf(speed + _range_hover.rate()) < RANGE_HOVER_SPEED_OK) {
 		if (_range_hover_xy_back_us == 0) {
 			_range_hover_xy_back_us = now;
 
@@ -1595,7 +1601,8 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		return;
 	}
 
-	const float a_n = _range_hover.step(wall, _range.timestamp_us, CONTROL_INTERVAL * 1e-6f);
+	const float a_n = _range_hover.step(wall, _range.timestamp_us, CONTROL_INTERVAL * 1e-6f,
+					    _local_position.ax * nx + _local_position.ay * ny);
 	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);
 
@@ -1652,8 +1659,8 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	// while the range hover itself flies.
 	const Dcmf r(Quatf(_attitude.q));
 	const float body_z[3] = {r(0, 2), r(1, 2), r(2, 2)};
-	const bool good = !_landed && estimateGood() && !_range_hover.active();
-	_wind_ff.update(body_z, dt, good);
+	const bool good = !_landed && estimateGood();
+	_wind_ff.update(body_z, dt, good && !_range_hover.active());
 	const float accel[2] = {_local_position.ax, _local_position.ay};
 	const float vel[2] = {_local_position.vx, _local_position.vy};
 	_coast.update(accel, vel, dt, good);

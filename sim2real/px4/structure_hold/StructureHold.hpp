@@ -138,7 +138,8 @@ public:
 	// Structure Hover on the range alone (SH_HB_RANGE): no usable reading for this long
 	// trips it, and the estimate must be back and fresh for this long to leave it.
 	static constexpr hrt_abstime RANGE_HOVER_LOST = 500_ms;
-	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 1_s;
+	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 2_s;
+	static constexpr float RANGE_HOVER_SPEED_OK = 0.3f;  // m/s: the estimate against the range
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good
 	static constexpr float FROZEN_SKIP_S = 0.2f;  // not moved this long: not a velocity either
 	// Run() is woken by vehicle_angular_velocity, which a flight controller can publish at

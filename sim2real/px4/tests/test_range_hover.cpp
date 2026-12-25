@@ -37,15 +37,18 @@ struct FlightResult {
  * Fly ``seconds`` at 100 Hz from ``wall0_m`` with velocity ``v0`` (toward the wall
  * positive). ``wind_toward_mps`` is the wind speed along the normal; drag ``drag`` 1/s pulls
  * the vehicle's velocity toward it, so holding station takes an acceleration of
- * -drag * wind away from the wall. ``ff_n`` is the feed-forward the controller is given.
+ * -drag * wind away from the wall. ``ff_n`` is the feed-forward the controller is given,
+ * ``imu_bias`` the accelerometer's error toward the wall. ``speed_seen``: the controller is
+ * told the speed at the start.
  */
 static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff_n, float seconds,
-			float min_standoff_m = 0.7f, float drag = 0.35f)
+			float min_standoff_m = 0.7f, float drag = 0.35f, float imu_bias = 0.f,
+			bool speed_seen = true)
 {
 	RangeHover h;
-	h.start(wall0_m, min_standoff_m, ff_n, 0.f);
+	h.start(wall0_m, min_standoff_m, ff_n, 0.f, speed_seen ? v0 : 0.f);
 	const float dt = 0.01f;
-	float wall = wall0_m, v = v0, a_lag = ff_n;
+	float wall = wall0_m, v = v0, a_lag = ff_n, acc = 0.f;
 	uint64_t t_us = 1000000, last_reading_us = 0;
 	FlightResult r{wall, wall, wall};
 
@@ -56,9 +59,9 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 			last_reading_us = t_us;
 		}
 
-		const float a_cmd = h.step(wall, last_reading_us, dt);
+		const float a_cmd = h.step(wall, last_reading_us, dt, acc + imu_bias);
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
-		const float acc = a_lag + drag * (wind_toward_mps - v);
+		acc = a_lag + drag * (wind_toward_mps - v);
 		v += acc * dt;
 		wall -= v * dt;  // moving toward the wall shortens the distance
 		r.min_wall_m = std::fmin(r.min_wall_m, wall);
@@ -66,6 +69,69 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 	}
 
 	r.final_wall_m = wall;
+	return r;
+}
+
+/** Uniform in (0, 1) and standard normal numbers from an explicit seed. */
+struct Noise {
+	uint32_t s;
+	float uniform()
+	{
+		s = s * 1664525u + 1013904223u;
+		return (static_cast<float>(s >> 8) + 0.5f) / 16777216.f;
+	}
+	float normal()
+	{
+		const float u = uniform();
+		return std::sqrt(-2.f * std::log(u)) * std::cos(6.2831853f * uniform());
+	}
+};
+
+/**
+ * A minute in dust: 5 cm of noise on every reading, three in ten missing, a 4 m/s wind with
+ * gusts of 1 m/s. ``speed_rms`` is the vehicle's own, from 5 s on.
+ */
+static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
+{
+	RangeHover h;
+	Noise n{seed};
+	const float dt = 0.01f, drag = 0.35f;
+	h.start(1.f, 0.7f, -drag * 4.f, 0.f);
+	float wall = 1.f, v = 0.f, a_lag = -drag * 4.f, acc = 0.f, gust = 0.f, held = 1.f, sum = 0.f;
+	uint64_t t_us = 1000000, last_reading_us = 0;
+	FlightResult r{wall, wall, wall};
+	int count = 0;
+
+	for (int i = 0; i < 6000; i++) {
+		t_us += 10000;
+		bool reading = true;
+
+		if (i % 5 == 0) {  // 20 Hz rangefinder
+			reading = n.uniform() > 0.3f;
+
+			if (reading) {
+				last_reading_us = t_us;
+				held = wall + 0.05f * n.normal();
+			}
+		}
+
+		gust += -gust * dt / 2.f + std::sqrt(2.f * dt / 2.f) * n.normal();
+		const float a_cmd = h.step(reading ? held : NAN, last_reading_us, dt, acc + imu_bias);
+		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
+		acc = a_lag + drag * (4.f + gust - v);
+		v += acc * dt;
+		wall -= v * dt;
+		r.min_wall_m = std::fmin(r.min_wall_m, wall);
+		r.max_wall_m = std::fmax(r.max_wall_m, wall);
+
+		if (i > 500) {
+			sum += v * v;
+			++count;
+		}
+	}
+
+	r.final_wall_m = wall;
+	speed_rms = std::sqrt(sum / static_cast<float>(count));
 	return r;
 }
 
@@ -80,7 +146,7 @@ static FlightResult flyGlass(bool tracked, float through_from_s)
 	RangeReference surface{};
 	surface.setSpikeGate(0.25f);
 	const float dt = 0.01f;
-	float wall = 1.f, v = 0.f, a_lag = 0.f, held = NAN;
+	float wall = 1.f, v = 0.f, a_lag = 0.f, held = NAN, acc = 0.f;
 	uint64_t t_us = 1000000, last_reading_us = 0;
 	FlightResult r{wall, wall, wall};
 
@@ -106,9 +172,10 @@ static FlightResult flyGlass(bool tracked, float through_from_s)
 			if (i == 0) { h.start(held, 0.7f, 0.f, 0.f); }
 		}
 
-		const float a_cmd = h.step(held, last_reading_us, dt);
+		const float a_cmd = h.step(held, last_reading_us, dt, acc);
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
-		v += (a_lag - 0.35f * v) * dt;
+		acc = a_lag - 0.35f * v;
+		v += acc * dt;
 		wall -= v * dt;
 		r.min_wall_m = std::fmin(r.min_wall_m, wall);
 		r.max_wall_m = std::fmax(r.max_wall_m, wall);
@@ -165,23 +232,34 @@ int main()
 		CHECK(near(h.step(9.f, 1000, 0.01f), h.gains().max_correction));
 	}
 
-	// The rate comes from successive readings: closing in on the wall pushes away even
-	// at zero error, and a reading repeated on later ticks does not move the rate.
+	// The rate: from the IMU between readings, corrected by the readings, each of them once.
 	{
 		RangeHover h;
+		h.start(1.f, 0.7f, 0.f, 0.f, 0.3f);
+		CHECK(near(h.rate(), -0.3f));  // the speed toward the wall at the start
+		CHECK(h.step(1.f, 1000, 0.01f) < 0.f);  // closing in: away, at zero error
+
 		h.start(1.f, 0.7f, 0.f, 0.f);
-		h.step(1.05f, 1000, 0.01f);
-		const float a = h.step(1.f, 51000, 0.01f);  // 1 m/s toward the wall, at the reference
-		CHECK(h.rate() < -0.5f && a < 0.f);
+		h.step(1.f, 1000, 0.01f);
+
+		for (int k = 0; k < 10; k++) { h.step(NAN, 1000, 0.01f, 1.f); }  // 0.1 s at 1 m/s^2
+
+		CHECK(near(h.rate(), -0.1f, 1e-3f) && h.error() < 0.f);
 		const float rate = h.rate();
-		h.step(1.f, 51000, 0.01f);
-		CHECK(near(h.rate(), rate));
-		// A long gap between readings restarts the rate instead of differencing across it.
-		h.step(0.9f, 51000 + 2000000, 0.01f);
-		CHECK(near(h.rate(), 0.f));
+		h.step(0.9f, 101000, 0.f);
+		CHECK(h.rate() < rate);  // closer than carried: faster than thought
+		const float corrected = h.rate();
+		h.step(0.9f, 101000, 0.f);
+		CHECK(near(h.rate(), corrected));  // the same reading again: nothing
+		// After a long gap the reading is taken as it is, and the rate stays the IMU's.
+		h.step(1.2f, 101000 + 2000000, 0.f);
+		CHECK(near(h.error(), 0.2f) && near(h.rate(), corrected));
+		// A NaN acceleration does no harm.
+		h.step(NAN, 101000 + 2000000, 0.01f, NAN);
+		CHECK(near(h.rate(), corrected));
 	}
 
-	// Without a reading the error is held and the integral does not move.
+	// Without a reading the integral does not move, and it is clamped.
 	{
 		RangeHover h;
 		h.start(1.f, 0.7f, 0.f, 0.f);
@@ -190,9 +268,32 @@ int main()
 		CHECK(i0 > 0.f);
 		h.step(NAN, 1000, 0.1f);
 		CHECK(near(h.integral(), i0) && near(h.error(), 0.2f));
-		// And the integral is clamped.
+
 		for (int k = 0; k < 10000; k++) { h.step(5.f, 1000, 0.1f); }
+
 		CHECK(near(h.integral(), h.gains().max_integral));
+	}
+
+	// Dust (docs/combined-faults.md): ten minutes of it, the accelerometer right, then 0.3
+	// m/s^2 off either way. The vehicle keeps clear of the wall and stays calm; on the
+	// difference of successive readings it shook at 0.2 m/s here, more in flight.
+	const float biases[3] = {0.f, 0.3f, -0.3f};
+
+	for (const float bias : biases) {
+		float closest = 9.f, furthest = 0.f, calm = 0.f;
+
+		for (uint32_t seed = 1; seed <= 10; seed++) {
+			float rms = 0.f;
+			const FlightResult r = flyDust(seed, bias, rms);
+			closest = std::fmin(closest, r.min_wall_m);
+			furthest = std::fmax(furthest, r.max_wall_m);
+			calm = std::fmax(calm, rms);
+		}
+
+		std::printf("dust, accelerometer %+.1f m/s^2 off: %.2f to %.2f m, speed rms %.2f m/s\n",
+			    static_cast<double>(bias), static_cast<double>(closest),
+			    static_cast<double>(furthest), static_cast<double>(calm));
+		CHECK(closest > 0.5f && furthest < 1.5f && calm < 0.15f);
 	}
 
 	// Closed loop, the feed-forward right: a 4 m/s wind into the wall, held in place.
@@ -219,6 +320,19 @@ int main()
 		std::printf("drifting entry: closest %.2f m, end %.2f m\n", static_cast<double>(r.min_wall_m),
 			    static_cast<double>(r.final_wall_m));
 		CHECK(r.min_wall_m > 0.6f && near(r.final_wall_m, 0.9f, 0.05f));
+	}
+
+	// The same with the speed unknown, and with an accelerometer 1 m/s^2 off.
+	{
+		const float wind = 4.f, drag = 0.35f;
+		const FlightResult r = fly(0.9f, 0.5f, wind, -0.5f * drag * wind, 40.f, 0.7f, drag, 0.f, false);
+		CHECK(r.min_wall_m > 0.5f && near(r.final_wall_m, 0.9f, 0.05f));
+		const FlightResult b = fly(1.f, 0.f, wind, -drag * wind, 40.f, 0.7f, drag, -1.f);
+		const FlightResult c = fly(1.f, 0.f, wind, -drag * wind, 40.f, 0.7f, drag, 1.f);
+		std::printf("speed unknown: closest %.2f m; accelerometer 1 m/s^2 off: closest %.2f and %.2f m\n",
+			    static_cast<double>(r.min_wall_m), static_cast<double>(b.min_wall_m),
+			    static_cast<double>(c.min_wall_m));
+		CHECK(b.min_wall_m > 0.6f && c.min_wall_m > 0.6f);
 	}
 
 	// Entered already inside the standoff: it backs out to SH_WALL_MIN.
