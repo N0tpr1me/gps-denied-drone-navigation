@@ -60,7 +60,7 @@ pair). A touch is the drone's centre within 0.40 m of the wall, as everywhere.
 
 @@TABLE@@
 
-### What the first flights found: four mistakes
+### What the first flights found: five mistakes
 
 When the position estimate is gone and a wall is ahead, the module hands back to Structure Hover,
 which keeps the distance to the wall on the rangefinder alone (`SH_HB_RANGE`). Nothing measures
@@ -119,3 +119,14 @@ on the rangefinder (`BlindClose`, trip 11, `blind_close`). A shorter loss, a gus
 drone a few centimetres inside, and short readings off dust do not trip it: played back over the
 logs of 32 fault flights flown without it, it fires in one, the flight that hit the wall, 2.7 s
 after the camera went silent.
+
+**It refused the wall after a short reading.** Flying these fixes through the older faults found one
+more. A camera that runs away in dust (`field_runaway`, `docs/field-faults.md` "Heavy dust") leaves
+the hover on a dusty rangefinder for the rest of the flight, and in 3 of 8 flights it gave that up
+within seconds, with the wall read correctly all the while; one of them coasted into the wall in
+Altitude mode. A return a little short (0.57 m, the wall at 0.90) had passed the spike gate, the next
+readings were lost, and the one after was "longer after a gap", which is how the hover knows a beam
+that goes through glass, so it was not used. The hover knows the distance it keeps: a reading that
+agrees with that within the gate is now the wall, whatever the last one was. A longer one still
+is not. The same flights showed that the new brake along the wall must stay off once a camera has
+run away; that is in `docs/field-faults.md`.

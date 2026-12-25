@@ -185,7 +185,9 @@ What it does today:
   held against before the estimate went, with the height on PX4's own altitude control
   (`RangeHover.hpp`: an acceleration-only xy `trajectory_setpoint`, as Altitude mode flies).
   The distance and its rate come from the range and the IMU together, and the speed along the
-  wall is braked on the IMU. The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
+  wall is braked on the IMU (`InertialVelocity`; not after a VIO runaway, which leaves the tilt
+  that needs wrong). A reading that agrees with the distance it keeps is the wall, whatever the last
+  accepted one was (`RangeReference`, `expected_m`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
   the range sees: it holds a point on the estimate again. No usable
   range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
   no longer needs a local position to be selected.
@@ -198,6 +200,11 @@ What it does today:
   Land, where Position mode would only fly the same frozen estimate without the wall guard;
   with `SH_HB_RANGE` 1 Structure Hover counts a frozen fix as no estimate and holds the wall
   distance on the rangefinder until the fix moves again.
+- **Blind and too close** (`BlindClose` in `Watchdog.hpp`, trip 11 `blind_close`; Proposed,
+  `docs/decisions.md` 2026-12-25). A silent camera leaves EKF2 on the IMU, and it calls its position
+  valid for another 4.5 s; with the speed already wrong from dust the policy then flew into the wall
+  (`docs/combined-faults.md`). No fix for 1 s and three readings in a row more than 0.1 m inside
+  `SH_WALL_MIN` trip Structure Hold at once, when Structure Hover can take over on the rangefinder.
 - **VIO runaway trip** (`SH_WD_VIO_DV`, m/s, default 0.8, 0 = off; `RunawayFix` in
   `Watchdog.hpp`; `docs/field-faults.md` "Heavy dust"). In heavy dust a VIO can keep
   running and keep its noise small while its velocity runs away; EKF2 fuses it, nothing
