@@ -329,6 +329,7 @@ private:
 	param_t _param_cp_dist{PARAM_INVALID};  // PX4's CP_DIST, if this build has it
 	bool _keep_out_warned{false};          // "keep-out moved the hold point" sent this engage
 	bool _wall_returning{false};           // "going back toward the wall" sent since the last shift
+	bool _uneven{false};                   // the rangefinder's surface is uneven, message sent
 	bool _wall_capped_warned{false};       // the wall guard's retreat cap message sent this engage
 	bool _keep_out_capped_warned{false};   // the keep-out's retreat cap message sent this engage
 	bool _no_room_warned{false};

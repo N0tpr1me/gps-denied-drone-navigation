@@ -103,6 +103,7 @@ struct WallGuardOutput {
 	float clearance_m{-1.f};   // hold point -> wall along n, -1 without a sample
 	float shift_m{0.f};        // hold point moved back this tick
 	bool capped{false};        // the retreat cap held the point short of the standoff this tick
+	float standoff_m{0.f};     // the minimum in force, 0 with the guard off
 };
 
 class WallGuard
@@ -195,6 +196,7 @@ public:
 		}
 
 		out.range_ok = true;
+		out.standoff_m = enabled() ? _limits.min_standoff_m : 0.f;
 		const float ahead = (hold_ned[0] - pos_ned[0]) * normal_ned[0] + (hold_ned[1] - pos_ned[1]) * normal_ned[1];
 		out.clearance_m = out.wall_m - ahead;
 
@@ -320,8 +322,15 @@ private:
  * engage, minus the measured perpendicular distance each tick. Positive toward the wall, like
  * the estimated x error, but measured on the wall: once latched, an estimate jump or drift
  * does not move it. At an engage on the estimate the latch is the vehicle's own measured
- * distance (the clearance with the hold point where the vehicle is); the guard's own shifts
- * move the reference back with the hold point.
+ * distance (the clearance with the hold point where the vehicle is).
+ *
+ * The guard's shifts do not move the reference. A shift means the point, carried by the
+ * estimate, had come too close to the wall: a jump of the estimate, or a pass whose line leans
+ * into the wall. The distance to keep, measured on the wall itself, is as right as it was. What
+ * the guard does set is the least of it: on a surface nearer than the one latched (a column
+ * beside a pass, dust) the input asks for the guard's standoff, for as long as the beam is on
+ * it. Until 2026-12-25 the reference went back by every shift, and a 5 m pass leaning 10 deg
+ * into the wall ended 0.5 m too far out (docs/whole-job.md).
  *
  * Spike rejection (the env's RangeSensor.spike_gate_m): a new reading whose perpendicular
  * distance is more than the gate from the last accepted one is not used, and the input goes
@@ -378,8 +387,18 @@ private:
  * becomes offset 0. A beam that is through the glass at the engage is latched on what is
  * behind, and when the face shows the step is a surface change: the vehicle stays where it
  * is (before 2026-12-10 it backed off by the extra).
+ *
+ * Uneven surfaces (warehouse racking: boxes pushed in differently, empty bays). One change of
+ * surface can be told from motion, a row of them cannot: many of the steps are smaller than the
+ * gate and are taken as the vehicle moving, and v24 strayed up to 1.9 m along a rack
+ * (docs/racking.md). Three surfaces not seen before within RANGE_UNEVEN_US say the beam runs over
+ * such a front: uneven() is then true, until as long has passed without them, and the module
+ * flies on the estimate alone, as without a sensor. On racks there were 4 to 7 in 10 s, in dust
+ * at most 2, on a plain wall none. Afterwards the reference is latched afresh, as at an engage.
+ * The wall guard works on.
  */
 constexpr uint64_t RANGE_SURFACE_GAP_US = 250000;  // a 10 Hz sensor behind the guard's gate, with room
+constexpr uint64_t RANGE_UNEVEN_US = 10000000;     // three new surfaces within this long: uneven
 
 class RangeReference
 {
@@ -391,6 +410,8 @@ public:
 		_valid = false;
 		_fresh = true;
 		_have_alt = false;
+		_uneven_us = 0;
+		_new_us[0] = _new_us[1] = 0;
 	}
 
 	/** Forget every reading, as for a new sensor: the next one is accepted and latched. */
@@ -412,18 +433,18 @@ public:
 		if (sample_us != _sample_us) {  // a new reading: through the gate once
 			_sample_us = sample_us;
 			step(w.wall_m, sample_us, along_m);
+
+			if (_uneven_us > 0 && sample_us - _uneven_us > RANGE_UNEVEN_US) {
+				_uneven_us = 0;  // an even surface again
+				_valid = false;
+			}
 		}
 
-		if (!_valid) {
-			if (_sample_ok) {
-				_ref_m = w.clearance_m;  // after this tick's shift, if any
-				_alt_m -= _off_m;        // the surface seen now is offset 0
-				_off_m = 0.f;
-				_valid = true;
-			}
-
-		} else {
-			_ref_m += w.shift_m;  // the guard moved the hold point, whatever the gate said
+		if (!_valid && _sample_ok) {
+			_ref_m = w.clearance_m;  // after this tick's shift, if any
+			_alt_m -= _off_m;        // the surface seen now is offset 0
+			_off_m = 0.f;
+			_valid = true;
 		}
 	}
 
@@ -434,18 +455,21 @@ public:
 
 		if (!_valid || !w.range_ok || !_sample_ok) { return false; }
 
-		err_m = _ref_m + _off_m - w.wall_m;
+		const float keep_m = _ref_m + _off_m;  // the distance to keep from the surface seen now
+		err_m = (keep_m > w.standoff_m ? keep_m : w.standoff_m) - w.wall_m;
 		return true;
 	}
 
-	/** The hold point was moved ``m`` farther from the wall (negative: nearer) by something
-	 *  other than WallGuard::apply: the keep-out, or WallGuard::giveBack. */
+	/** The hold point was moved ``m`` farther from the wall (negative: nearer) by the
+	 *  keep-out, away from an obstacle that is not the wall: the reference goes with it. */
 	void moveBack(float m)
 	{
 		if (_valid) { _ref_m += m; }
 	}
 
 	bool valid() const { return _valid; }
+	/** The beam runs over many surfaces: its steps cannot be told from motion (see the top). */
+	bool uneven() const { return _uneven_us > 0; }
 	float reference() const { return _ref_m; }
 	/** How much farther than the latched surface the beam's surface is now (m). */
 	float surfaceOffset() const { return _off_m; }
@@ -492,6 +516,7 @@ private:
 				_alt_m = _off_m;
 				_off_m = off;
 				_have_alt = true;
+				newSurface(sample_us);
 			}
 
 		} else if (!seen && jump > 0.f) {  // longer after a gap, and no estimate to tell
@@ -501,6 +526,16 @@ private:
 		}
 
 		accept(wall_m, sample_us, along_m);
+	}
+
+	void newSurface(uint64_t sample_us)
+	{
+		if (_new_us[0] > 0 && sample_us - _new_us[0] <= RANGE_UNEVEN_US) {  // the third
+			_uneven_us = sample_us;
+		}
+
+		_new_us[0] = _new_us[1];
+		_new_us[1] = sample_us;
 	}
 
 	void switchSurface()
@@ -537,6 +572,8 @@ private:
 	float _alt_m{0.f};   // the other surface remembered, same terms
 	bool _have_alt{false};
 	bool _fresh{true};  // no reading accepted since the engage
+	uint64_t _new_us[2] {};    // when the last two new surfaces were met, older first; 0 = none
+	uint64_t _uneven_us{0};    // when the third in a row was; 0 = the surface is even
 };
 
 } // namespace structure_hold

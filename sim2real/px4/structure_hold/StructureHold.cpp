@@ -915,8 +915,7 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 
 	if (back > 0.f) {
 		_setpoint.pos = Vector3f(hold);
-		_policy.moveHold(hold);
-		_range_ref.moveBack(-back);
+		_policy.moveHold(hold);  // the range reference never went back with the point
 
 		if (!_wall_returning) {
 			_wall_returning = true;
@@ -1212,6 +1211,19 @@ void StructureHold::controlStep(const hrt_abstime now)
 		// The wall-range input (read only by policies with it, v23 on): the latched
 		// reference minus the measured perpendicular distance, positive toward the wall.
 		sample.range_ok = _range_ref.error(_wall_out, sample.range_err_m);
+
+		// Over an uneven front its steps read as motion: fly on the estimate, as without one.
+		if (_range_ref.uneven()) {
+			sample.range_ok = false;
+			sample.range_err_m = 0.f;
+		}
+
+		if (_range_ref.uneven() != _uneven) {
+			_uneven = _range_ref.uneven();
+			mavlink_log_warning(&_mavlink_log_pub, "Structure Hold: %s", _uneven
+					    ? "uneven surface, distance not held on the rangefinder"
+					    : "even surface again, distance held on the rangefinder");
+		}
 
 		const PolicyOutput out = _policy.step(sample, _stale_s, _hover_thrust);
 

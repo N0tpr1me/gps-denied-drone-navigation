@@ -330,6 +330,10 @@ class RangeSensor:
     episode's own draw puts the drone. The hold's distance and a contact are still judged from
     the rack's front.
 
+    ``uneven_check`` drops the input while the beam runs over an uneven front (racking): from the
+    third surface not seen before within 10 s until as long has passed without one, after which
+    the reference is taken afresh (``RangeReference::uneven``, docs/racking.md).
+
     ``latch_reference`` takes the input's reference the way the module does: the hold
     point's wall distance as the first accepted reading after an engage measures it (the
     second that agrees, so a stray return is not latched), on the estimate. Off, the
@@ -359,6 +363,7 @@ class RangeSensor:
     rack_prob: float = 0.0
     long_step_check: bool = True  # False is the gate as it was before 2026-11-26
     surface_memory: bool = True  # False is the check as it was 2026-11-26 to 2026-12-10
+    uneven_check: bool = True  # False is the memory as it was 2026-12-10 to 2026-12-25
     latch_reference: bool = False
 
     def __post_init__(self) -> None:
