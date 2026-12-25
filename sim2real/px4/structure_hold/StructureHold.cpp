@@ -907,7 +907,8 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 	const bool shifted_before = _wall_guard.totalShift() > 0.f;
 	_wall_out = _wall_guard.apply(_range, now, pos_ned, normal, body_x, hold);
 	// the wall-range input (WallGuard.hpp); a longer step in range needs the estimate to have moved
-	_range_ref.update(_wall_out, _range.timestamp_us, pos_ned[0] * normal[0] + pos_ned[1] * normal[1]);
+	const float speed = _local_position.v_xy_valid ? _local_position.vx * normal[0] + _local_position.vy * normal[1] : NAN;
+	_range_ref.update(_wall_out, _range.timestamp_us, pos_ned[0] * normal[0] + pos_ned[1] * normal[1], speed);
 
 	// Room at the wall again after a shift: the point eases back (WallGuard::giveBack). Only in
 	// Structure Hold: the guarded modes fly after a trip, or down to a landing, and a keep-out
@@ -1219,14 +1220,13 @@ void StructureHold::controlStep(const hrt_abstime now)
 		if (_range_ref.uneven()) {
 			sample.range_ok = false;
 			sample.range_err_m = 0.f;
+
+			if (!_uneven) {
+				mavlink_log_warning(&_mavlink_log_pub, "Structure Hold: uneven surface, distance no longer held on the rangefinder");
+			}
 		}
 
-		if (_range_ref.uneven() != _uneven) {
-			_uneven = _range_ref.uneven();
-			mavlink_log_warning(&_mavlink_log_pub, "Structure Hold: %s", _uneven
-					    ? "uneven surface, distance not held on the rangefinder"
-					    : "even surface again, distance held on the rangefinder");
-		}
+		_uneven = _range_ref.uneven();
 
 		const PolicyOutput out = _policy.step(sample, _stale_s, _hover_thrust);
 

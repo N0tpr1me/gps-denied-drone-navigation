@@ -23,7 +23,8 @@ is a reference latched at engage:
 - In the module (`RangeReference`, `WallGuard.hpp`): the wall guard's clearance at the first
   usable reading after engage. The hold point is the estimate at engage, so that is the
   vehicle's own measured distance; from then on an estimate jump or drift does not move it.
-  Each wall-guard shift of the hold point moves it back by the same amount.
+  A wall-guard shift of the hold point does not move it (since 2026-12-25, see "A line that
+  leans and a face that is not even"); it is never under the guard's own standoff.
 - In the mock: the hold point's true distance from the wall (`range_ref`), set at each reset
   and re-engage. `eval/gazebo_check.py`'s scripted re-engage latches it the module's way (the
   vehicle's distance at the switch).
@@ -329,6 +330,34 @@ the wall only when the beam is on the face. Structure Land's guard reads the sam
 inside the envelope for a v24 build with the surface memory, GPS off, with the
 rangefinder's guards accepted as lost while the beam is through; water spray stays out
 (safety manual 1.16, `docs/decisions.md` 2026-12-12).
+
+## A line that leans and a face that is not even (2026-12-25)
+
+A whole inspection job (`docs/whole-job.md`) and warehouse racking (`docs/racking.md`), both flown
+in Gazebo for the first time in December 2026, showed two mistakes in how the module kept the
+reference. Both made v24 stay too far away; the second also pulled it in.
+
+1. **The guard's shift moved the reference out.** A surface pass is drawn square to the heading, so
+   a heading that is 10 degrees off draws a line that leans into the wall by 0.9 m over 5 m. The
+   wall guard then moves the hold point back as it should, and the reference was moved back by the
+   same amount, as if the drone had been asked to stand further off. It had not: the distance it
+   was asked to keep is the one at the engage. On 8 of 8 flights the second row ended at exactly
+   the engage distance plus the guard's shift, and the next engage started from there. Now a shift
+   leaves the reference alone. The one floor left is the guard's standoff (`SH_WALL_MIN`,
+   `WallGuardOutput.standoff_m`): an engage closer than that still backs off.
+2. **Racking is a new surface every few steps.** The surface memory remembers one other surface.
+   Along a rack the beam meets boxes pushed in by different amounts, uprights, gaps and empty bays,
+   and each new one was latched where the vehicle happened to be, so a little error was added every
+   time: v24 drifted 1 to 2 m off the rack. Now the module counts: the **third new surface within
+   10 s** means the face is not even, the range input is dropped (v24 then flies as it does without
+   a rangefinder, on the position estimate) and the pilot is told. After 10 s without a new surface
+   it latches the distance it is at and uses the range again. Dust makes at most 2 new surfaces in
+   10 s and a plain wall none, on every Gazebo flight checked; the rack makes 4 to 7. Flicker
+   between two surfaces (glass) is not new surfaces and does not count. The wall guard keeps
+   reading every return as before.
+
+The mock has the second rule too (`range.uneven_check`, on by default). It never had the first
+mistake: its reference is the hold point's true distance.
 
 ## Where it stands
 

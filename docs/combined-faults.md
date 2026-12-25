@@ -58,4 +58,35 @@ pair). A touch is the drone's centre within 0.40 m of the wall, as everywhere.
 
 ## Results
 
-Not flown yet.
+@@TABLE@@
+
+### What the first flights found: two mistakes in the range hover
+
+When the position estimate is gone and a wall is ahead, the module hands back to Structure Hover,
+which keeps the distance to the wall on the rangefinder alone (`SH_HB_RANGE`). Nothing measures
+the drone's place along the wall then. Two of these tests showed it doing worse than it needs to.
+
+**It did not stop.** On `field_pass_freeze` the camera's position freezes while the drone flies
+along the wall at 0.5 m/s. The hand-back came a second later, as it should, and the distance to the
+wall was kept (closest 0.96 m), but along the wall the drone was given only the lean it had learnt
+against the wind, and nothing to stop the 0.5 to 0.8 m/s it was moving at. That lean was a
+little wrong, because the drone had been flying a pass and not standing still, so it went faster and
+faster: 35 to 56 m along the wall in 20 s. Two causes:
+
+- *Nothing braked.* The IMU still says how the speed changes, and the last good speed is known, so
+  for some seconds the speed along the wall is known too. The hover now brakes on it
+  (`InertialVelocity`, `RangeHover::alongWall`: 1.5 m/s^2 at most). It is worth seconds, not
+  minutes: the IMU's own error makes it drift slowly afterwards.
+- *The camera was not trusted again.* The position came back after 5 s, and the runaway check
+  (`SH_WD_VIO_DV`) compared the camera's speed before and after the freeze with what the IMU felt
+  in between, took the jump for a camera running away and cut it out of EKF2 for the rest of the
+  flight. A position that has stopped moving says nothing about speed, so those samples are now
+  left out.
+
+**It gave up on one reading.** On `field_dust_silence` the camera goes silent in a dust cloud, so
+the range hover starts on a rangefinder the dust spoils. On one of the eight flights the newest
+reading at that instant was a short return off the dust. The spike gate threw it out, as it should,
+and the start then had no wall and gave the drone to PX4's Altitude mode, which does not know the
+wall is there: 0.24 m from it. Once running, the same hover waits half a second for the next good
+reading; now its start does too.
+

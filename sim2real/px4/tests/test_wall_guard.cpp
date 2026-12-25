@@ -829,7 +829,7 @@ int main()
 	}
 
 	// Racking (docs/racking.md): the third new surface within 10 s says the front is uneven, and
-	// it stays so until 10 s have passed without one. Two (glass and its frame, dust) do not.
+	// it stays so until the next engage. Two (glass and its frame, dust) do not.
 	{
 		WallGuard g = guard(0.f);
 		RangeReference ref{};
@@ -855,21 +855,15 @@ int main()
 		CHECK(!ref.uneven());
 		see(1.0f, 1.f);  // known no more: the third
 		CHECK(ref.uneven());
-		see(1.0f, 9.f);
+		see(1.0f, 30.f);  // a flat stretch does not bring the distance back
 		CHECK(ref.uneven());
+
+		// An engage forgets them, and latches the distance afresh on the point as it is now.
 		hold[0] = 0.1f;
-		see(1.0f, 1.5f);  // even for 10 s: latched afresh, on the point as it is now
+		ref.engage();
+		see(1.0f, 0.2f);
 		CHECK(!ref.uneven());
 		CHECK(near(ref.reference(), 0.9f) && near(ref.surfaceOffset(), 0.f) && near(err, -0.1f));
-
-		// An engage forgets them.
-		see(1.6f, 0.2f);  // still remembered
-		see(2.2f, 0.2f);
-		see(3.0f, 0.2f);
-		see(3.8f, 0.2f);
-		CHECK(ref.uneven());
-		ref.engage();
-		CHECK(!ref.uneven());
 
 		// Slower than three in 10 s: never.
 		see(1.0f, 6.f);
@@ -877,6 +871,45 @@ int main()
 		see(2.2f, 6.f);
 		see(3.0f, 6.f);
 		CHECK(!ref.uneven());
+	}
+
+	// The beam slides along the side of a box, 0.15 m deeper at each reading: every one is inside
+	// the gate, and with the vehicle's speed known none of it is the vehicle (docs/racking.md).
+	// Without a speed it reads as motion, as before. A vehicle that really moves away that fast
+	// is followed to the centimetre, and so is one whose speed the estimate has 0.3 m/s wrong.
+	{
+		const auto fly = [&](float deeper_mps, float moves_mps, float speed_mps, bool &uneven) {
+			WallGuard g = guard(0.f);
+			RangeReference ref{};
+			ref.setSpikeGate(0.25f);
+			float hold[3] = {0.f, 0.f, -2.5f};
+			float err = 0.f, wall = 1.f, off = 0.f;
+			uint64_t t = NOW;
+
+			for (int i = 0; i < 60; i++) {
+				t += 50000;
+
+				if (i >= 20 && i < 40) {  // a second of it
+					wall += (deeper_mps + moves_mps) * 0.05f;
+					off += moves_mps * 0.05f;
+				}
+
+				RangeSample s = range(wall);
+				s.timestamp_us = t;
+				const float pos[3] = {-off, 0.f, -2.5f};
+				const WallGuardOutput o = g.apply(s, t, pos, n_north, bx_north, hold);
+				ref.update(o, t, -off, i >= 20 && i < 40 ? -speed_mps : 0.f);
+				(void)ref.error(o, err);
+			}
+
+			uneven = ref.uneven();
+			return err + off;  // what the input has wrong
+		};
+		bool uneven = false;
+		CHECK(std::fabs(fly(3.f, 0.f, 0.f, uneven)) < 0.25f && uneven);
+		CHECK(near(fly(3.f, 0.f, NAN, uneven), -3.f, 1e-3f) && !uneven);
+		CHECK(near(fly(0.f, 1.5f, 1.5f, uneven), 0.f, 1e-3f) && !uneven);
+		CHECK(near(fly(0.f, 0.6f, 0.3f, uneven), 0.f, 1e-3f) && !uneven);
 	}
 
 	if (failures == 0) {

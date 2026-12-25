@@ -48,7 +48,9 @@ python -m eval.baselines.run_baseline --runner hold --label rack_v24 --seeds 1 2
     rack_hold_edge -- --profile vio_at_engage --rangefinder
 python -m eval.baselines.run_baseline --label rack_tuned --seeds 1 2 3 4 5 6 7 8 \
     --params eval/baselines/px4_tuned_v2.params --scenarios rack_pass rack_pass_from_gap \
-    rack_hold_edge -- --profile vio_at_engage
+    -- --profile vio_at_engage
+python -m eval.baselines.run_baseline --label rack_edge_tuned --seeds 1 2 3 4 5 6 7 8 \
+    --params eval/baselines/px4_tuned_v2.params --scenarios rack_hold_edge -- --profile vio_at_hover
 ```
 
 The mock's config is `eval/configs/racking.yaml`: the pass and the hold, off the rack and off a flat
