@@ -175,6 +175,7 @@ private:
 	void engageGuarded(const vehicle_local_position_s &lpos, bool descend);
 	void guardedStep(const hrt_abstime now);
 	bool rangeHoverWanted(const hrt_abstime now) const;
+	void windLean(float lean[2]) const;
 	void rangeHoverStep(const hrt_abstime now, const matrix::Dcmf &r);
 	float measuredWall(const hrt_abstime now, const matrix::Dcmf &r) const;
 	bool estimateGood() const;
@@ -343,6 +344,7 @@ private:
 	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
+	hrt_abstime _range_hover_wait_us{0};  // since when its start waits for a reading, 0 = not
 	hrt_abstime _range_hover_xy_back_us{0};
 	bool _range_hover_handback{false};  // the handback running started from a range hover
 

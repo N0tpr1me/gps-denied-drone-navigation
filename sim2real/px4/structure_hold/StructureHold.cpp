@@ -581,6 +581,7 @@ void StructureHold::engageGuarded(const vehicle_local_position_s &lpos, bool des
 	_wall_returning = false;
 	_keep_out_capped_warned = false;
 	_range_hover.stop();
+	_range_hover_wait_us = 0;
 	_range_hover_xy_back_us = 0;
 	sayEngaged(hrt_absolute_time(), descend ? LAND_MODE_NAME : HOVER_MODE_NAME);
 	PX4_INFO("%s: N %.2f E %.2f D %.2f m, yaw %.0f deg%s", descend ? LAND_MODE_NAME : HOVER_MODE_NAME,
@@ -1352,6 +1353,8 @@ void StructureHold::guardedStep(const hrt_abstime now)
 		return;
 	}
 
+	_range_hover_wait_us = 0;
+
 	// Structure Land: height is the descent's, not a setpoint to hold, so only xy counts as
 	// hold error. Structure Hover holds the height it entered at.
 	const bool descend = _state == structure_hold_status_s::STATE_LANDING;
@@ -1460,6 +1463,21 @@ float StructureHold::measuredWall(const hrt_abstime now, const Dcmf &r) const
 	return _range.distance_m * cos_off;
 }
 
+void StructureHold::windLean(float lean[2]) const
+{
+	// The wind the vehicle leaned into while the estimate was good, NED. After a VIO runaway
+	// the last seconds' lean chased the runaway (the policy followed it, and EKF2 tilted to
+	// agree): the lean of before it. In Gazebo the current one held 0.4 to 0.9 m/s^2 along
+	// the wall and slid the vehicle 60 m.
+	if (fixRunaway()) {
+		_wind_ff.lagged(lean);
+
+	} else if (_wind_ff.valid()) {
+		lean[0] = _wind_ff.x();
+		lean[1] = _wind_ff.y();
+	}
+}
+
 void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 {
 	const float nx = cosf(_setpoint.yaw), ny = sinf(_setpoint.yaw);  // wall normal, NED
@@ -1495,25 +1513,41 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 
 	if (!_range_hover.active()) {
 		if (!PX4_ISFINITE(wall)) {
-			handBack(Trip::RangeLost, xy_valid);
+			// The newest reading may be dust or a missed return, and the wall the next one,
+			// so the start waits as long for one as the range hover itself does. Until
+			// 2026-12-25 one such reading at the wrong moment ended in Altitude mode beside
+			// the wall (docs/combined-faults.md). Meanwhile: the wind lean and a brake.
+			if (_range_hover_wait_us == 0) {
+				_range_hover_wait_us = now;
+			}
+
+			if (now - _range_hover_wait_us > RANGE_HOVER_LOST) {
+				handBack(Trip::RangeLost, xy_valid);
+				return;
+			}
+
+			if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
+				return;
+			}
+
+			if (!PX4_ISFINITE(_setpoint.pos(2))) {
+				_setpoint.pos(2) = _local_position.z;
+			}
+
+			float lean[2] {0.f, 0.f};
+			windLean(lean);
+			const structure_hold::RangeHoverGains gains{};
+			publishAccelerationSetpoint(lean[0] - math::constrain(gains.kv * _coast.x(), -gains.max_brake, gains.max_brake),
+						    lean[1] - math::constrain(gains.kv * _coast.y(), -gains.max_brake, gains.max_brake));
 			return;
 		}
 
-		// The wind the vehicle leaned into while the estimate was good, split along the
-		// normal (toward the wall positive) and along the wall (t = n rotated +90 deg).
-		// After a VIO runaway the last seconds' lean chased the runaway (the policy followed
-		// it, and EKF2 tilted to agree): start from the lean of before it. In Gazebo the
-		// current one held 0.4 to 0.9 m/s^2 along the wall and slid the vehicle 60 m.
+		_range_hover_wait_us = 0;
+
+		// Split along the normal (toward the wall positive) and along the wall (t = n
+		// rotated +90 deg).
 		float lean[2] {0.f, 0.f};
-
-		if (fixRunaway()) {
-			_wind_ff.lagged(lean);
-
-		} else if (_wind_ff.valid()) {
-			lean[0] = _wind_ff.x();
-			lean[1] = _wind_ff.y();
-		}
-
+		windLean(lean);
 		const float fx = lean[0];
 		const float fy = lean[1];
 		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx);
