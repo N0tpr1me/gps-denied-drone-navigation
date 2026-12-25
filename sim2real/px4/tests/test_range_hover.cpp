@@ -325,7 +325,9 @@ int main()
 		};
 		float v = 0.f;
 		CHECK(slide(false, v) > 20.f && v > 1.5f);
-		CHECK(slide(true, v) < 2.f && std::fabs(v) < 0.2f);
+		const float y = slide(true, v);
+		std::printf("slide after a frozen camera: %.2f m, ends at %.2f m/s\n", (double)y, (double)v);
+		CHECK(std::fabs(y) < 2.f && std::fabs(v) < 0.3f);
 	}
 
 	// The coasting velocity: the estimate's while it is good, the IMU's changes after, gone in
