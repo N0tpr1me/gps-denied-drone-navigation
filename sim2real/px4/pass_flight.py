@@ -118,7 +118,10 @@ class PassVehicle(Vehicle):
 
     def _handle(self, msg) -> None:
         super()._handle(msg)
-        if msg.get_type() == "ODOMETRY":
+        # Only EKF2's own: PX4 forwards the VIO's ODOMETRY to this link as well, and that one
+        # carries the VIO's frame and its own reset counter.
+        if msg.get_type() == "ODOMETRY" \
+                and msg.estimator_type == mavlink.MAV_ESTIMATOR_TYPE_AUTOPILOT:
             self.follower.sample(int(msg.reset_counter), (msg.x, msg.y, msg.z))
 
 
