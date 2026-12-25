@@ -481,6 +481,8 @@ void StructureHold::engage(const vehicle_local_position_s &lpos)
 
 	_wall_guard.engage();
 	_wall_out = WallGuardOutput{};
+	_blind_close.reset();
+	_too_close_blind = false;
 	_range_ref.engage();
 	_keep_out.engage();
 	_keep_out_out = KeepOutOutput{};
@@ -1049,6 +1051,12 @@ Trip StructureHold::checkWatchdog(const hrt_abstime now, const Dcmf &r, float po
 	// estimate as gone: Altitude mode, never Position mode chasing the runaway. Structure
 	// Land carries on down.
 	in.fix_runaway = _state != structure_hold_status_s::STATE_LANDING && fixRunaway();
+	// No fix, and the wall measured inside the standoff: the policy is following a wrong
+	// speed toward it. Only from Structure Hold, and only when the guarded hover can take
+	// over (it then flies on the range, estimateGood()): stock Position mode would not see
+	// the wall either.
+	in.blind_close = _state == structure_hold_status_s::STATE_ENGAGED && _too_close_blind
+			 && _param_hb_range.get() != 0 && guardedHandbackAvailable(now);
 	const bool xy_valid = in.xy_valid && !fixRunaway();
 
 	if (range_only) {
@@ -1135,6 +1143,8 @@ void StructureHold::controlStep(const hrt_abstime now)
 
 	// Measured floor under the hold point before either controller reads it.
 	applyWallGuard(now, pos, r);
+	_too_close_blind = _blind_close.update(_stale_s, _range.timestamp_us, _wall_out.range_ok ? _wall_out.wall_m : NAN,
+					       _param_wall_min.get());
 
 	if (_pass.moving() && !_pass.ending()) {
 		// What ends a pass early: an obstacle within the keep-out of where the point would

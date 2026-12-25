@@ -288,6 +288,8 @@ private:
 	float _stale_s{0.f};
 	structure_hold::FrozenFix _frozen_fix{};  // how long the odometry fix has not moved
 	float _fix_frozen_s{0.f};
+	structure_hold::BlindClose _blind_close{};  // no fix, and the wall measured inside the standoff
+	bool _too_close_blind{false};
 	structure_hold::RunawayFix _runaway_fix{};  // the fix's velocity against the IMU's
 	bool _runaway_warned{false};
 	// SH_WD_GND_V: the VIO's speed while the vehicle is disarmed and at rest; while it says
