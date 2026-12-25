@@ -140,6 +140,7 @@ public:
 	static constexpr hrt_abstime RANGE_HOVER_LOST = 500_ms;
 	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 1_s;
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good
+	static constexpr float FROZEN_SKIP_S = 0.2f;  // not moved this long: not a velocity either
 	// Run() is woken by vehicle_angular_velocity, which a flight controller can publish at
 	// 1 to 8 kHz; the control tick is 10 ms, so wake-ups closer than this are skipped.
 	static constexpr hrt_abstime WAKE_INTERVAL = 2_ms;
@@ -339,6 +340,7 @@ private:
 	// last seen, and since when the estimate has been back.
 	structure_hold::RangeHover _range_hover{};
 	structure_hold::WindFeedForward _wind_ff{};
+	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
 	hrt_abstime _range_hover_xy_back_us{0};

@@ -796,7 +796,9 @@ void StructureHold::updateFix(const hrt_abstime now)
 				v = Dcmf(Quatf(_attitude.q)) * Vector3f(odom.velocity);
 			}
 
-			if (useOdometryFix()) {
+			// A fix that has stopped moving says nothing about its velocity: left out, or the
+			// first good one after a freeze in flight reads as a runaway (docs/combined-faults.md).
+			if (useOdometryFix() && _frozen_fix.frozenSeconds() < FROZEN_SKIP_S) {
 				_runaway_fix.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
 			}
 
@@ -1560,7 +1562,7 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	}
 
 	const float a_n = _range_hover.step(wall, _range.timestamp_us, CONTROL_INTERVAL * 1e-6f);
-	const float a_t = _range_hover.alongWall();
+	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);
 
 	// Status: the measured distance and the reference it holds.
@@ -1607,6 +1609,7 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 
 	if (!_armed) {
 		_wind_ff.reset();
+		_coast.reset();
 		return;
 	}
 
@@ -1615,7 +1618,11 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	// while the range hover itself flies.
 	const Dcmf r(Quatf(_attitude.q));
 	const float body_z[3] = {r(0, 2), r(1, 2), r(2, 2)};
-	_wind_ff.update(body_z, dt, !_landed && estimateGood() && !_range_hover.active());
+	const bool good = !_landed && estimateGood() && !_range_hover.active();
+	_wind_ff.update(body_z, dt, good);
+	const float accel[2] = {_local_position.ax, _local_position.ay};
+	const float vel[2] = {_local_position.vx, _local_position.vy};
+	_coast.update(accel, vel, dt, good);
 }
 
 void StructureHold::publishStatus(const hrt_abstime now)

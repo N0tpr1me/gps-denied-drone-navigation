@@ -150,7 +150,7 @@ int main()
 	{
 		RangeHover h;
 		h.start(1.f, 0.7f, -1.2f, 0.4f);
-		CHECK(near(h.step(1.f, 1000, 0.01f), -1.2f) && near(h.alongWall(), 0.4f));
+		CHECK(near(h.step(1.f, 1000, 0.01f), -1.2f) && near(h.alongWall(0.f), 0.4f));
 		CHECK(near(h.step(1.f, 51000, 0.01f), -1.2f));
 	}
 
@@ -280,6 +280,72 @@ int main()
 		CHECK(w.lagged(a) && a[0] > 0.5f);
 		w.reset();
 		CHECK(!w.lagged(a));
+	}
+
+	// Along the wall, a camera frozen in the middle of a pass (docs/combined-faults.md): 0.6 m/s
+	// along it, the wind learned 0.12 m/s^2 wrong, an accelerometer 0.03 m/s^2 off, and the
+	// estimate's velocity on its way to zero for the second before the trip. The vehicle stops
+	// within 2 m; on the feed-forward alone it goes on, faster and faster.
+	{
+		const auto slide = [](bool brake, float &speed) {
+			RangeHover h;
+			InertialVelocity coast;
+			const float dt = 0.01f, drag = 0.05f, bias = 0.03f;
+			float v = 0.6f, y = 0.f, a = 0.f, a_lag = 0.f, v_est = 0.6f;
+
+			for (int i = 0; i < 2300; i++) {
+				const float t = static_cast<float>(i) * dt - 3.f;  // the trip at 0
+				const bool good = t < 0.f;
+
+				if (t > -1.f) { v_est -= v_est * dt; }  // the fix has stopped
+
+				else { v_est = v; }
+
+				const float accel[2] = {a + bias, 0.f};
+				const float vel[2] = {v_est, 0.f};
+				coast.update(accel, vel, dt, good);
+
+				if (good) {
+					a = 0.f;
+					a_lag = drag * 0.6f;  // the pass at a steady speed
+
+				} else {
+					if (!h.active()) { h.start(1.f, 0.7f, 0.f, drag * 0.6f + 0.12f); }
+
+					const float cmd = h.alongWall(brake ? coast.x() : 0.f);
+					a_lag += (cmd - a_lag) * (dt / (0.15f + dt));
+					a = a_lag - drag * v;
+					v += a * dt;
+					y += v * dt;
+				}
+			}
+
+			speed = v;
+			return y;
+		};
+		float v = 0.f;
+		CHECK(slide(false, v) > 20.f && v > 1.5f);
+		CHECK(slide(true, v) < 2.f && std::fabs(v) < 0.2f);
+	}
+
+	// The coasting velocity: the estimate's while it is good, the IMU's changes after, gone in
+	// the end; NaN and a dead estimate do no harm.
+	{
+		InertialVelocity c;
+		const float still[2] = {0.f, 0.f}, push[2] = {0.5f, 0.f}, v[2] = {0.4f, -0.2f};
+		const float nan[2] = {NAN, NAN};
+		c.update(still, v, 0.01f, true);
+		CHECK(near(c.x(), 0.4f) && near(c.y(), -0.2f));
+
+		for (int i = 0; i < 100; i++) { c.update(push, nan, 0.01f, false); }  // 1 s at 0.5 m/s^2
+
+		CHECK(c.x() > 0.75f && c.x() < 0.9f && c.y() < 0.f);
+
+		for (int i = 0; i < 4000; i++) { c.update(nan, nan, 0.01f, false); }
+
+		CHECK(near(c.x(), 0.f, 1e-2f) && near(c.y(), 0.f, 1e-2f));
+		c.reset();
+		CHECK(near(c.x(), 0.f));
 	}
 
 	if (failures == 0) {
