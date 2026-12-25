@@ -68,6 +68,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from eval.ulog import imu_lost
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # runner -> (module, summary file, the mode the scored window is flown in)
 RUNNERS = {"estimate": ("sim2real.estimate_bridge.run_estimate", "estimate_summary.json", "Hold"),
@@ -100,6 +102,7 @@ def failsafe_in_window(modes: dict[str, Any] | None, window: list[float] | None,
                for m in modes.get("sequence", []))
 
 
+IMU_LOST_MAX = 0.02  # a flight that lost more of the IMU than this says nothing (docs/metrics.md)
 HOLD_S = 60.0  # run_gazebo's --hold-s for the benchmark
 HOLD_SETTLE_S = 2.0  # the engage transient run_gazebo leaves out of the scored window
 
@@ -152,8 +155,11 @@ def row_from_summary(summary: dict[str, Any], ekf: dict[str, Any] | None,
     if expected_mode in ("External 1", "Offboard") and row["flown"]:
         # The scored window is the first engaged stretch (or the stock pass flight's
         # Offboard stretch); a full one means the hold ended at the commanded disengage (or
-        # Land), whatever the sequence did afterwards.
-        full = bool(window) and window[1] - window[0] >= hold_s - HOLD_SETTLE_S - 1.0
+        # Land), whatever the sequence did afterwards. The runner times the hold on the
+        # host's clock, so a machine that falls behind gives a shorter one: still engaged
+        # when the runner ended it is a hold that ran its course too.
+        full = bool(window) and (window[1] - window[0] >= hold_s - HOLD_SETTLE_S - 1.0
+                                 or hover.get("checks", {}).get("still_engaged_after_hold") is True)
         row["crash"] = row["contacts"] > 0 or not full
         row["post_hold_fail"] = full and not completed
     # A surface pass: the standoff error and the lag along the pass, for the table.
@@ -221,6 +227,12 @@ def table(batch: dict[str, Any]) -> str:
                      f"| {a.get('post_hold_fails', 0)}/{a['n']} "
                      f"| {a['failsafes']}/{a['n']} ({a['failsafes_in_hover']}) |"
                      + "".join(f" {fmt(a.get(key, math.nan), nd)} |" for _, key, nd in ref))
+    starved = [r for r in batch["rows"] if r.get("imu_lost", math.nan) > IMU_LOST_MAX]
+    if starved:
+        lines += ["", f"PX4 lost over {100 * IMU_LOST_MAX:.0f} % of the IMU's samples (the machine "
+                  "had too much to do; void, fly again): " + ", ".join(
+                      f"{r['scenario']} seed {r['seed']} ({100 * r['imu_lost']:.1f} %)"
+                      for r in starved)]
     passes = [r for r in batch["rows"] if r.get("pass")]
     if passes:
         # Surface passes (eval/pass_score.py): the error split along the wall normal (the
@@ -307,8 +319,8 @@ def rescore(batch_file: Path) -> dict[str, Any]:
             continue
         ekf_path = out / "ekf.json"
         ekf = json.loads(ekf_path.read_text()) if ekf_path.exists() else None
-        rows.append(row_from_summary(summary, ekf, expected_mode,
-                                     hold_s_of(batch.get("run_args") or [])))
+        row = row_from_summary(summary, ekf, expected_mode, hold_s_of(batch.get("run_args") or []))
+        rows.append({**row, "imu_lost": imu_lost(out / "flight.ulg")})
     batch["rows"] = rows
     batch["aggregate"] = aggregate(rows)
     batch["rescored_at"] = git_commit()
@@ -475,6 +487,7 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
         ekf_path = folder / "ekf.json"
         ekf = json.loads(ekf_path.read_text()) if ekf_path.exists() else None
         row = row_from_summary(summary, ekf, expected_mode, hold_s_of(args.run_args))
+        row["imu_lost"] = imu_lost(folder / "flight.ulg")
         print(f"{scenario} seed {seed}: p95 {fmt(row['p95_m'])} m, worst toward wall "
               f"{fmt(row['worst_toward_surface_m'])} m, crash {row['crash']}, post-hold "
               f"sequence failed {row['post_hold_fail']}, failsafe {row['failsafe']}"

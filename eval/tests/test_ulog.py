@@ -318,3 +318,18 @@ def test_without_a_stretch_on_the_ground_nothing_is_taken_out():
     scored = gazebo_reference(logged, topics, START_US, WINDOW)
     assert scored.meta["ground_offset_m"] is None
     assert compute_metrics(scored, window=WINDOW)["p95_m"] == pytest.approx(0.3, abs=1e-6)
+
+
+def test_imu_lost_counts_the_time_no_sample_covers():
+    from eval.ulog import imu_lost, imu_lost_share
+
+    t = np.arange(0, 100, 0.004)
+    dt = np.full(len(t), 4000.0)
+    assert imu_lost_share(t * 1e6, dt) < 1e-6
+    # Every fifth sample missing between 60 and 74 s: 2.8 of the 70 s after the start.
+    gone = (t > 60) & (t < 74) & (np.arange(len(t)) % 5 == 0)
+    assert abs(imu_lost_share(t[~gone] * 1e6, dt[~gone]) - 0.04) < 0.001
+    # Samples lost while Gazebo starts do not count, and no log is not a clean flight.
+    early = (t > 5) & (t < 25)
+    assert imu_lost_share(t[~early] * 1e6, dt[~early]) < 1e-6
+    assert np.isnan(imu_lost("no_such_flight.ulg"))

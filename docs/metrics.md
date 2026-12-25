@@ -105,3 +105,17 @@ Outdoors the truth is RTK (`eval/rtk_truth.py`, through `eval/partner_session.py
 number instead of being drawn through (it counts neither as error nor as a contact, and never
 as recovered), `scored_s` is the time that was scored, and a window with no truth at all is
 refused. With no `max_gap_s` (simulator, SITL, mocap) nothing changes.
+
+## Gazebo flights a busy machine spoiled
+
+PX4 and Gazebo run against the clock, not in lockstep. With too many flights at once some IMU
+samples never reach PX4, EKF2 misses real motion, and the hold looks loose for a reason no drone
+has: on one hold the height estimate stepped 0.6 m in a second, and v24's mean p95 went from 0.18
+to 0.29 m (2026-12-25, eight containers on four cores). The mean real-time factor of
+those flights was 0.86 to 1.05, so it does not show this.
+
+`run_baseline` therefore measures the share of the IMU's time PX4 never got (`imu_lost`,
+`eval.ulog.imu_lost`, the first 30 s left out) and names every flight that lost more than 2 %.
+Such a flight is void, for both controllers and whatever its result, and is flown again. Good
+flights lose 0.1 to 1 %. For accuracy numbers keep well under 1 %: about three flights at once on
+the four-core cloud container.

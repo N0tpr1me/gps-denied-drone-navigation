@@ -8,6 +8,7 @@ from eval.baselines.run_baseline import (
     failsafe_in_window,
     log_line,
     row_from_summary,
+    table,
 )
 
 
@@ -146,6 +147,11 @@ def test_hold_runner_scores_the_hold_and_the_post_hold_sequence_apart():
     s["metrics"]["window_s"] = [35.0, 70.0]
     r = row_from_summary(s, ekf([(0.0, "Hold")]), "External 1")
     assert r["crash"] and not r["post_hold_fail"]
+    # The same short window on a slow machine: still engaged when the runner ended the hold.
+    s["flight"]["checks"] = {"still_engaged_after_hold": True}
+    assert not row_from_summary(s, ekf([(0.0, "Hold")]), "External 1")["crash"]
+    s["flight"]["checks"] = {"still_engaged_after_hold": False}
+    assert row_from_summary(s, ekf([(0.0, "Hold")]), "External 1")["crash"]
     # A contact inside the hold is a crash whatever follows.
     s["metrics"]["window_s"], s["metrics"]["contacts"] = [35.0, 93.0], 2
     assert row_from_summary(s, ekf([(0.0, "Hold")]), "External 1")["crash"]
@@ -349,3 +355,13 @@ def test_rescore_rewrites_the_batch_from_each_runners_rescore(tmp_path, monkeypa
     assert json.loads(batch_file.read_text())["aggregate"]["wall1m_wind_8ms"][
         "p95_m_mean"] == pytest.approx(0.4)
     assert "0.300" in (batch_file.parent / "table.md").read_text()
+
+
+def test_table_names_the_flights_a_busy_machine_spoiled():
+    rows = [{**row_from_summary(summary(seed=s), ekf(CLEAN)), "imu_lost": x}
+            for s, x in ((1, 0.004), (2, 0.051), (3, math.nan))]
+    batch = {"label": "x", "params": "p", "commit": "c", "rows": rows,
+             "aggregate": aggregate(rows)}
+    text = table(batch)
+    assert "wall1m_wind_8ms seed 2 (5.1 %)" in text
+    assert "seed 1 (" not in text and "seed 3 (" not in text
