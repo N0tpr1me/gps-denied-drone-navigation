@@ -5,7 +5,7 @@ import pytest
 
 from eval.metrics import Surface, Trace
 from sim2real.gazebo.scenario import Job, Leg, load_scenario
-from sim2real.px4.run_job import leg_vector, score, table
+from sim2real.px4.run_job import closest_after, leg_vector, score, table
 
 pytest.importorskip("pymavlink")
 
@@ -120,3 +120,15 @@ def test_a_job_cut_short_is_scored_up_to_there():
                "end_s": legs[2]["engage_s"] + 6.0}
     row = score(trace, job(), legs, t_land, t_down, WALL)
     assert row["legs_done"] == 2 and len(row["wall_p95_by_pass_m"]) == 2
+
+
+def test_a_crashed_flight_still_says_how_close_it_came():
+    t = np.arange(0.0, 20.0, 0.1)
+    x = np.where(t < 10.0, -1.0, np.interp(t, [10.0, 12.0], [-1.0, -0.3]))
+    z = np.where(t < 2.0, 0.0, np.where(t < 13.0, 2.5, 0.05))  # up, then down on the ground
+    x = np.where(t > 13.0, 5.0, x)  # slid past the wall: on the ground, so not counted
+    pos = np.stack([x, np.zeros_like(t), z], axis=1)
+    trace = Trace(t=t, pos=pos, pos_sp=np.zeros(3))
+    assert closest_after(trace, 3.0, WALL) == {"closest_m": 0.3, "contact": True}
+    row = {"run": "r", "seed": 3, "error": "TimeoutError", "closest_m": 0.3}
+    assert "not finished, closest 0.3 m" in table([row])

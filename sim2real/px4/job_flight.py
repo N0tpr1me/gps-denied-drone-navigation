@@ -248,9 +248,9 @@ def fly_stock(v: PassVehicle, legs: list[PlannedLeg], args: argparse.Namespace,
     return flown
 
 
-def fly(args: argparse.Namespace) -> dict:
-    result: dict = {"px4_tag": os.environ.get("PX4_TAG", "unknown"), "checks": {},
-                    "controller": args.controller}
+def fly(args: argparse.Namespace, result: dict) -> None:
+    """Fly the job and fill ``result`` on the way, so a flight that ends in a crash still says
+    how far it got."""
     checks = result["checks"]
     legs = plan(args.legs, args.speed, args.settle_s, args.photo_s, args.pause_s, args.release_s)
     result["planned_s"] = round(legs[-1].end_s, 1)
@@ -294,23 +294,26 @@ def fly(args: argparse.Namespace) -> dict:
         checks["structure_land_engaged"] = result["land_mode"] == "Structure Land"
     else:
         v.command(mavlink.MAV_CMD_NAV_LAND, 0, 0, 0, nan, nan, nan, nan)
-    v.wait_for(lambda: v.tel.landed, 90, "touchdown")
-    result["touchdown_boot_s"] = round(boot_now(v), 3)
-    v.wait_for(lambda: not v.tel.armed, 30, "auto-disarm")
-    checks["landed_and_disarmed"] = True
-    result["warnings"] = v.texts_since(t_job, mavlink.MAV_SEVERITY_WARNING)[:40]
-    result["wall_s"] = round(time.monotonic() - start, 1)
-    return result
+    try:
+        v.wait_for(lambda: v.tel.landed, 90, "touchdown")
+        result["touchdown_boot_s"] = round(boot_now(v), 3)
+        v.wait_for(lambda: not v.tel.armed, 30, "auto-disarm")
+        checks["landed_and_disarmed"] = True
+    finally:
+        result["warnings"] = v.texts_since(t_job, mavlink.MAV_SEVERITY_WARNING)[:40]
+        result["wall_s"] = round(time.monotonic() - start, 1)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     rtf = RtfSampler()
+    summary: dict = {"px4_tag": os.environ.get("PX4_TAG", "unknown"), "checks": {},
+                     "controller": args.controller}
     try:
         with rtf:
-            summary = fly(args)
+            fly(args, summary)
     except Exception as exc:  # report every failure in the summary, then fail the run
-        summary = {"checks": {}, "error": f"{type(exc).__name__}: {exc}"}
+        summary["error"] = f"{type(exc).__name__}: {exc}"
     if rtf.summary() is not None:
         summary["real_time_factor"] = rtf.summary()
     summary["passed"] = bool(summary["checks"]) and all(summary["checks"].values()) \

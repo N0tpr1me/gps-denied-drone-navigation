@@ -138,6 +138,15 @@ def score(trace: Trace, job: Job, legs: list[dict[str, Any]], t_land: float, t_d
     }
 
 
+def closest_after(trace: Trace, t_engage: float, wall: Surface) -> dict[str, Any]:
+    """How close a flight that ended in a crash came to the wall, from the first engage on; 0 for
+    one that tumbled past it."""
+    pos = trace.pos[trace.t >= t_engage]
+    airborne = pos[pos[:, 2] - float(trace.pos[0, 2]) > DOWN_M]
+    closest = max(float(wall.distance(airborne).min()), 0.0)
+    return {"closest_m": round(closest, 3), "contact": closest < CONTACT_M}
+
+
 def score_run(out: Path) -> dict[str, Any]:
     """Score one flown folder from its log."""
     config = yaml.safe_load((out / "config.yaml").read_text())
@@ -145,11 +154,14 @@ def score_run(out: Path) -> dict[str, Any]:
     sc = load_scenario(config["scenario"])
     row = {"scenario": sc.name, "controller": config["controller"],
            "profile": config["profile_name"], "seed": config["scenario_seed"], "run": out.name}
-    if "touchdown_boot_s" not in flight:
-        return {**row, "error": flight.get("error", "the flight did not land")}
     topics, start_us = load_trace_topics(out / "flight.ulg")
     trace = trace_from_topics(topics, start_us, hold_point=np.zeros(3))
     shift = start_us * 1e-6
+    if not {"touchdown_boot_s", "land_boot_s"} <= set(flight):  # it never came down in order
+        return {**row, "legs_asked": len(sc.job.legs), "job_done": False,
+                "error": flight.get("error", "the flight did not land"),
+                **closest_after(trace, sc.job.engage_at_s - shift,
+                                Surface(sc.wall_point, sc.wall_normal_toward))}
     legs = [{**{k: leg[k] for k in ("direction", "done")},
              **{k.replace("_boot_s", "_s"): leg[k] - shift for k in leg
                 if k.endswith("_boot_s") and leg[k] is not None}} for leg in flight["legs"]]
@@ -235,7 +247,9 @@ def table(rows: list[dict[str, Any]]) -> str:
     out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
         if "error" in r:
-            out.append(f"| {r['run']}: not scored, {r['error']} |")
+            where = "" if "closest_m" not in r else f"closest {r['closest_m']} m, "
+            out.append(f"| {r['run']} (seed {r.get('seed')}): not finished, {where}"
+                       f"{r['error']} |")
             continue
         cells = [", ".join(map(str, r[c])) if isinstance(r.get(c), list)
                  else "" if r.get(c) is None else str(r[c]) for c in cols]
