@@ -361,7 +361,7 @@ operation.
 | Role | Name | Signature | Date |
 | --- | --- | --- | --- |
 | Prepared by | | | |
-| Approved by (owner) | Zain | | |
+| Approved by (owner) | Zain | Zain Ali | 25.12.2026 |
 | Partner reviewer (optional) | | | |
 
 Any change to sections 2 to 6 after signing makes a new version (1.1, 1.2, ...) that is
