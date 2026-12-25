@@ -161,7 +161,7 @@ def score_run(out: Path) -> dict[str, Any]:
         and bool(flight["checks"].get("landed_and_disarmed"))
     lost = next((leg["lost"] for leg in flight["legs"] if "lost" in leg), None)
     row["stopped_by"] = lost
-    row["trip"] = next((w for w in flight.get("warnings", []) if "watchdog trip" in w), None)
+    row["trip"] = next((w for w in flight.get("warnings", []) if "watchdog trip:" in w), None)
     row["land_mode"] = flight["land_mode"]
     row["rtf_min"] = (flight.get("real_time_factor") or {}).get("min")
     return row
