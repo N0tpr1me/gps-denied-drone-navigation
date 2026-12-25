@@ -21,31 +21,68 @@ pier, the underside of a bridge deck) in gusts, without GPS.
   sends body rates and thrust to PX4's own rate controller. It is compiled into the
   firmware as plain C++: no ML runtime, no heap.
 - A classical watchdog with no learning in it checks every tick and hands control back to
-  stock PX4 the moment anything looks wrong (estimate invalid, missing for too long or
-  frozen, too much tilt, too far off the hold point).
-- A forward rangefinder, when fitted, keeps the hold point off the wall (the wall guard).
+  stock PX4 the moment anything looks wrong (estimate invalid, missing for too long, frozen
+  or running away, too much tilt, too far off the hold point).
+- A forward rangefinder keeps the hold point off the wall (the wall guard), and brings it
+  back slowly once there is room again.
 - Every result is measured against a properly tuned stock PX4.
 
-### Where it stands (Nov 2026)
+### Where it stands (December 2026)
+
+**Released policy: v24** (2026-11-10), for a drone with a forward rangefinder: it reads the
+distance to the wall (`docs/wall-range.md`). v22 is the fallback for a drone without one.
+
+What v24 does in PX4 + Gazebo against tuned PX4, 8 seeds per row, scored on the drone's true
+position. The distances are the 95th-percentile error, averaged over the seeds:
+
+| Test | v24 | Tuned PX4 | Details |
+| --- | --- | --- | --- |
+| 60 s hold 1 m from a wall, calm to 8 m/s wind (the benchmark) | **0.18 m**, 0 crashes | 0.33 m | `docs/baseline.md` |
+| 10-minute hold, 4 m/s wind | **0.47 m**, never closer to the wall than 0.90 m | 0.52 m, came as close as 0.32 m | `docs/long-holds.md` |
+| Nine estimate faults (VIO reset, restart, silence, freeze, drift, dust and fog, GPS jump, RTK float, GPS loss) | touched the wall in **0 of 72** flights | 18 of 72 | `docs/fault-rates.md` |
+| Under a bridge deck and beside a pier, 8 m/s wind | **0.19 m** | 0.33 to 0.34 m | `docs/bridge-holds.md` |
+| Wind of 10 to 14 m/s (outside the 8 m/s limit in the safety manual) | **0.20 to 0.28 m**, 0 crashes | 0.34 to 0.35 m | `docs/hold-datasheet.md` |
+| Beam going through glass (v24 only) | **0.18 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
+| 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 to 0.08 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
+
+Known limits, all simulation too: after a 1.5 m GPS jump v24 backs away from the wall and does
+not return by itself; and PX4's own Return on radio loss or low battery climbs into whatever is
+overhead, with or without our module, when home is more than about 2 m away, so set it to land
+in place (`docs/failsafes-near-a-wall.md`).
 
 | What | Status |
 | --- | --- |
-| Released policy | **v24** (since 2026-11-10), for a drone with a forward rangefinder: it reads the rangefinder's wall distance as an input (`docs/wall-range.md`). v22 (released 2026-10-31) is the fallback for a drone without one. |
-| v24 against v22 | Flown in Gazebo with the rangefinder on 2026-11-09 (8 seeds, 3 wind cases), v24 held 5 to 12 % tighter than v22 (0.18 against 0.20 m), came 18 to 38 % less far toward the wall and flew smoother, with 0 crashes. Against tuned PX4 it is 44 to 45 % tighter (0.18 against 0.33 m). |
 | Gate 1 (simulator) | **Passed** on the x500 through an EKF2-like estimator, normal and stress test sets, against a classical PD controller (`docs/gate1.md`). Customer interviews, the other half of Gate 1, are still open. |
-| Gate 2 (PX4 Gazebo SITL vs tuned PX4) | On barometer height (`EKF2_HGT_REF` 0, the set-up the safety manual requires), 8 seeds, 3 wind cases, flown 2026-11-09: v22 holds to about **0.20 m** (mean 95th-percentile hold error 0.198 / 0.195 / 0.195 m at calm / 4 / 8 m/s) against tuned PX4's 0.327 / 0.325 / 0.329 m, **about 40 % tighter** (39 to 41 %), with 0 crashes (`docs/baseline.md`, "Scored like for like"). Since 2026-11-10 a Gazebo hold is scored like for like: the height offset EKF2 has on the ground is taken out, and both controllers are measured against a fixed hold point. Scored the old way the same flights read 0.29 to 0.33 m against 0.49 to 0.53 m (34 to 46 %). Figures quoted before 2026-11-09 (43 to 45 %, 54 to 55 %) were flown on older set-ups and scored the old way. |
-| Field failures | The failures integrators actually report (VIO reset to zero, VIO restart, link loss, a frozen estimate, slow drift) are scripted and flown in Gazebo against tuned PX4 (`docs/field-faults.md`). |
-| Evaluation kit | `./evaluate.sh` flies all five field failures with Structure Hold and with tuned PX4 in one command and prints the comparison table; a partner's real flight session becomes a one-page benchmark report (`docs/eval-kit.md`). |
-| Wall-distance hover | `SH_HB_RANGE`, **on by default**: if the position estimate is lost next to a measured wall, the drone keeps hovering at its distance from the wall on the rangefinder alone instead of drifting. |
-| Frozen-fix trip | `SH_WD_FRZ_T` (1 s), **on by default**: the watchdog trips when the VIO keeps sending a position that has stopped moving. |
-| Pilot warnings | Every trip, refused engage and wall-guard action is sent to the ground station (QGroundControl) as a plain-English message, with the reason and the parameter behind it. |
-| Module safety | The module clamps its own parameters, refuses to engage on the ground, stops on disarm, and follows a fixed, tested handback order (next to a wall, a guarded hover first, then stock PX4 modes). Its C++ tests run in CI. |
+| Gate 2 (PX4 + Gazebo against tuned PX4) | v24 holds 44 to 45 % tighter and v22 39 to 41 % tighter than tuned PX4 on the benchmark, 0 crashes. Holds are scored like for like since 2026-11-10; numbers quoted before that used an older scoring (`docs/baseline.md`, "Scored like for like"). |
+| Gate 3 (real flight) | Not started: it needs a design partner's drone. What the partner loads and fills in is ready (`docs/partner-pack.md`). |
+| Safety manual | Version **1.17, signed by the owner on 2026-12-25** (`docs/safety-manual.md`). The signature covers the simulation results and a partner's supervised test flights. It is not a certification. |
+| Glass, water and wet faces | Allowed since 2026-12-12 for a v24 build with GPS off. While the beam goes through the glass or off the water, the wall guard protects nothing. Water spray stays out. |
+| PX4 versions | v1.17.0 is the benchmark. The module also builds and flies in simulation on v1.16.2 and v1.18.0, with no hold numbers claimed there (`docs/px4-versions.md`). |
+| Other drone sizes | In our training simulator, against a PD controller, the same policy holds a 300 g, a 3 kg and a 16 kg drone without a retrain, as long as the rotors answer quickly and there is thrust to spare (`docs/airframe-sizes.md`). |
+
+What the module does to stay safe, each with its own test:
+
+- Hands back in a fixed order when it trips: next to a wall a guarded hover first, on the
+  rangefinder alone if the position estimate is gone, then stock PX4 modes.
+- Trips when the VIO freezes or its speed runs away from the IMU's, and refuses arming while
+  the VIO reports motion on a drone that is standing still.
+- Keeps the hold point away from other obstacles that PX4's collision-prevention sensors see.
+- Clamps its own parameters, refuses to engage on the ground, and stops on disarm.
+- Tells the pilot in QGroundControl, in plain English, about every trip, refused engage and
+  wall-guard action, and warns when a hold gets close to a limit (`docs/pilot-status.md`).
 
 Gate dates: Gate 1 31 Jan 2027, Gate 2 30 Apr 2027, Gate 3 (real flight on a partner's
 drone) 31 Jul 2027.
 
 ### Tools for a drone maker
 
+- **Evaluation kit** (`./evaluate.sh`, `docs/eval-kit.md`): flies six field failures with
+  Structure Hold and with tuned PX4 in one command and prints the comparison table. A
+  partner's real flight session becomes a one-page benchmark report.
+- **Log health check** (`eval/log_health.py`, `docs/log-health.md`): reads one PX4 flight log
+  and says in plain English whether PX4 is really flying on the VIO, and what to set if not.
+- **Outdoor scoring** (`eval/rtk_truth.py`, `docs/rtk-truth.md`): scores a partner's outdoor
+  flights against RTK GPS, logged but not used by the drone.
 - **Wind fit** (`eval/fit_wind.py`, `docs/wind-fit.md`): fits the simulator's drag, wind,
   turbulence and near-wall shelter from flight logs. Checked on Gazebo holds with known
   wind: within about 3 %.
@@ -54,22 +91,28 @@ drone) 31 Jul 2027.
   torque, rate gains), so the policy can be fine-tuned on it. Checked on the Gazebo x500:
   within 1 to 3 %.
 - **VIO error fit** (`eval/vio_fit.py`, `docs/vio-fit.md`): fits the simulator's estimate
-  errors to real VIO. First fits done on the public EuRoC drone dataset, including our own
-  Basalt VIO run.
+  errors to real VIO. Done on three public drone datasets (EuRoC, UZH-FPV, TUM-VI) with two
+  open-source VIOs, Basalt and OpenVINS.
+- **Height settings** (`docs/height-from-range.md`): how to set PX4 up to hold height on a
+  downward rangefinder, over floors that climb and with doors slamming.
 - **Integration guide** (`docs/integration-guide.md`): the interface spec (inputs,
   outputs, modes, trips, parameters, messages, resource budget). Confidential, for drone
   makers under agreement.
 - **Safety manual and failure table (FMEA)** (`docs/safety-manual.md`): operating limits,
   do-not-use cases, safety layers, pilot messages, and each failure mode with the test that
-  covers it. A draft, not a certified document.
+  covers it. The parts list and standards mapping are in `docs/assurance-pack.md`.
+- **Auterion app** (`docs/auterion-app.md`): the same flight code as an app for drones that
+  run AuterionOS. Flown on stock PX4 in simulation only, not on a real Skynode.
 
 ## Second capability: Route Follow
 
 Fly an operator-given route (PX4 mission waypoints) through tunnels and corridors on the
 same position estimate, with optional 1D rangefinders to keep off the walls
-(`docs/route-follow.md`). Started 2026-11-01, simulator and CPU only so far. The first
-policy follows the route 22 to 38 % tighter than the PD yardsticks across corridor and
-tunnel routes. It is not a PX4 mode yet. Structure Hold stays the main product.
+(`docs/route-follow.md`). Started 2026-11-01, simulation only. In our training simulator the
+first policy follows the route 22 to 38 % tighter than the PD yardsticks across corridor and
+tunnel routes. In Gazebo only the yardstick has flown so far: tuned PX4 in Mission mode stays
+within 0.32 to 0.39 m of the route and touches a wall in 4 of 32 flights. The policy is not
+released and not a PX4 mode yet. Structure Hold stays the main product.
 
 ## Not in scope
 
@@ -83,7 +126,7 @@ the policy (`docs/decisions.md`). The module uses the drone's existing position 
 | `envs/` | Wind and near-wall model, estimate errors and an EKF2-like estimator, simulator backends, the Structure Hold and Route Follow tasks |
 | `training/` | `launch.py` (runs everything, enforces the rules), training scripts, configs, released policies |
 | `eval/` | Scoring (on true position), Gate 1, the tuned-PX4 baseline and SITL benchmark, the fit tools |
-| `sim2real/` | PX4 SITL Docker image, Gazebo world and wind plugin, the estimate bridge and field faults, the PX4 module |
+| `sim2real/` | PX4 SITL Docker image, Gazebo worlds and wind plugin, the estimate bridge and field faults, the PX4 module, the Auterion app, the partner's files |
 | `experiments/LOG.md` | One line per real run, failures included |
 | `docs/` | Design notes, results and decisions (`decisions.md` is the record of what is settled) |
 
@@ -102,9 +145,11 @@ module's tests, are in `CLAUDE.md` and `sim2real/px4/README.md`.
 
 ## Compute
 
-Training so far runs on CPU in our own batched PyTorch simulator. A GPU server (multiple
-RTX 4500 Ada) is being set up for Isaac Lab and parallel Gazebo flights; everything it
-needs is prepared (`bash training/server_setup.sh`, `docs/gpu-server.md`, `docs/isaac-lab.md`).
+Policies train in our own batched PyTorch simulator. The Gazebo benchmarks fly in cloud
+containers. Longer training and scoring runs go on a shared university GPU server (RTX 4500
+Ada cards), always inside Docker and on at most 2 free GPUs (`docs/gpu-server.md`). Isaac Lab
+is wired in behind the same interface but has not passed our parity check yet
+(`docs/isaac-lab.md`).
 
 ## License
 
