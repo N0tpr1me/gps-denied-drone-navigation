@@ -147,6 +147,7 @@ above; 64 flights, `field_<fault>_at_engage --rangefinder`):
   rangefinder and its hold point both said to come closer. It is the safe side and nothing
   tripped, but the hold is lost. It fits the reading above (a sudden step is not chased), and
   is a training candidate: position and rangefinder disagreeing by 1.5 m.
+  *(Corrected on 2026-12-25: it was the module, not the network; see the third table below.)*
 - Still open: silence and freeze still slide up to 1.0 and 1.4 m along the wall after the trip
   (seed 7 both times), where Structure Hover has only the rangefinder; nothing measures that axis.
 
@@ -168,6 +169,20 @@ above; 64 flights, `field_<fault>_at_engage --rangefinder`):
 No contact in 72 flights, and nothing got worse beyond what the same seed does from one flight to
 the next. The GPS jump did not get better either: there v24 backs away by itself, the guard does not
 move the point, so there is nothing to give back.
+
+**Flown a third time on 2026-12-25 with the module's range fixes** (`docs/combined-faults.md`,
+"Mistakes found"; image from `744d52f`, the same faults, seeds and wind; flights that lost more than 2 % of
+the IMU samples flown again, `docs/metrics.md`). "Before" is the table above:
+
+@@FTAB@@
+
+No contact in 72 flights again, and the three faults whose hold was loose are tight now. **The
+December reading of the GPS jump was wrong.** It put the 0.8 m retreat down to the network (a
+position and a rangefinder that disagree by 1.5 m, "a training candidate"). It was the module: the
+step makes the wall guard move the hold point back, and the guard moved the range input's target
+back with it, so v24 was told to be further from the wall than where it had engaged and went there. The target now
+stays at the distance of the engage, and v24 holds through the same 1.5 m step. No training is
+needed for it.
 
 How much 8 flights can say: no contact in 8 rules out only rates above about 1 in 3 (Wilson
 95 % upper bound 0.32); 1 in 8 is consistent with anything from 2 % to 47 %. These flights
