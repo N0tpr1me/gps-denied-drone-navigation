@@ -147,9 +147,19 @@ public:
 	static constexpr float TAU_GOOD_S = 5.f;
 	static constexpr float TAU_ALONE_S = 6.f;
 
-	/** One tick: the earth-frame acceleration without gravity, and the estimate's velocity. */
-	void update(const float a_ned[2], const float v_ned[2], float dt, bool good)
+	/**
+	 * One tick: the earth-frame acceleration without gravity, and the estimate's velocity.
+	 * ``runaway``: a VIO that ran away has turned EKF2's tilt, and gravity shows up in that
+	 * acceleration (0.2 to 1 m/s^2 in Gazebo). Braking on it pushed the wrong way and fed the
+	 * error, up to 18 m/s along the wall, so there is no velocity then: the lean alone.
+	 */
+	void update(const float a_ned[2], const float v_ned[2], float dt, bool good, bool runaway = false)
 	{
+		if (runaway) {
+			reset();
+			return;
+		}
+
 		if (!(dt > 0.f)) {
 			return;
 		}
@@ -274,6 +284,8 @@ public:
 
 	float reference() const { return _ref_m; }
 	float error() const { return _dist_m - _ref_m; }
+	/** The distance to the wall now, from the readings and the IMU between them. */
+	float distance() const { return _dist_m; }
 	float rate() const { return _rate; }
 	float integral() const { return _integral; }
 	/** The acceleration along the wall for the speed along it (m/s, InertialVelocity's). */

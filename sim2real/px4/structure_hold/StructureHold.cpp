@@ -1512,7 +1512,8 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		seen.range_ok = true;
 		seen.wall_m = wall;
 		seen.clearance_m = wall;
-		_hover_surface.update(seen, _range.timestamp_us, NAN);
+		_hover_surface.update(seen, _range.timestamp_us, NAN, NAN,
+				      _range_hover.active() ? _range_hover.distance() + _hover_surface.surfaceOffset() : NAN);
 		float unused = 0.f;
 		wall = _hover_surface.error(seen, unused) ? wall - _hover_surface.surfaceOffset() : NAN;
 	}
@@ -1678,7 +1679,7 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	_wind_ff.update(body_z, dt, good && !_range_hover.active());
 	const float accel[2] = {_local_position.ax, _local_position.ay};
 	const float vel[2] = {_local_position.vx, _local_position.vy};
-	_coast.update(accel, vel, dt, good);
+	_coast.update(accel, vel, dt, good, fixRunaway());
 }
 
 void StructureHold::publishStatus(const hrt_abstime now)

@@ -475,6 +475,19 @@ int main()
 		CHECK(near(c.x(), 0.f, 1e-2f) && near(c.y(), 0.f, 1e-2f));
 		c.reset();
 		CHECK(near(c.x(), 0.f));
+
+		// A VIO that ran away took EKF2's tilt with it, and with that the IMU's acceleration: in
+		// Gazebo the brake then pushed the wrong way, up to 18 m/s (docs/field-faults.md). There is no
+		// velocity to brake on until the VIO is trusted again.
+		c.update(still, v, 0.01f, true);
+		c.update(push, v, 0.01f, false, true);
+		CHECK(near(c.x(), 0.f) && near(c.y(), 0.f));
+
+		for (int i = 0; i < 500; i++) { c.update(push, v, 0.01f, true, true); }
+
+		CHECK(near(c.x(), 0.f) && near(c.y(), 0.f));
+		c.update(still, v, 0.01f, true);
+		CHECK(near(c.x(), 0.4f) && near(c.y(), -0.2f));
 	}
 
 	if (failures == 0) {
