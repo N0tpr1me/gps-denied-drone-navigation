@@ -6,7 +6,7 @@
 | | |
 | --- | --- |
 | Document | Structure Hold assurance pack |
-| Version | 0.1, draft: the fields in section 3 and the safety manual signature are still to fill |
+| Version | 0.1, draft: the fields in section 3 are still to fill |
 | Date | 2026-11-02 |
 | Checked against | `main` at `e185a80` (policy v22, PX4 v1.17.0); the parts list regenerated for policy v24, the release since 2026-11-10 |
 | Owner | Zain |
@@ -31,7 +31,7 @@ standard by standard, so a reviewer can judge the gap rather than take our word 
 | Software parts list (SBOM), CycloneDX 1.6 JSON | `sim2real/assurance/sbom.cdx.json` | Generated from the build files, checked by CI |
 | Statement of origin | Section 3 below | Written; company fields for Zain to fill |
 | Standards mapping | Section 4 below | Written from the standards' published scopes |
-| Safety manual and failure table (FMEA) | `docs/safety-manual.md`, sign-off in its section 8 | v1.6 ready (pilot status, dust and fog, GPS on, height reference, spike gate and keep-out added), **not signed yet** |
+| Safety manual and failure table (FMEA) | `docs/safety-manual.md`, sign-off in its section 8 | v1.17, signed by the owner on 2026-12-25 |
 | Interface spec | `docs/integration-guide.md` | Current, pinned to the module by tests |
 | How to report a vulnerability | `.github/SECURITY.md` | In place |
 | Flight test plan for a partner's drone | `docs/partner-pack.md` | Ready, no flight yet |
@@ -146,8 +146,8 @@ outside the owner's country.
 
 The safety manual (`docs/safety-manual.md`) is the safety case: the operating envelope, the
 do-not-use list, the safety layers, every pilot message, and the failure table with a test
-behind each row. Version 1.0 is ready and **unsigned**. Zain signs it himself in its
-section 8 (Approved by, owner); a partner's reviewer can add their own signature in the
+behind each row. Version 1.17 is signed: Zain signed it himself on 2026-12-25 in its
+section 8 (Approved by, owner). A partner's reviewer can add their own signature in the
 same table. Signing confirms the manual matches what was built and tested at the commit it
 names, and accepts its open items for simulation and a partner's supervised test flights;
 it does not certify the mode for unsupervised or commercial use.
@@ -159,7 +159,8 @@ the code. Any change to its sections 2 to 6 makes a new version that is signed a
 ## 6. Before sending, and next steps
 
 1. Fill the three company fields in section 3 (Zain).
-2. Sign the safety manual, section 8 (Zain).
+2. Done for version 1.17 (2026-12-25): the safety manual, section 8, signed by Zain. A newer
+   version is signed again.
 3. Make a stamped parts list for the delivery (`--release`) and send it with this file.
 4. Have a lawyer read section 3 and the EU and export rows of section 4 before the first
    EU or export sale.
