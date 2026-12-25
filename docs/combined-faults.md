@@ -60,7 +60,7 @@ pair). A touch is the drone's centre within 0.40 m of the wall, as everywhere.
 
 @@TABLE@@
 
-### What the first flights found: three mistakes in the range hover
+### What the first flights found: four mistakes
 
 When the position estimate is gone and a wall is ahead, the module hands back to Structure Hover,
 which keeps the distance to the wall on the rangefinder alone (`SH_HB_RANGE`). Nothing measures
@@ -107,3 +107,13 @@ other:
   on until EKF2's speed toward the wall has agreed with the rangefinder's, within 0.3 m/s, for two
   seconds.
 
+**It flew blind toward the wall.** With all of that in, one flight of the same test still went into
+the wall, and this time before any hand-back. The dust had left the drone's own speed estimate
+about 0.3 m/s wrong when the camera went silent. EKF2 then flies on the IMU alone and calls its
+position good for another 4.5 s, so v24 held a wrong speed at zero and carried the drone from
+0.8 to 0.3 m from the wall, where it touched. The rangefinder read every step of that correctly;
+the wall guard moved the hold point back, but the policy was following the wrong speed. The
+watchdog now ends that: no position fix for a second, and the wall measured more than 10 cm inside
+`SH_WALL_MIN` on three readings in a row, hands back at once to the hover that holds the distance
+on the rangefinder (`BlindClose`, trip 11, `blind_close`). A shorter loss, a gust that takes the
+drone a few centimetres inside, and short readings off dust do not trip it.

@@ -163,6 +163,7 @@ switched in again on that flight. Checked every tick in this order:
 | 8 | `range_lost` | Structure Hover on the rangefinder alone lost its range for 0.5 s | Yes |
 | 9 | `estimate_frozen` | The VIO fix arrives on time but has not moved for `SH_WD_FRZ_T` | Yes |
 | 10 | `estimate_runaway` | The VIO's velocity changed more than the IMU's (EKF2's acceleration) over 3 s, by over `SH_WD_VIO_DV`, for 0.5 s: a VIO running away. Also trips Structure Hover unless it holds on the rangefinder (`SH_HB_RANGE` 1); the handback then treats the horizontal estimate as lost. Clears only when the VIO's ODOMETRY `reset_counter` changes (a VIO restart) or on disarm | Yes |
+| 11 | `blind_close` | No fresh fix for 1 s and the forward range shows the wall more than 0.1 m inside `SH_WALL_MIN` on three readings in a row, while Structure Hover can take over on the range (`SH_HB_RANGE` 1) | Yes |
 
 The handback order (decided rows in `docs/decisions.md`; `Handback.hpp`):
 
