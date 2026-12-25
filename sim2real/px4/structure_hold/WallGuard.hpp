@@ -401,7 +401,8 @@ private:
  * over such a front: uneven() is then true until the next engage, and the module flies on the
  * estimate alone, as without a sensor. Taking the distance up again when the surface looked
  * even was tried and flew into the rack: an estimate that had jumped set it. On racks there were 4
- * to 7 new surfaces in 10 s, in dust at most 2, on a plain wall none. The wall guard works on.
+ * to 7 new surfaces in 10 s, in dust 3 on one flight of 24, on a plain wall none. The wall guard
+ * works on.
  */
 constexpr uint64_t RANGE_SURFACE_GAP_US = 250000;  // a 10 Hz sensor behind the guard's gate, with room
 constexpr uint64_t RANGE_UNEVEN_US = 10000000;     // three new surfaces within this long: uneven

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from envs.disturbance import disturbance_force, wind_velocity
+from sim2real.estimate_bridge.run_estimate import second_surface
 from sim2real.gazebo.scenario import (
     SCENARIO_DIR,
     Scenario,
@@ -144,6 +145,14 @@ def test_bridge_scenarios_load_in_their_worlds(name):
         assert p.surface2_shed_amp[0] > 0
     else:
         assert not p.has_surface2[0] and p.shed_amp[0] > 0  # the pier's wake
+
+
+def test_a_wake_is_not_a_surface_to_touch():
+    # The next bridge's wake is placed level with the drone; scored as a surface, every
+    # flight through it counted as a contact.
+    assert second_surface(load_scenario("deck_open_8ms_flow")) is not None
+    wake = load_scenario("bridge_gap_7ms")
+    assert sample_scenario(wake).has_surface2[0] and second_surface(wake) is None
 
 
 def test_deck_shedding_follows_the_wind_across_the_deck():

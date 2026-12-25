@@ -268,6 +268,7 @@ Inspector).
 | Critical | `Structure Hold: arming blocked, the VIO reports motion with the vehicle on the ground (SH_WD_GND_V)` | The pre-arm VIO check, disarmed only; repeated every 15 s while it lasts |
 | Warning | `Structure Hold: wall guard moved the hold point <s> m back, to <d> m from the wall` | The guard pushed the hold point |
 | Info | `Structure Hold: wall guard has room again, hold point going back <s> m toward the wall` | The guard gives it back (`SH_WALL_BACK`); the drone moves toward the wall and stops where it was |
+| Warning | `Structure Hold: uneven surface, distance no longer held on the rangefinder` | Three new surfaces in the beam within 10 s (racking): the policy drops its rangefinder input until the next engage and flies on the position estimate; the wall guard goes on |
 | Warning | `Structure Hold: keep-out moved the hold point <s> m, to <d> m from the nearest obstacle` | The keep-out pushed the hold point (first push of each engage) |
 | Warning | `Structure Hold: keep-out <d> m is on but no obstacle data is coming in` | At engage, with the keep-out on and no fresh `obstacle_distance` or side range |
 | Warning | `Structure Hold: pass stopped after <s> m: <reason>` | A surface pass ended early (`keep-out`, `wall guard cap` or `ground`); the hold point stays where it stopped |

@@ -347,17 +347,29 @@ reference. Both made v24 stay too far away; the second also pulled it in.
    `WallGuardOutput.standoff_m`): an engage closer than that still backs off.
 2. **Racking is a new surface every few steps.** The surface memory remembers one other surface.
    Along a rack the beam meets boxes pushed in by different amounts, uprights, gaps and empty bays,
-   and each new one was latched where the vehicle happened to be, so a little error was added every
-   time: v24 drifted 1 to 2 m off the rack. Now the module counts: the **third new surface within
-   10 s** means the face is not even, the range input is dropped (v24 then flies as it does without
-   a rangefinder, on the position estimate) and the pilot is told. After 10 s without a new surface
-   it latches the distance it is at and uses the range again. Dust makes at most 2 new surfaces in
-   10 s and a plain wall none, on every Gazebo flight checked; the rack makes 4 to 7. Flicker
-   between two surfaces (glass) is not new surfaces and does not count. The wall guard keeps
-   reading every return as before.
+   and each new one adds a small error: v24 strayed 1 to 2 m from the rack and came within 0.23 m
+   of it. Two rules now:
+   - *A sliding beam.* Along the side of a box the beam reaches deeper reading by reading, 0.1 to
+     0.2 m each, and the 0.25 m gate lets every one through as motion. The vehicle's own speed, as
+     EKF2 has it, tells the two apart: once two readings in a row are 0.2 m from what the speed
+     explains, the beam moved over the surface and not the vehicle, and the step goes into the
+     surface offset (`RANGE_SLIP_M`, `RangeReference::slide`). A jump of the VIO's position leaves
+     the speed alone, so jumps are still followed on the rangefinder as before.
+   - *An uneven front.* The **third new surface within 10 s** drops the range input until the next
+     engage, and the pilot is told. v24 then flies as it does without a rangefinder, on the
+     position estimate. Replayed on recorded flights, all 16 rack passes are recognised 3 to 9 s
+     after the engage; on a plain wall (8 whole jobs, 32 passes and holds with drift, gusts and
+     wind jets) no new surface is counted at all, and 1 of 24 flights in dust has three. Flicker
+     between two surfaces (glass) is not new surfaces.
 
-The mock has the second rule too (`range.uneven_check`, on by default). It never had the first
-mistake: its reference is the hold point's true distance.
+   The first version of the second rule took the distance up again after 10 s without a new surface.
+   In Gazebo that flew v24 into the rack: the position estimate had just jumped by 1.2 m, the new
+   distance was set on it, and at the same moment the beam slid along the side of a box. That
+   flight is where both rules come from.
+
+The wall guard is unchanged and keeps reading every return. The mock has the same rules
+(`range.uneven_check`, on by default). It never had the first mistake: its reference is the hold
+point's true distance.
 
 ## Where it stands
 

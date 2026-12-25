@@ -188,6 +188,8 @@ class Scenario:
     surface2_point: tuple[float, float, float] | None = None
     surface2_normal_toward: tuple[float, float, float] | None = None
     surface2_across: tuple[float, float, float] | None = None
+    # False: only a source of wake (the deck of the next bridge), nothing there to touch.
+    surface2_solid: bool = True
     # A surface pass flown in the hover (the YAML key is ``pass``); None: a plain hold.
     surface_pass: SurfacePass | None = None
     job: Job | None = None  # a whole inspection job flown instead (sim2real/px4/run_job.py)
@@ -226,10 +228,10 @@ class Scenario:
         s2_point = s2_normal = s2_across = None
         if s2 is not None:
             s2 = dict(s2)
-            unknown_s2 = set(s2) - {"point", "normal_toward", "across"}
+            unknown_s2 = set(s2) - {"point", "normal_toward", "across", "solid"}
             if unknown_s2 or not {"point", "normal_toward"} <= set(s2):
                 raise ValueError("surface2 needs point and normal_toward (and optionally "
-                                 f"across); got {sorted(s2)}")
+                                 f"across and solid); got {sorted(s2)}")
             s2_point = _vec3(s2["point"], "surface2.point")
             s2_normal = _vec3(s2["normal_toward"], "surface2.normal_toward", nonzero=True)
             if s2.get("across") is not None:
@@ -247,6 +249,7 @@ class Scenario:
             surface2_point=s2_point,
             surface2_normal_toward=s2_normal,
             surface2_across=s2_across,
+            surface2_solid=bool((s2 or {}).get("solid", True)),
             surface_pass=SurfacePass(**d["pass"]) if d.get("pass") else None,
             job=Job.from_dict(d["job"]) if d.get("job") else None,
             payload=Payload(**(d.get("payload") or {})),

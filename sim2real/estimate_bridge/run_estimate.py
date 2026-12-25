@@ -145,6 +145,13 @@ def offboard_window(topics, start_us: int, settle_s: float = PASS_SETTLE_S
     return (t0, t1) if t1 > t0 else None
 
 
+def second_surface(sc) -> Surface | None:
+    """The second surface to score against: None without one, or when it is only a wake."""
+    if sc.surface2_normal_toward is None or not sc.surface2_solid:
+        return None
+    return Surface(sc.surface2_point, sc.surface2_normal_toward)
+
+
 def score_pass_ulog(ulog: Path, sc, params, altitude: float
                     ) -> tuple[dict[str, Any], dict[str, Any]]:
     """As ``score_ulog`` for the stock pass flight: the Offboard stretch against PX4's own
@@ -168,8 +175,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
     # The reference moves because the pass tells it to; only the ground offset comes out.
     trace = gazebo_reference(logged, trace_topics, start_us2, window, fixed=False)
     surface = Surface(sc.wall_point, sc.wall_normal_toward)
-    surface2 = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-                if sc.surface2_normal_toward is not None else None)
+    surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
     metrics = compute_metrics(trace, surface, gusts, window, surface2=surface2)
@@ -210,8 +216,7 @@ def score_ulog(ulog: Path, sc, params, altitude: float) -> tuple[dict[str, Any],
     logged.meta["ulog"] = str(ulog)
     trace = gazebo_reference(logged, trace_topics, start_us2, window)
     surface = Surface(sc.wall_point, sc.wall_normal_toward)
-    surface2 = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-                if sc.surface2_normal_toward is not None else None)
+    surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
     metrics = compute_metrics(trace, surface, gusts, window, surface2=surface2)
