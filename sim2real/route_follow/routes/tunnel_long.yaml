@@ -1,0 +1,21 @@
+# 300 m of round tunnel 3 m across, almost straight, at 1.5 m/s: the length of a real water or
+# service tunnel job, ten times any other route here (docs/route-scenarios.md). A position error
+# that grows with the distance flown has room to grow. Flown on the route_long profile.
+name: tunnel_long
+seed: 1
+kind: tunnel
+radius_m: 1.5
+waypoints:   # five 60 m stretches heading 0, 12, 0, -15 and 0 degrees
+  - [0.0, 0.0, 1.5]
+  - [60.0, 0.0, 1.5]
+  - [118.69, 12.47, 1.5]
+  - [178.69, 12.47, 1.5]
+  - [236.65, -3.06, 1.5]
+  - [296.65, -3.06, 1.5]
+speed_mps: 1.5
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+disturbance:
+  num_gusts: 6
+  gust_start: [32.0, 230.0]

@@ -67,7 +67,7 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, payload_environment, sample_scenario
+from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cmd = docker_command(args.image, out, sc.spawn.px4_pose(), sc.hover.altitude, hover_s,
                          args.container_name,
-                         {**to_environment(px4_params), **payload_environment(sc)},
+                         {**to_environment(px4_params), **model_environment(sc)},
                          watch=args.watch, cpuset=args.cpuset, world=sc.world,
                          pass_args=pass_args)
     print("run folder:", out)

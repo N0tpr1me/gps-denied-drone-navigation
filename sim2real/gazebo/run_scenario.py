@@ -31,7 +31,7 @@ from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.scenario import (
     DEFAULT_WORLD,
     load_scenario,
-    payload_environment,
+    model_environment,
     sample_scenario,
 )
 from sim2real.gazebo.verify_trace import verify
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
     cmd = docker_command(args.image, out, sc.spawn.px4_pose(), sc.hover.altitude, hover_s,
-                         args.container_name, world=sc.world, env=payload_environment(sc))
+                         args.container_name, world=sc.world, env=model_environment(sc))
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     hover_status = subprocess.run(cmd).returncode

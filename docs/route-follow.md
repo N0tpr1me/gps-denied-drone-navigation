@@ -368,6 +368,9 @@ because the estimate had drifted. For scale only (different routes, the mock): v
 cross-track p95 on the mock's nominal tunnels and corridors is 0.20 to 0.23 m. The like for
 like comparison waits for the server batch and a policy flying the same worlds.
 
+*Since 2026-12-25 the policy v2 flies in Gazebo too, on these four routes and three new ones
+(300 m of tunnel, out of a tunnel into the wind, there and back): `docs/route-scenarios.md`.*
+
 ### The 8-seed baseline (cloud, 2026-11-10)
 
 The benchmark batches of `training/queues/route_gazebo.yaml`, flown in a cloud container

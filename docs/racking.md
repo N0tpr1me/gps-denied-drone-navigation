@@ -97,8 +97,21 @@ its distance error is 0.45 m, where it is 0.07 to 0.08 m on the same pass along 
 
 Against the marks: 1 is met. 2 is met on the passes and missed by a centimetre on one hold
 (0.594 m on seed 1, whose position estimate jumped; tuned PX4 came to 0.52 m on seed 3). 3 is met.
-4 is open: the mock half (`eval/configs/racking.yaml`) runs once the machine is free of Gazebo
-flights, and its numbers come with the next pull request.
+4 is met:
+
+**The mock** (`eval/configs/racking.yaml`, 768 held-out episodes per cell, each somewhere else along the rack,
+run 2026-12-26), p95 on the true position:
+
+| | v24 | v22, no rangefinder | PD |
+| --- | --- | --- | --- |
+| 5 m pass, flat wall | **0.147 m** | 0.173 m | 0.338 m, 4.6 % crashed |
+| 5 m pass, rack | 0.189 m | **0.173 m** | 0.338 m, 4.6 % crashed |
+| Hold, flat wall | **0.127 m** | 0.162 m | 0.289 m, 4.7 % crashed |
+| Hold, rack | **0.151 m** | 0.162 m | 0.289 m, 4.7 % crashed |
+
+The rack costs v24 0.04 m on the pass and 0.02 m on the hold, against the 0.05 m allowed, and it hit
+nothing in 1,536 episodes. On the pass it is then a little looser than v22, which never had a rangefinder to
+lose: v24 leans on the reading until the rule switches it off.
 
 An uneven face stays outside the envelope (`docs/safety-manual.md` section 2): these are eight
 seeds of one drawn rack with a perfect thin beam. A real sensor's beam is wider and sees the edge

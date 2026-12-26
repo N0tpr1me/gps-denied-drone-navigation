@@ -73,7 +73,12 @@ from eval.ulog import load_topics as load_trace_topics
 from sim2real.estimate_bridge.bridge import Rangefinder
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import to_environment
-from sim2real.estimate_bridge.run_estimate import DEFAULT_PARAMS, gps_as_expected, px4_params_for
+from sim2real.estimate_bridge.run_estimate import (
+    DEFAULT_PARAMS,
+    gps_as_expected,
+    px4_params_for,
+    second_surface,
+)
 from sim2real.estimate_bridge.ulog_checks import analyse
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
 from sim2real.gazebo.params_io import write_params
@@ -88,7 +93,7 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, payload_environment, sample_scenario
+from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -305,8 +310,7 @@ def score_hold(ulog: Path, sc, wind, altitude: float, settle_s: float
         logged = moving_trace(logged, *moving)
     trace = gazebo_reference(logged, topics, start_us2, window, fixed=moving is None)
     surface = Surface(sc.wall_point, sc.wall_normal_toward)
-    surface2 = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-                if sc.surface2_normal_toward is not None else None)
+    surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(wind.gust_start[0], wind.gust_duration[0], strict=True)]
     metrics = compute_metrics(trace, surface, gusts, window, surface2=surface2)
@@ -484,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cmd = docker_command(args.image, out, sc.spawn.px4_pose(), sc.hover.altitude, args.hold_s,
                          args.settle_s, args.drift_tol, args.param, args.container_name,
-                         {**to_environment(px4_params), **payload_environment(sc)},
+                         {**to_environment(px4_params), **model_environment(sc)},
                          watch=args.watch, land=args.land,
                          cpuset=args.cpuset, world=sc.world, flight_args=flight_args)
     print("run folder:", out)

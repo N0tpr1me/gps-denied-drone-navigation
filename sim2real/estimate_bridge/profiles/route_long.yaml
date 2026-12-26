@@ -1,0 +1,11 @@
+# The long tunnel (docs/route-scenarios.md): route_vio with the drift a VIO makes over distance.
+# Flown at a walking pace, real VIO on public recordings ends 0.3 to 0.5 % of the distance off
+# (docs/vio-fit.md); a walk of 0.05 m/sqrt(s) per axis is 0.4 % after 300 m at 1.5 m/s
+# (0.05 * sqrt(200 s) = 0.7 m per axis, 1.2 m in all). The cap is out of the way at 3 m.
+name: route_long
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {bias_walk_std_m_per_sqrt_s: 0.05, bias_max_m: 3.0}

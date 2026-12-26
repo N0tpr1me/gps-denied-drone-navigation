@@ -21,8 +21,13 @@ systems and wind plugin) with the wall-and-slab structure replaced by the route'
     accel_mps2: 0.5
     corner_speed_min_frac: 0.2
     end_hold_s: 5.0          # hold on the last waypoint before landing
-    draft: along             # the mean wind blows along the first segment (or "against")
+    draft: along             # the mean wind blows along the first segment ("against" it, or
+                             # "across": from its right to its left)
     disturbance: {...}       # envs.disturbance keys over the mock's tunnel air
+    open_from: 1             # optional: the tunnel ends at this waypoint, open air after it
+    wind_inside: 0.1         # with open_from: the share of the wind that gets into the tunnel
+    branches:                # optional side tunnels, corridor only: metres along the segment to
+      - {segment: 0, at_m: 8, side: left, length_m: 5, scale: 0.8}  # the opening's middle
 
 **The walls are drawn, not solid.** Gazebo shows them (watch image) but they have no
 collision: a wall contact is judged on the true position against the route's exact walls,
@@ -33,8 +38,11 @@ only approximate the mock's union of pieces at the corners.
 
 **The floor is the ground.** The drone takes off from the floor of the first segment (the
 spawn point), so every centreline must sit at least one half cross-section above z = 0;
-``load_route_world`` refuses a route that dips into the ground. Side branches are not in the
-Gazebo set yet (the drawn main wall would cover the opening).
+``load_route_world`` refuses a route that dips into the ground.
+
+**Out of the tunnel.** With ``open_from`` the wind plugin's wind zones (docs/wind-by-place.md)
+keep the wind out of the tunnel and let it in over the last metre or so. Zones lie along a
+surface, so one is placed ten kilometres to the side, where it shelters nothing.
 
 **The draft.** The mock turns its mean wind onto the local route direction; Gazebo's wind
 plugin blows in one fixed direction, so a route world's draft blows along its first segment.
@@ -53,14 +61,20 @@ import numpy as np
 import yaml
 
 from envs.disturbance import DisturbanceConfig, DisturbanceParams, sample_params
+from envs.disturbance.core import WindZone
 from envs.route_follow.config import tunnel_air
 from envs.route_follow.routes import Routes, corner_speeds, plan_speeds
-from sim2real.route_follow.walls import RouteWalls
+from sim2real.route_follow.walls import RouteWalls, left_of
 
 HERE = Path(__file__).resolve().parent
 ROUTE_DIR = HERE / "routes"
 TEMPLATE = HERE.parent / "gazebo" / "worlds" / "wall_slab.sdf"
 KINDS = ("tunnel", "corridor", "arched")
+# The four routes of the Mission baseline (docs/route-follow.md), and what a batch flies when no
+# route is named. The other files in routes/ are single scenarios, each with its own page.
+BENCHMARK = ("corridor_ramp", "drift_arched", "pipe_narrow", "tunnel_bend")
+PORTAL_EDGE_M = 1.0  # over how much of the exit the outside wind comes in
+FAR_M = 1.0e4
 FLOOR_TOL_M = 0.05
 PANEL_M = 0.05  # drawn wall thickness
 TUNNEL_SIDES = 16
@@ -75,10 +89,12 @@ class RouteWorld:
     end_hold_s: float
     disturbance: DisturbanceConfig
     draft_heading_deg: float  # the direction the mean wind blows toward, 0 = +x
+    open_from: int | None = None  # the waypoint where the tunnel ends
+    wind_inside: float = 0.1  # the share of the wind inside the tunnel, with open_from
 
     @property
     def walls(self) -> RouteWalls:
-        return RouteWalls(self.routes)
+        return RouteWalls(self.routes, open_from=self.open_from)
 
     @property
     def world_name(self) -> str:
@@ -108,7 +124,16 @@ class RouteWorld:
         """The flight's disturbance (free air: the walls do not shelter it), drawn as the
         mock draws one episode's."""
         h = self.draft_heading_deg
-        return sample_params(replace(self.disturbance, mean_heading_deg=(h, h)), 1, self.seed)
+        cfg = replace(self.disturbance, mean_heading_deg=(h, h))
+        if self.open_from is None:
+            return sample_params(cfg, 1, self.seed)
+        w = self.walls
+        # The surface whose right-hand direction runs out of the tunnel, far off to the side.
+        normal = np.array([w.exit_x[1], -w.exit_x[0], 0.0])
+        cfg = replace(cfg, zones=(WindZone(from_m=-FAR_M, to_m=0.0, gain=self.wind_inside,
+                                           edge_m=PORTAL_EDGE_M),))
+        return sample_params(cfg, 1, self.seed, wall_point=w.exit - FAR_M * normal,
+                             wall_normal=normal)
 
     def with_seed(self, seed: int) -> RouteWorld:
         return replace(self, seed=int(seed))
@@ -125,7 +150,7 @@ def route_world_from_dict(d: dict[str, Any]) -> RouteWorld:
     d = dict(d)
     known = {"name", "seed", "kind", "radius_m", "width_m", "height_m", "waypoints",
              "segment_scale", "speed_mps", "accel_mps2", "corner_speed_min_frac",
-             "end_hold_s", "draft", "disturbance"}
+             "end_hold_s", "draft", "disturbance", "open_from", "wind_inside", "branches"}
     unknown = set(d) - known
     if unknown:
         raise ValueError(f"unknown route world keys: {sorted(unknown)}")
@@ -159,27 +184,59 @@ def route_world_from_dict(d: dict[str, Any]) -> RouteWorld:
     routes = Routes(waypoints=w, tunnel=np.array([kind == "tunnel"]), half_width=one(half_w),
                     half_height=one(half_h), radius=one(radius), speed=one(speed),
                     accel=one(accel), corner_speed=corner,
-                    arched=np.array([kind == "arched"]), seg_scale=scale[None])
+                    arched=np.array([kind == "arched"]), seg_scale=scale[None],
+                    **_branches(d.get("branches") or [], wp, kind))
+    open_from = d.get("open_from")
+    if open_from is not None:
+        if kind != "tunnel" or not 0 < int(open_from) < s:
+            raise ValueError("open_from is a tunnel's waypoint, neither the first nor the last")
+        if abs(wp[int(open_from), 2] - wp[int(open_from) - 1, 2]) > 1e-6:
+            raise ValueError("the tunnel must be level where it opens")
     # The floor is the ground: the lowest point of each segment's cross-section at or above 0.
     half = radius if kind == "tunnel" else half_h
     floor = np.minimum(wp[:-1, 2], wp[1:, 2]) - half * scale
-    if np.any(floor < -FLOOR_TOL_M):
+    if np.any(floor[:open_from] < -FLOOR_TOL_M):
         raise ValueError(f"the route dips {-floor.min():.2f} m into the ground: raise its "
                          "centreline to at least half the cross-section above z = 0")
     first = wp[1] - wp[0]
     heading = math.degrees(math.atan2(first[1], first[0]))
     draft = str(d.get("draft", "along"))
-    if draft not in ("along", "against"):
-        raise ValueError("draft must be 'along' or 'against'")
-    if draft == "against":
-        heading += 180.0
+    turns = {"along": 0.0, "against": 180.0, "across": 90.0}
+    if draft not in turns:
+        raise ValueError(f"draft must be one of {tuple(turns)}")
+    heading += turns[draft]
     base = {k: getattr(tunnel_air(), k) for k in DisturbanceConfig.__dataclass_fields__}
     dist = DisturbanceConfig.from_dict({**base, **(d.get("disturbance") or {})})
     if "name" not in d:
         raise ValueError("route world needs a name")
     return RouteWorld(name=str(d["name"]), seed=int(d.get("seed", 0)), kind=kind,
                       routes=routes, end_hold_s=float(d.get("end_hold_s", 5.0)),
-                      disturbance=dist, draft_heading_deg=heading)
+                      disturbance=dist, draft_heading_deg=heading,
+                      open_from=None if open_from is None else int(open_from),
+                      wind_inside=float(d.get("wind_inside", 0.1)))
+
+
+def _branches(items: list[dict[str, Any]], wp: np.ndarray, kind: str) -> dict[str, np.ndarray]:
+    """The side tunnels as :class:`Routes` keeps them: a start on the centreline, a horizontal
+    direction square to the segment, a length and a cross-section scale."""
+    if not items:
+        return {}
+    if kind != "corridor":
+        raise ValueError("side branches are drawn for corridors only")
+    start, direction, length, scale = [], [], [], []
+    for b in items:
+        unknown = set(b) - {"segment", "at_m", "side", "length_m", "scale"}
+        if unknown or b.get("side") not in ("left", "right"):
+            raise ValueError("a branch has segment, at_m, side (left or right), length_m, scale")
+        k = int(b["segment"])
+        x = wp[k + 1] - wp[k]
+        x = x / np.linalg.norm(x)
+        start.append(wp[k] + float(b["at_m"]) * x)
+        direction.append((1.0 if b["side"] == "left" else -1.0) * left_of(x))
+        length.append(float(b["length_m"]))
+        scale.append(float(b.get("scale", 1.0)))
+    return {"branch_start": np.array([start]), "branch_dir": np.array([direction]),
+            "branch_len": np.array([length]), "branch_scale": np.array([scale])}
 
 
 def load_route_world(path: str | Path) -> RouteWorld:
@@ -228,6 +285,42 @@ def _turns(wp: np.ndarray) -> np.ndarray:
     return t
 
 
+def _retraced(wp: np.ndarray, k: int) -> bool:
+    """Segment ``k`` runs back over the one before it: its walls are already drawn."""
+    return k > 0 and np.allclose(wp[k + 1], wp[k - 1])
+
+
+def _branch_panels(w: RouteWalls, out: list[str]) -> None:
+    """Each side tunnel from the main wall outward: two walls, a floor, a roof, an end."""
+    for j in range(len(w.piece_len) - w.num_branches, len(w.piece_len)):
+        x, y, z = w.piece_x[j], w.piece_y[j], w.piece_z[j]
+        frame = np.stack([x, y, z], axis=1)
+        hw, hh = w.half_width * w.piece_scale[j], w.half_height * w.piece_scale[j]
+        a0, a1 = w.half_width, float(w.piece_len[j]) + hw
+        c, span = w.piece_start[j] + 0.5 * (a0 + a1) * x, a1 - a0
+        for side in (1, -1):
+            out.append(_panel(len(out), c + side * (hw + 0.5 * PANEL_M) * y, frame,
+                              (span, PANEL_M, 2 * hh), "0.6 0.5 0.45"))
+            out.append(_panel(len(out), c + side * (hh + 0.5 * PANEL_M) * z, frame,
+                              (span, 2 * hw, PANEL_M), "0.45 0.4 0.4"))
+        out.append(_panel(len(out), w.piece_start[j] + a1 * x, frame,
+                          (PANEL_M, 2 * hw, 2 * hh), "0.6 0.5 0.45"))
+
+
+def _openings(w: RouteWalls, k: int, side: int) -> list[tuple[float, float]]:
+    """Where side tunnels open the ``side`` (1 left, -1 right) wall of segment ``k``, m along
+    it."""
+    out = []
+    for j in range(len(w.piece_len) - w.num_branches, len(w.piece_len)):
+        rel = w.piece_start[j] - w.waypoints[k]
+        at = float(rel @ w.seg_x[k])
+        if (abs(float(w.piece_x[j] @ w.seg_y[k]) - side) < 1e-6 and 0 < at < w.seg_len[k]
+                and np.linalg.norm(rel - at * w.seg_x[k]) < 1e-6):
+            hw = w.half_width * float(w.piece_scale[j])
+            out.append((at - hw, at + hw))
+    return sorted(out)
+
+
 def wall_panels(rw: RouteWorld) -> list[str]:
     """The route's walls as thin visual boxes: a 16-sided tube per tunnel segment; walls,
     floor and ceiling (or an arched roof) per corridor segment, mitred at the corners, with
@@ -235,7 +328,11 @@ def wall_panels(rw: RouteWorld) -> list[str]:
     w = rw.walls
     wp, turn = w.waypoints, _turns(w.waypoints)
     out: list[str] = []
-    for k in range(len(w.seg_len)):
+    _branch_panels(w, out)
+    drawn = [k for k in range(len(w.seg_len) if rw.open_from is None else rw.open_from)
+             if not _retraced(wp, k)]
+    for k in drawn:
+        last = k == len(w.seg_len) - 1 or _retraced(wp, k + 1)  # the corridor ends here
         x, y = w.seg_x[k], w.seg_y[k]
         z = np.cross(x, y)
         frame = np.stack([x, y, z], axis=1)
@@ -255,24 +352,28 @@ def wall_panels(rw: RouteWorld) -> list[str]:
             continue
         hw, hh = w.half_width * scale, w.half_height * scale
         # Mitre: at a left turn the left (inner) wall stops short and the right runs on.
-        t0, t1 = turn[k], turn[k + 1]
+        t0, t1 = turn[k], 0.0 if last else turn[k + 1]
         m0, m1 = hw * math.tan(0.5 * t0), hw * math.tan(0.5 * t1)
         ends = {1: (m0, m1), -1: (-m0, -m1)}
         if k == 0:
             ends = {s: (-hw, e[1]) for s, e in ends.items()}
-        if k == len(w.seg_len) - 1:
+        if last:
             ends = {s: (e[0], -hw) for s, e in ends.items()}
         # Arched: the walls stand from the floor (-hh) to the springline (hh - hw).
         wall_h = 2 * hh if rw.kind == "corridor" else 2 * hh - hw
         wall_zc = 0.0 if rw.kind == "corridor" else -0.5 * hw
         for side in (1, -1):
             a0, a1 = ends[side]  # extension before the start (-a0) and past the end (-a1)
-            start, stop = a0, length - a1
-            c = wp[k] + 0.5 * (start + stop) * x + side * (hw + 0.5 * PANEL_M) * y + wall_zc * z
-            out.append(_panel(len(out), c, frame, (stop - start, PANEL_M, wall_h),
-                              "0.55 0.55 0.5"))
+            cuts = _openings(w, k, side)
+            starts = [a0, *(b for _, b in cuts)]
+            stops = [*(a for a, _ in cuts), length - a1]
+            for start, stop in zip(starts, stops, strict=True):
+                c = (wp[k] + 0.5 * (start + stop) * x + side * (hw + 0.5 * PANEL_M) * y
+                     + wall_zc * z)
+                out.append(_panel(len(out), c, frame, (stop - start, PANEL_M, wall_h),
+                                  "0.55 0.55 0.5"))
         e0 = hw if k == 0 else hw * abs(math.tan(0.5 * t0))
-        e1 = hw if k == len(w.seg_len) - 1 else hw * abs(math.tan(0.5 * t1))
+        e1 = hw if last else hw * abs(math.tan(0.5 * t1))
         span = length + e0 + e1
         c = wp[k] + (0.5 * (length + e1 - e0)) * x
         out.append(_panel(len(out), c - (hh + 0.5 * PANEL_M) * z, frame,
@@ -290,7 +391,7 @@ def wall_panels(rw: RouteWorld) -> list[str]:
                 rot = np.stack([x, np.cross(radial, x), radial], axis=1)
                 out.append(_panel(len(out), c + c0 * z + (hw + 0.5 * PANEL_M) * radial, rot,
                                   (span, chord, PANEL_M), "0.5 0.48 0.44"))
-        for end, at in ((k == 0, -hw), (k == len(w.seg_len) - 1, length + hw)):
+        for end, at in ((k == 0, -hw), (last, length + hw)):
             if end:
                 out.append(_panel(len(out), wp[k] + at * x, frame,
                                   (PANEL_M, 2 * hw, 2 * hh), "0.55 0.55 0.5"))

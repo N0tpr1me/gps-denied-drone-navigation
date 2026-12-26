@@ -11,9 +11,11 @@ PX4 turns into a ``sensor_gps`` instance (``MAV_USEHILGPS`` 1). Gazebo's own rec
 to report no fix (``SIM_GPS_USED`` 0, ``gps_on.params``), so this is the only GPS PX4 has.
 
 ``GpsSource`` is the receiver: its rate, its nominal fix (``rtk_fixed``, ``rtk_float`` or
-``fix3d``, which set the accuracy it reports and its noise), the noise draw, and whether
-EKF2 fuses it (``fused``; false leaves it in the log only, as the truth an outdoor flight
-is scored on: ``rtk_truth_*`` profiles, ``eval/rtk_truth.py``). The faults,
+``fix3d``, which set the accuracy it reports and its noise), the noise draw, where it sees the
+sky (``sky_from_x_m``: nothing is sent while the drone is short of that x, as in a tunnel that
+opens there; the route worlds fly out along x), and whether EKF2 fuses it (``fused``; false
+leaves it in the log only, as the truth an outdoor flight is scored on: ``rtk_truth_*``
+profiles, ``eval/rtk_truth.py``). The faults,
 timed from the bridge's fault anchor like the field faults:
 
 ``gps_float``
@@ -112,6 +114,7 @@ class GpsSource:
     # gps_logged.params over the PX4 set instead of gps_on.params). That is RTK as the truth
     # an outdoor flight is scored on (eval/rtk_truth.py), with Gazebo's truth to check it.
     fused: bool = True
+    sky_from_x_m: float | None = None  # ENU x where the sky opens; None: everywhere
 
     def __post_init__(self) -> None:
         if not self.rate_hz > 0:
@@ -124,14 +127,15 @@ class GpsSource:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> GpsSource:
         d = dict(d)
-        unknown = set(d) - {"rate_hz", "fix", "noise_m", "fused"}
+        unknown = set(d) - {"rate_hz", "fix", "noise_m", "fused", "sky_from_x_m"}
         if unknown:
             raise ValueError(f"unknown gps keys: {sorted(unknown)}")
         return cls(**d)
 
     def to_dict(self) -> dict[str, Any]:
         return {"rate_hz": self.rate_hz, "fix": self.fix, "noise_m": self.noise_m,
-                "fused": self.fused}
+                "fused": self.fused,
+                **({} if self.sky_from_x_m is None else {"sky_from_x_m": self.sky_from_x_m})}
 
 
 @dataclass(frozen=True)
@@ -190,6 +194,8 @@ class GpsInjector:
         if fix != self.source.fix:  # a float fault brings its own noise
             noise = fix_noise
         draw = self.rng.standard_normal(3) * np.array([noise, noise, 2.0 * noise])
+        if self.source.sky_from_x_m is not None and truth_pos[0] < self.source.sky_from_x_m:
+            silent = True
         if silent:
             return NO_GPS
         pos = np.asarray(truth_pos, dtype=np.float64) + offset + draw

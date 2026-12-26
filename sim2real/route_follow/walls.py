@@ -8,15 +8,21 @@ bound on the distance to the nearest wall, positive in free air), the same centr
 distance and the same target speed plan. ``tests/test_walls.py`` pins it to the torch
 version on random routes of every world, so a Gazebo flight is judged against exactly the
 walls a mock episode is.
+
+``envs.route_follow`` imports torch, so nothing of it is imported here at the top: the policy's
+flight script (``policy_flight.py``) uses this class inside the SITL image, on a route the host
+wrote to a file.
 """
 
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from envs.route_follow.routes import Routes, segment_times
+if TYPE_CHECKING:
+    from envs.route_follow.routes import Routes
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -29,9 +35,13 @@ def left_of(x: np.ndarray) -> np.ndarray:
 
 
 class RouteWalls:
-    """Route ``index`` of a :class:`Routes`, as NumPy arrays (module docstring)."""
+    """Route ``index`` of a :class:`Routes`, as NumPy arrays (module docstring).
 
-    def __init__(self, routes: Routes, index: int = 0):
+    ``open_from`` (Gazebo only, not in the mock): the route leaves the tunnel at that waypoint.
+    The tunnel ends there in a flat rock face, and past the face is open air over the ground
+    (z = 0)."""
+
+    def __init__(self, routes: Routes, index: int = 0, open_from: int | None = None):
         i = int(index)
         wp = np.asarray(routes.waypoints[i], dtype=float)
         d = np.diff(wp, axis=0)
@@ -59,6 +69,16 @@ class RouteWalls:
         self.piece_len = np.concatenate([self.seg_len, routes.branch_len[i][on]])
         self.piece_scale = np.concatenate([routes.seg_scale[i], routes.branch_scale[i][on]])
         self.num_branches = int(on.sum())
+        self.open_from = None if open_from is None else int(open_from)
+        if self.open_from is not None:
+            k = self.open_from
+            if not 0 < k < len(self.seg_len):
+                raise ValueError("open_from must be a waypoint between the first and the last")
+            keep = np.r_[np.ones(k, bool), np.zeros(len(self.seg_len) - k, bool),
+                         np.ones(self.num_branches, bool)]
+            for name in ("start", "x", "y", "z", "len", "scale"):
+                setattr(self, f"piece_{name}", getattr(self, f"piece_{name}")[keep])
+            self.exit, self.exit_x = wp[k], self.seg_x[k - 1]
 
     @property
     def length(self) -> float:
@@ -70,6 +90,8 @@ class RouteWalls:
         return float(self.segment_durations().sum())
 
     def segment_durations(self) -> np.ndarray:
+        from envs.route_follow.routes import segment_times
+
         return segment_times(self.seg_len[None], self.corner_speed[None],
                              np.array([self.speed]), np.array([self.accel]))[0]
 
@@ -100,7 +122,11 @@ class RouteWalls:
             else:
                 walls = np.minimum(hw - np.abs(b), hh - np.abs(c))
             per_piece = np.minimum(ends, walls)
-        return per_piece.max(axis=-1)
+        clear = per_piece.max(axis=-1)
+        if self.open_from is not None:
+            outside = np.minimum(((p - self.exit) * self.exit_x).sum(-1), p[..., 2])
+            clear = np.maximum(clear, outside)
+        return clear
 
     def trace(self, origin: np.ndarray, dirs: np.ndarray, max_m: float, iters: int = 40,
               tol_m: float = 1e-3) -> np.ndarray:
@@ -141,9 +167,18 @@ class RouteWalls:
         k = np.clip(np.searchsorted(self.cum[1:-1], s, side="right"), 0, len(self.seg_len) - 1)
         return self.waypoints[k] + (s - self.cum[k])[..., None] * self.seg_x[k]
 
+    def segment_x_at(self, s: np.ndarray) -> np.ndarray:
+        """Direction of the segment that arc length ``s`` (...,) lies on, (..., 3)."""
+        s = np.maximum(np.asarray(s, dtype=float), 0.0)
+        return self.seg_x[np.searchsorted(self.cum[1:-1], s, side="right")]
+
     def target_s(self, t: np.ndarray) -> np.ndarray:
-        """The target's arc length at time ``t`` (...,) since the route started: from rest,
-        through each corner at its corner speed, to rest on the last waypoint
+        """The target's arc length at time ``t`` (...,) since the route started."""
+        return self.target(t)[0]
+
+    def target(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The target's arc length and speed at time ``t`` (...,) since the route started: from
+        rest, through each corner at its corner speed, to rest on the last waypoint
         (``RouteGeometry.target``, same formula)."""
         t = np.asarray(t, dtype=float)
         u0, u1 = self.corner_speed[:-1], self.corner_speed[1:]
@@ -162,5 +197,8 @@ class RouteWalls:
             tau < t1[k], u0[k] * tau + 0.5 * a * tau * tau,
             np.where(tau < t1[k] + tc[k], d1[k] + vp[k] * (tau - t1[k]),
                      length[k] - (u1[k] * back + 0.5 * a * back * back)))
+        speed = np.where(tau < t1[k], u0[k] + a * tau,
+                         np.where(tau < t1[k] + tc[k], vp[k], u1[k] + a * back))
         s = np.minimum(self.cum[:-1][k] + np.maximum(s_local, 0.0), self.length)
-        return np.where(t >= tcum[-1], self.length, s)
+        done = t >= tcum[-1]
+        return np.where(done, self.length, s), np.where(done, 0.0, speed)

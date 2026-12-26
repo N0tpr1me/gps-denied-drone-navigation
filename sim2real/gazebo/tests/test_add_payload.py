@@ -45,6 +45,12 @@ def test_payload_is_a_fixed_link_under_base_link_with_box_inertia():
     assert out.index("MulticopterMotorModel") < out.index("structure_hold_payload")
 
 
+def test_payload_can_hang_to_the_right():
+    model = ET.fromstring(add_payload.add_payload(X500, 0.516, 0.05, 0.10).split("?>", 1)[1])
+    pose = model.find("model/link[@name='structure_hold_payload']/pose").text
+    assert [float(v) for v in pose.split()] == [0, -0.10, -0.05, 0, 0, 0]
+
+
 def test_payload_refuses_twice_and_bad_values(tmp_path):
     once = add_payload.add_payload(X500, 0.5, 0.05)
     with pytest.raises(ValueError):
