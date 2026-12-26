@@ -190,8 +190,8 @@ Nothing that these flights can see. The fixed module on the flights that had bee
 | 60 s hold, calm, p95 | 0.181 m | 0.176 m | 0.33 m |
 | 60 s hold, 4 m/s | 0.180 m | 0.187 m | 0.33 m |
 | 60 s hold, 8 m/s | 0.186 m | 0.187 m | 0.33 m |
-| 5 m pass, calm, error in the distance to the wall, p95 | @@PC@@ |
-| 5 m pass, 4 m/s | @@P4@@ |
-| 5 m pass, 8 m/s | @@P8@@ |
+| 5 m pass, calm, error in the distance to the wall, p95 | 0.098 m | 0.096 m | not flown |
+| 5 m pass, 4 m/s | 0.080 m | 0.074 m | 0.53 m |
+| 5 m pass, 8 m/s | 0.071 m | 0.065 m | 0.35 m |
 | Beam through glass part of the time, 4 m/s, p95 | 0.177 m | 0.194 m | not flown |
 | 10-minute hold, 4 m/s, p95 | @@LONG@@ |
