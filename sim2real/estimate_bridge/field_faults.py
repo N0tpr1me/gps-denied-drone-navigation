@@ -47,6 +47,13 @@ seed meets the same failure at the same moment:
     the position error is held, as for ``drift``. ``max_speed_mps`` (0: none) caps the
     velocity error, for a VIO that runs off at a steady speed: Basalt started in drifting
     dust ran at up to 2.8 m/s on the floor before take-off (``field_runaway_prearm``).
+``replay``
+    A real VIO's error, recorded: ``track`` names one flight in ``vio_tracks/`` (Basalt on the
+    rendered dust flights, ``eval/vio_render/tracks.py``, docs/vio-render.md "Flown in
+    Gazebo"), with ``{seed}`` in it filled from the profile's seed. From ``at_s`` its position
+    and velocity error are added sample by sample; past its end the last position error is
+    held. The profile switches the made-up noise, walk and faults off, so this is the whole
+    error but for the delay.
 
 Faults apply only once the bridge's anchor is set (``start``: from the first sample) and are
 timed from it, so they do not depend on how long PX4 took to take off. The corruptor runs
@@ -56,17 +63,35 @@ and ``verify_trace`` replays it exactly because the profile carries the faults.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 FIELD_FAULT_KINDS = ("reset_origin", "restart", "silence", "freeze", "drift", "degrade",
-                     "runaway")
+                     "runaway", "replay")
+TRACK_DIR = Path(__file__).resolve().parent / "vio_tracks"
 _NEEDS_DURATION = ("restart", "silence", "freeze", "drift", "degrade", "runaway")
 _DEGRADE_KEYS = ("ramp_s", "noise_m", "vel_noise_mps", "walk_mps", "loss_hz", "loss_s",
                  "range_noise_m", "range_loss_frac", "range_short_frac")
 _ESTIMATE_STREAM, _RANGE_STREAM = 0xD0, 0xD1  # degrade draws: separate streams per seed
+
+
+@functools.lru_cache(maxsize=8)
+def load_track(name: str) -> tuple[np.ndarray, np.ndarray]:
+    """A recorded VIO error (``replay``): seconds from its start (N,) and the ENU error, (N, 6)
+    position (m) then velocity (m/s). ``name`` is ``<file>/<flight>`` in ``vio_tracks/``."""
+    file, _, flight = name.partition("/")
+    path = TRACK_DIR / f"{file}.npz"
+    if not path.is_file():
+        raise ValueError(f"no recorded VIO track file {path.name} in {TRACK_DIR}")
+    with np.load(path) as data:
+        if flight not in data:
+            raise ValueError(f"{path.name} has no flight {flight!r}: {sorted(data)}")
+        table = data[flight].astype(np.float64)
+    return table[:, 0], table[:, 1:7]
 
 
 @dataclass(frozen=True)
@@ -90,6 +115,7 @@ class FieldFault:
     range_noise_m: float = 0.0  # rangefinder white noise
     range_loss_frac: float = 0.0  # share of rangefinder readings with no return
     range_short_frac: float = 0.0  # share of readings that return short, off the particles
+    track: str = ""  # replay: the recorded flight, "<file>/<flight>", {seed} filled in
 
     def __post_init__(self) -> None:
         if self.kind not in FIELD_FAULT_KINDS:
@@ -107,6 +133,8 @@ class FieldFault:
             raise ValueError("runaway needs accel_mps2 > 0")
         if self.kind != "runaway" and (self.accel_mps2 or self.max_speed_mps):
             raise ValueError("accel_mps2 and max_speed_mps apply to runaway only")
+        if (self.kind == "replay") != bool(self.track):
+            raise ValueError("replay needs a track, and only replay takes one")
         if not self.max_speed_mps >= 0:
             raise ValueError("max_speed_mps must be >= 0")
         if len(self.direction) != 3 or not np.linalg.norm(self.direction) > 0:
@@ -153,7 +181,7 @@ class FieldFault:
     def from_dict(cls, d: dict[str, Any]) -> FieldFault:
         d = dict(d)
         known = {"kind", "at_s", "duration_s", "rate_mps", "accel_mps2", "max_speed_mps",
-                 "direction", "axes", "signal", *_DEGRADE_KEYS}
+                 "direction", "axes", "signal", "track", *_DEGRADE_KEYS}
         unknown = set(d) - known
         if unknown:
             raise ValueError(f"unknown field fault keys: {sorted(unknown)}")
@@ -171,6 +199,8 @@ class FieldFault:
             d["accel_mps2"] = self.accel_mps2
             if self.max_speed_mps:  # old profiles stay as they were
                 d["max_speed_mps"] = self.max_speed_mps
+        if self.kind == "replay":
+            d["track"] = self.track
         return d
 
 
@@ -188,6 +218,8 @@ class FieldFaultInjector:
         self._walk = [np.zeros(3) for _ in self.faults]
         self._loss_until = [-np.inf] * len(self.faults)
         self._last_t: float | None = None
+        self._tracks = [load_track(f.track.format(seed=int(seed))) if f.kind == "replay"
+                        else None for f in self.faults]
         self._rng = np.random.default_rng([int(seed), _ESTIMATE_STREAM])
         self._range_rng = np.random.default_rng([int(seed), _RANGE_STREAM])
 
@@ -233,6 +265,12 @@ class FieldFaultInjector:
                 pos = pos + d * (0.5 * f.accel_mps2 * ramp * ramp + speed * (tau - ramp))
                 if f.active(t_rel):
                     vel = vel + d * speed
+            if f.kind == "replay" and t_rel >= f.at_s:
+                track_t, err = self._tracks[i]
+                tau = t_rel - f.at_s
+                pos = pos + [np.interp(tau, track_t, err[:, k]) for k in range(3)]
+                if tau <= track_t[-1]:
+                    vel = vel + [np.interp(tau, track_t, err[:, k]) for k in range(3, 6)]
             if f.kind == "degrade":
                 sev = f.severity(t_rel)
                 if sev > 0:

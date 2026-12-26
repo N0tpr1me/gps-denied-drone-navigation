@@ -48,13 +48,17 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | Between two bridges, 7 m/s with strong up and down gusts | **0.18 m**, 0 crashes | 0.35 m | `docs/wind-by-place.md` |
 | 5 m pass into a 12 m/s jet at a corner or in a gap, error in the distance to the wall | **0.15 to 0.16 m** | 0.42 m | `docs/wind-by-place.md` |
 | A chipped propeller, a weak motor, or a load hung to one side, 8 m/s wind | **0.19 to 0.20 m**, as on a healthy drone, 0 crashes in 32 | 0.33 to 0.34 m | `docs/damaged-prop.md` |
+| Errors of a real camera program (Basalt) recorded in clear air, dust and the dark, played back in flight | touched the wall in **0 of 32** flights, one flew off | 2 of 32, three flew off | `docs/vio-render.md` |
 | Beam going through glass (v24 only) | **0.18 to 0.19 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
 | 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
 
 Known limits, all simulation too: when the position estimate is gone, or runs away in heavy dust,
 the rangefinder keeps the drone off the wall but nothing measures how it moves along the wall. It
 slid up to 1.4 m after the camera froze or cut out (3.6 m in dust) and 24 to 41 m in 25 s after a runaway,
-so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). And PX4's own Return on radio loss or low battery climbs into whatever is
+so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). In dust, short
+rangefinder readings walk the hold point 0.1 to 0.6 m further out, and a camera that runs away very
+fast can beat the runaway check: one of five recorded ones took the drone with it. All five had already
+run off before take-off, where the arming check stops them (`docs/vio-render.md`). And PX4's own Return on radio loss or low battery climbs into whatever is
 overhead, with or without our module, when home is more than about 2 m away, so set it to land
 in place (`docs/failsafes-near-a-wall.md`).
 

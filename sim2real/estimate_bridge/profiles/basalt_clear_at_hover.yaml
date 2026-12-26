@@ -1,0 +1,16 @@
+# A real VIO's error, recorded and replayed (docs/vio-render.md, "Flown in Gazebo"): Basalt on a
+# rendered hold in clear air: Basalt at its best on this drone, the yardstick for the other three.
+# One recording per seed (vio_tracks/basalt_dust.npz). The made-up noise, walk, jumps and
+# dropouts are off; the delay and the EKF2 fusion stay.
+# This copy is for the stock PX4 runner (keyed to the hover height); the _at_engage twin
+# differs only in its anchor.
+name: basalt_clear_at_hover
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null   # the stock runner fills it from the scenario
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {pos_noise_std_m: 0.0, vel_noise_std_mps: 0.0, bias_walk_std_m_per_sqrt_s: 0.0,
+           jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: replay, at_s: 0.0, track: "basalt_dust/clear_s{seed}"}

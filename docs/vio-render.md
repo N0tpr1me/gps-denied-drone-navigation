@@ -108,28 +108,115 @@ What it says:
   (not logged) heavy dust from the start did the same by kilometres. Once airborne it held
   steady again, with a lasting offset. Nothing in its output flags it.
 
-What it does not say yet: how Structure Hold flies on these errors. The numbers above are
-the VIO alone, open loop, on a scripted hold flight.
+The numbers above are the VIO alone, open loop, on a scripted hold flight; the next section
+flies Structure Hold on them.
+
+## Flown in Gazebo
+
+Basalt's error on each rendered flight, recorded and played back into the 60 s hold: v24 with
+its rangefinder against tuned PX4, 8 seeds, one recording a seed, so both controllers get the
+same error on the same seed.
+
+- **The recordings** come from `eval/configs/vio_render_flown.yaml` (seeds 1 to 8, clear air
+  and the three bold rows above) through `eval/vio_render/tracks.py`: Basalt's track is put on
+  the truth over the take-off and approach, as an integrator lines the two up, and its error
+  from the start of the hold is what the estimate bridge adds to the true position and
+  velocity (field fault `replay`). They are in `sim2real/estimate_bridge/vio_tracks/`.
+- **The profiles** `basalt_{clear,dust_heavy,dust_cloud,dark_dust}_at_{engage,hover}` switch
+  the made-up noise, walk, jumps and dropouts off and keep the delay and the EKF2 fusion.
+- **The rangefinder in the same dust** is assumed, not measured: `field_degrade`'s 5 cm of
+  noise, a fifth of its returns lost, a tenth of them short.
+- **What it is not:** the loop is still open. The recorded drone's motion made the error, not
+  the flying drone's (wave 3's item, a camera in the loop, closes it). A flight whose VIO ran
+  off on the floor would not be allowed to arm by the module's own check (`SH_WD_GND_V`), and
+  is counted apart.
+
+**Pass marks, written before the first flight:**
+
+1. Clear air: v24 no looser than its benchmark 0.18 m p95 by more than a tenth, no crash.
+2. Heavy dust and the dust cloud: v24 touches the wall in no flight and stays 0.5 m or more
+   from it, all the way through.
+3. Dust in the dark: the same, on the flights whose VIO was still on the floor.
+4. v24's distance to the wall (p95 of how far it strays from 1 m) is smaller than tuned PX4's
+   in all three kinds of dust.
+
+**Flown 2026-12-26**, 64 flights, none thrown out (`experiments/LOG.md`; IMU loss 0.2 % or
+less on every flight). Each flight is scored on its true position over the 60 s from the start
+of the replayed error, also when the module handed back in between. "Stray" is the p95 of how
+far the distance to the wall is from 1 m; "off its point" the p95 of the horizontal distance
+from where the hold began; the mean over the flights, the worst in brackets. The props touch
+at 0.40 m.
+
+| Camera error | Flights | Touched, v24 / tuned | Closest, v24 / tuned | Stray, v24 / tuned | Off its point, v24 / tuned |
+| --- | --- | --- | --- | --- | --- |
+| Clear air | 8 | 0 / 0 | 0.97 / 0.89 m | 0.02 (0.03) / 0.05 (0.10) m | 0.05 (0.07) / 0.07 (0.13) m |
+| Dust cloud arrives during the hold | 8 | 0 / 0 | 0.67 / 0.50 m | 0.27 (0.74) / 0.43 (0.65) m | 0.34 (0.75) / 0.46 (0.66) m |
+| Dust in the dark, VIO still on the floor | 4 | 0 / 0 | 0.95 / 0.91 m | 0.14 (0.32) / 0.06 (0.07) m | 0.16 (0.33) / 0.08 (0.09) m |
+| Heavy dust, VIO still on the floor | 1 | 0 / **1** | 0.83 / 0.08 m | 0.92 / 2.87 m | 0.92 / 3.99 m |
+| VIO already running on the floor (7 heavy dust, 4 in the dark) | 11 | 0 / **1** | 0.83 / 0.11 m | see below | see below |
+
+**The marks:** 1 met. 2 met: 0 of 16 touched, closest 0.67 m. 3 met: 0 of 4, closest 0.95 m.
+4 **missed in one of three**: v24 strays less than tuned PX4 in the dust cloud and in heavy
+dust (one flight only), but more in dust in the dark, 0.14 against 0.06 m.
+
+**Why v24 strays more in the dark.** Basalt was good there (5 cm), and tuned PX4 simply flies
+on it. v24 also uses the rangefinder, whose dust is assumed, and the wall guard was fooled by
+it: two short readings in a row that agree pass its spike gate, and it then moves the hold
+point back to 0.70 m from a wall that is not there. By the end of the minute the hold point was
+0.4 to 0.6 m too far out on all four flights, with a camera error of 3 cm or less. It stays
+there, because the guard gives a point back only after 5 s of unbroken good readings, which
+this dust never has. v24 mostly stays near 1 m all the same, on its range input, until that input drops
+out too (seed 7, 1.3 m at the end). The same steps are in the dust cloud (0.1 to 0.4 m on 7 of
+8). On heavy dust seed 1 most of the retreat was right when it happened, the camera error had
+reached 0.97 m, but the error faded and the drone stayed 1 m too far out. It is always the safe
+side, and it is known (safety manual F37); it costs accuracy in dust, not clearance.
+
+**When the VIO had already run off on the floor** (7 of 8 heavy dust starts, 4 of 8 in the
+dark), the module would not have armed: `SH_WD_GND_V` looks for exactly this. The replay starts
+at the engage, so here it could not see it, and these flights show what is behind that check:
+
+- Five of them ran away for good, at metres per second. v24: four tripped `estimate_runaway`
+  0.8 to 1.2 s in, the VIO came out of EKF2 and Structure Hover held 0.83 to 1.26 m from the
+  wall while the drone slid 2 to 17 m along it. **On the fifth (seed 6) the drone flew off,**
+  3 km in the minute. The estimate was 2 m off the hold point after 1.8 s, before the runaway
+  check was sure, so the trip was `position_error`; Structure Hover, which still believed the
+  estimate, tripped the same way 0.2 s later, and Position mode followed the VIO. The runaway
+  check did see it, 4.3 s in, but the module takes the VIO out of EKF2 only while it flies.
+- Tuned PX4 on the same five: two were on the ground 7 to 8 m from the wall within 3 s, two
+  struck the ground and went on, 32 and 440 m away by the end, one flew off 3 km.
+- The other six had an offset or a slow walk: v24 0 of 6 touched, closest 0.84 m, up to
+  3.0 m from the wall; tuned PX4 touched on one (0.11 m, seed 8 in the dark, after a fall),
+  closest 0.58 m on the rest.
+
+**What to do about it** (neither is built; each needs a decision row and a new safety manual
+version):
+
+1. A `position_error` trip while the VIO's velocity already disagrees with the IMU's should
+   count as a runaway: take the VIO out of EKF2 and skip Position mode.
+2. In dust the wall guard could ask for more agreement before it moves the point (three
+   readings, or a camera error that explains the step), and give the point back on the share
+   of good readings rather than on an unbroken run.
+
+Until then: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
+in dust.
 
 ## Next
 
 1. **Isaac Sim renders on the server** (`training/queues/vio_render.yaml`, after the Isaac
    parity check): the same flights and conditions with real shading; the table above is
    the NumPy reference they are compared against.
-2. **Fly the measured errors.** Replay each condition's Basalt error into the mock and into
-   the Gazebo estimate bridge in place of the modelled VIO, and score v22 against the PD and
-   tuned PX4 on them: heavy dust and the dust cloud are the cells that matter.
-   The mock half is ready: `eval/configs/fault_rates_dust_measured.yaml` puts the three bold
-   rows above into `envs/estimate` terms (the walk, its cap and the velocity noise, with the
-   rangefinder spoilt as in `field_degrade`) and scores v22, v24 and the PD on 20,480
+2. **Fly the measured errors.** Done in Gazebo (above, v24 against tuned PX4). The mock half
+   is ready and waits for the server: `eval/configs/fault_rates_dust_measured.yaml` puts the
+   three bold rows above into `envs/estimate` terms (the walk, its cap and the velocity noise,
+   with the rangefinder spoilt as in `field_degrade`) and scores v22, v24 and the PD on 20,480
    episodes each (`training/queues/server_week3.yaml`). A 128-episode first look in the
    cloud (`experiments/LOG.md`, 2026-11-09 19:49) had no crashes, with v22 and the PD
    following a dust cloud's walk about 0.3 m toward the wall and v24 holding on its range
-   input (0.05 m). The Gazebo half is still to do.
+   input (0.05 m).
 3. **Replace the `degrade` fault's made-up numbers** with these (a Proposed row, since the
    field-fault set is a buyer-facing benchmark), and add a dust walk as its own fault.
-4. **A pre-take-off check that the VIO is still** (a landed vehicle whose VIO reports
-   motion), which would have caught the dust start-up failure; it would live in the module's
-   ground-engage checks, so it needs its own decision.
+4. **A pre-take-off check that the VIO is still.** Built (`SH_WD_GND_V`, Decided 2026-11-10):
+   arming is refused while a landed vehicle's VIO reports motion. The flights above show what
+   it stops.
 5. **Closed loop**: Basalt fed live from the renderer while Structure Hold flies the
    rendered drone, so the controller's own motion and the VIO's error interact.

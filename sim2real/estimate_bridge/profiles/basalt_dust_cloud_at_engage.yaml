@@ -1,0 +1,20 @@
+# A real VIO's error, recorded and replayed (docs/vio-render.md, "Flown in Gazebo"): Basalt on a
+# rendered hold in heavy dust (2,000 visible grains a cubic metre, 8 m haze) arriving
+# 21 s into the hold, over 5 s.
+# One recording per seed (vio_tracks/basalt_dust.npz). The made-up noise, walk, jumps and
+# dropouts are off; the delay and the EKF2 fusion stay.
+# The rangefinder sees the dust too: field_degrade's 5 cm of noise, a fifth of its returns lost
+# and a tenth short, assumed as there.
+# This copy is for the hold runner (keyed to the engage); the _at_hover twin differs only in
+# its anchor.
+name: basalt_dust_cloud_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {pos_noise_std_m: 0.0, vel_noise_std_mps: 0.0, bias_walk_std_m_per_sqrt_s: 0.0,
+           jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: replay, at_s: 0.0, track: "basalt_dust/dust_cloud_s{seed}"}
+  - {kind: degrade, at_s: 21.0, duration_s: 69.0, ramp_s: 5.0, range_noise_m: 0.05,
+     range_loss_frac: 0.2, range_short_frac: 0.1}
