@@ -222,14 +222,29 @@ None void. Marks 1, 2 and 4 are met: seed 6, which had followed the VIO for 3 km
   they show that the corrected hand-over breaks nothing. That it works is shown by the forced gap
   in PX4 SIH and the unit test (`docs/combined-faults.md`).
 
-**Still open: the retreat in dust.** The wall guard moves the hold point back on two short
-readings that agree, and in dust two short returns agree often enough (above). Replayed on these
-flights, asking for a third reading cuts the retreat in steady dust from 0.39 to 0.10 m, and
-changes nothing in clear air; a surface that really comes nearer is then answered one reading
-(0.05 s) later. On the two touches above it cuts the jump from 0.48 to 0.09 m and from 0.46 m to
-nothing (replayed, not flown). The two-reading gate is a Decided row (2026-11-02), so this waits for a decision.
+**The retreat in dust: a third reading.** The wall guard moved the hold point back on two short
+readings that agree, and in dust two short returns agree often enough (above). Zain chose on
+2026-12-26 that it waits for a third (`docs/decisions.md`, `WallGuard.hpp`): the policy's input and
+Structure Hover on the rangefinder still use the second. A surface that really comes nearer is
+answered one reading (0.05 s) later. Replayed on the flights above, before flying: the jump on the
+two touches goes from 0.48 to 0.09 m and from 0.46 m to nothing, the mean retreat over a hold from
+0.06 to 0.02 m in the dust cloud and from 0.39 to 0.04 m in the dark on the four starts without a
+runaway or a floor offset, and clear air is unchanged.
 
-Whatever is decided: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
+Pass marks for the flights with it, written before the first (v24 with its rangefinder, 4 m/s,
+8 seeds a batch, 64 flights; "before" is the same batch on the module without it):
+
+1. `field_dust_silence`, 16 flights: 0 touched (props touch at 0.40 m), every trip hands back to
+   Structure Hover.
+2. The Basalt dust cloud and dust in the dark: 0 touched, mean retreat of the hold point smaller
+   than before (0.06 and 0.48 m) and the wall distance no further off (0.27 and 0.42 m).
+3. Where the guard must act, one reading later: the 1.5 m GPS jump (`field_gps_jump`) and the
+   racking pass that starts in front of an empty slot (`rack_pass_from_gap`), 0 touched, closest
+   no more than 0.05 m nearer than before (0.91 and 0.89 m).
+4. Glass (`glass_at_engage`) and the healthy benchmark hold: 0 touched, p95 no more than a tenth
+   over before (0.157 and 0.178 m).
+
+In any case: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
 in dust.
 
 ## Next
