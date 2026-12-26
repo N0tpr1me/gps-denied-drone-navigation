@@ -884,6 +884,37 @@ int main()
 		CHECK(near(err, 0.f));
 	}
 
+	// Dust, readings of a Gazebo flight (docs/vio-render.md), the vehicle standing 1.0 m off: 0.69 m
+	// after 0.91 is short but inside the gate, so it is accepted. The wall behind it is then a step
+	// from it, and was taken for a new surface 0.4 m farther away: the vehicle went out to it. It is
+	// where the readings before had it, so nothing changed.
+	{
+		const float dust[][2] = {{4.33f, 1.05f}, {4.45f, 0.92f}, {4.57f, 0.43f}, {4.63f, 1.03f}, {4.69f, 0.91f},
+			{4.75f, 0.69f}, {4.81f, 0.95f}, {5.05f, 0.95f}, {5.16f, 1.11f}, {5.35f, 0.21f}, {5.52f, 1.03f}
+		};
+		RangeReference ref{};
+		ref.setSpikeGate(0.25f);
+		WallGuardOutput o{};
+		o.range_ok = true;
+		const auto see = [&](float at_s, float wall_m) {
+			o.wall_m = wall_m;
+			o.clearance_m = ref.valid() ? o.clearance_m : wall_m;
+			ref.update(o, NOW + static_cast<uint64_t>(at_s * 1e6f), 0.f, 0.f);
+		};
+		see(4.20f, 1.0f);
+
+		for (const auto &d : dust) {
+			see(d[0], d[1]);
+			CHECK(near(ref.surfaceOffset(), 0.f));
+		}
+
+		// A wall that really is somewhere else still is: 0.4 m farther, at its second reading.
+		see(5.58f, 1.42f);
+		CHECK(near(ref.surfaceOffset(), 0.f));
+		see(5.64f, 1.43f);
+		CHECK(near(ref.surfaceOffset(), 0.4f, 0.05f));
+	}
+
 	// The range hover in dust, without an estimate: the last reading before a dropout was a little
 	// short (0.57 m, inside the gate), the wall is at 0.9 m, and "longer after a gap" is not used, so
 	// the wall was refused until the hover gave up (docs/field-faults.md). The hover knows the distance

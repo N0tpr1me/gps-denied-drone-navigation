@@ -701,6 +701,37 @@ def test_range_surface_memory_follows_the_module():
     assert not old.range_input()[1].any()
 
 
+def test_a_slightly_short_return_does_not_make_the_wall_a_new_surface():
+    # Dust, readings of a Gazebo flight (test_wall_guard.cpp has the same): 0.69 m after 0.91
+    # passes the gate as motion, and the wall behind it is a step from that one. It is where
+    # the readings before had it, so it is not a new surface 0.4 m farther away.
+    rc = RangeSensor(present_prob=1.0, noise_std_m=0.0, noise_frac=0.0, rate_hz=100.0,
+                     latch_reference=True)
+    env = StructureHoldEnv(still_air(range=rc), num_envs=2, seed=5)
+    env.reset()
+    env.step(hover_action(env))
+    take = torch.ones(2, dtype=torch.bool)
+    wall = env.clearance()
+    start = env.estimate_pos.clone()
+    last = 4.2
+
+    def see(at_s: float, distance: float) -> float:
+        nonlocal last
+        env.estimate_pos, env.estimate_vel = start.clone(), torch.zeros_like(env.estimate_vel)
+        env.range_since += at_s - last
+        env._take_range(take, wall + distance - 1.0)
+        last = at_s
+        return float(env.range_off.abs().max())
+
+    see(4.26, 1.0)
+    dust = [(4.33, 1.05), (4.45, 0.92), (4.57, 0.43), (4.63, 1.03), (4.69, 0.91), (4.75, 0.69),
+            (4.81, 0.95), (5.05, 0.95), (5.16, 1.11), (5.35, 0.21), (5.52, 1.03)]
+    assert max(see(*d) for d in dust) < 1e-3
+    # a wall that really is somewhere else still is, at its second reading
+    assert see(5.58, 1.42) < 1e-3
+    assert abs(see(5.64, 1.43) - 0.4) < 0.05
+
+
 def test_range_input_is_dropped_over_an_uneven_front():
     # Racking (test_wall_guard.cpp's sequence, RangeReference::uneven): the third surface not
     # seen before within 10 s drops the input until the next engage.

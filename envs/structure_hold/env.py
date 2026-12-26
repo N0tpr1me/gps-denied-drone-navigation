@@ -645,6 +645,10 @@ class StructureHoldEnv:
         wall = reading * self._beam_cos()
         first = torch.isnan(self.range_accepted)  # nothing accepted yet this flight
         near = (wall - self.range_accepted).abs() <= gate
+        if self.cfg.range.surface_memory and self.cfg.range.uneven_check:
+            # A return a little short passes as motion; the wall behind it is a step from that
+            # one, not from the distance followed (RangeReference::step's ``followed``).
+            near = near | (~self.range_fresh & ((wall - self.range_track).abs() <= gate))
         agree = (wall - self.range_pending).abs() <= gate
         step = agree & ~near & ~first
         rc = self.cfg.range

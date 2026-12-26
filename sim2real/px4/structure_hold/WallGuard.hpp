@@ -504,8 +504,12 @@ public:
 private:
 	void step(float wall_m, uint64_t sample_us, float along_m, float speed_mps, float expected_m)
 	{
+		// A return a little short passes the gate as motion; the wall behind it is a step from that
+		// one, but not from the distance followed with the vehicle's speed, which it did not move.
+		const bool followed = !_fresh && std::fabs(wall_m - _track_m) <= _gate_m;
+
 		if (!(_gate_m > 0.f) || !_have_accepted || std::fabs(wall_m - _accepted_m) <= _gate_m
-		    || std::fabs(wall_m - expected_m) <= _gate_m) {
+		    || followed || std::fabs(wall_m - expected_m) <= _gate_m) {
 			const float track = slide(wall_m, sample_us, speed_mps);
 			accept(wall_m, sample_us, along_m);  // first, gate off, or inside the gate
 			_track_m = track;
