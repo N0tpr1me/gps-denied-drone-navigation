@@ -22,7 +22,10 @@ def test_it_reads_what_the_gazebo_bridge_reads():
     yaw = torch.linspace(-0.3, 0.3, n, dtype=env.dtype)
     state.quat[:] = 0.0
     state.quat[:, 0], state.quat[:, 3] = torch.cos(yaw / 2), torch.sin(yaw / 2)
-    state.pos[:, 1] = torch.linspace(-3.5, 3.5, n, dtype=env.dtype)[torch.randperm(n)]
+    # Within 3 m of its middle no beam passes the rack's end, where the bridge's stops and the
+    # mock's goes on.
+    order = torch.randperm(n, generator=torch.Generator().manual_seed(1))
+    state.pos[:, 1] = torch.linspace(-3.0, 3.0, n, dtype=env.dtype)[order]
     wall = tuple(env.wall_point.tolist())
     rf = Rangefinder(wall, (1.0, 0.0, 0.0), recesses=RACK_FACE)
     got = env._range_reading()
