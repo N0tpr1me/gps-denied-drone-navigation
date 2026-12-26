@@ -234,6 +234,34 @@ def load_topics(path: str | Path) -> tuple[Topics, int]:
     return topics, int(log.start_timestamp)
 
 
+def imu_lost(path: str | Path, skip_s: float = 30.0) -> float:
+    """Share of the IMU's time PX4 never got (NaN without a log). In Gazebo a machine with too
+    much to do drops IMU samples between the simulator and PX4, and EKF2 then misses real
+    motion: its height was seen to step 0.6 m in a second. The mean real-time factor does not
+    show it. ``skip_s`` leaves out the start, where samples are always lost."""
+    try:
+        from pyulog import ULog
+
+        data = ULog(str(path), message_name_filter_list=["sensor_combined"]).data_list
+    except (ImportError, OSError):
+        return math.nan
+    if not data:
+        return math.nan
+    return imu_lost_share(data[0].data["timestamp"], data[0].data["accelerometer_integral_dt"],
+                          skip_s)
+
+
+def imu_lost_share(timestamp_us: np.ndarray, integral_dt_us: np.ndarray,
+                   skip_s: float = 30.0) -> float:
+    """``imu_lost`` on arrays: the time the samples integrated over against the clock."""
+    t = np.asarray(timestamp_us, dtype=float) * 1e-6
+    keep = t > skip_s
+    if keep.sum() < 2:
+        return math.nan
+    t, dt = t[keep], np.asarray(integral_dt_us, dtype=float)[keep] * 1e-6
+    return float(max(0.0, 1.0 - dt[1:].sum() / (t[-1] - t[0])))
+
+
 def read_ulog(
     path: str | Path,
     hold_point: np.ndarray | None = None,

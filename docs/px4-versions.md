@@ -46,6 +46,13 @@ module builds on all three releases, its 39 parameters match on each, and the ac
 on each. `--wall` passes on v1.16.2 (closest 0.67 m in the guarded hover) and v1.18.0 (0.64 m); on
 v1.17.0 it misses the hover's limit, and so does the module from before the change (below).
 
+On 2026-12-26 it was done again with the module of `docs/combined-faults.md` (the range input's new
+rules, the range hover's changes, the `blind_close` trip). It builds on all three releases without a change
+to the source and the 39 parameters match on each. The acceptance flight and the one with range faults
+(`--range-faults`) pass on each. `--wall` passes on each as well, closest in the
+guarded hover 0.57 m on v1.16.2, 0.68 m on v1.17.0 and 0.70 m on v1.18.0: one flight each, and v1.17.0
+misses that limit more often than not (below), so the one pass there says little.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each

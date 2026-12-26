@@ -145,6 +145,13 @@ def offboard_window(topics, start_us: int, settle_s: float = PASS_SETTLE_S
     return (t0, t1) if t1 > t0 else None
 
 
+def second_surface(sc) -> Surface | None:
+    """The second surface to score against: None without one, or when it is only a wake."""
+    if sc.surface2_normal_toward is None or not sc.surface2_solid:
+        return None
+    return Surface(sc.surface2_point, sc.surface2_normal_toward)
+
+
 def score_pass_ulog(ulog: Path, sc, params, altitude: float
                     ) -> tuple[dict[str, Any], dict[str, Any]]:
     """As ``score_ulog`` for the stock pass flight: the Offboard stretch against PX4's own
@@ -168,8 +175,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
     # The reference moves because the pass tells it to; only the ground offset comes out.
     trace = gazebo_reference(logged, trace_topics, start_us2, window, fixed=False)
     surface = Surface(sc.wall_point, sc.wall_normal_toward)
-    surface2 = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-                if sc.surface2_normal_toward is not None else None)
+    surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
     metrics = compute_metrics(trace, surface, gusts, window, surface2=surface2)
@@ -210,8 +216,7 @@ def score_ulog(ulog: Path, sc, params, altitude: float) -> tuple[dict[str, Any],
     logged.meta["ulog"] = str(ulog)
     trace = gazebo_reference(logged, trace_topics, start_us2, window)
     surface = Surface(sc.wall_point, sc.wall_normal_toward)
-    surface2 = (Surface(sc.surface2_point, sc.surface2_normal_toward)
-                if sc.surface2_normal_toward is not None else None)
+    surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
     metrics = compute_metrics(trace, surface, gusts, window, surface2=surface2)
@@ -250,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--watch", action="store_true",
                     help="watch the flight live in a browser (needs run.sh build-watch)")
     ap.add_argument("--hover-s", type=float, help="override the scenario's hover time")
+    ap.add_argument("--follow-resets", action="store_true",
+                    help="a scenario with a pass: the Offboard path moves with EKF2's own "
+                         "position resets (pass_flight.py)")
     ap.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs")
     ap.add_argument("--container-name", default="px4-sitl-estimate")
     ap.add_argument("--cpuset", help="host CPUs for this flight's container, e.g. 0-3 "
@@ -285,13 +293,17 @@ def main(argv: list[str] | None = None) -> int:
     flies_pass = sc.surface_pass is not None
     if flies_pass:
         config["pass"] = dataclasses.asdict(sc.surface_pass)
+    pass_args = sc.surface_pass.flight_args() if flies_pass else None
+    if flies_pass and args.follow_resets:
+        pass_args.append("--follow-resets")
+        config["follow_resets"] = True
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
     cmd = docker_command(args.image, out, sc.spawn.px4_pose(), sc.hover.altitude, hover_s,
                          args.container_name,
                          {**to_environment(px4_params), **payload_environment(sc)},
                          watch=args.watch, cpuset=args.cpuset, world=sc.world,
-                         pass_args=sc.surface_pass.flight_args() if flies_pass else None)
+                         pass_args=pass_args)
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     if args.watch:

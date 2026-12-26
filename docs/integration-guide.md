@@ -163,6 +163,7 @@ switched in again on that flight. Checked every tick in this order:
 | 8 | `range_lost` | Structure Hover on the rangefinder alone lost its range for 0.5 s | Yes |
 | 9 | `estimate_frozen` | The VIO fix arrives on time but has not moved for `SH_WD_FRZ_T` | Yes |
 | 10 | `estimate_runaway` | The VIO's velocity changed more than the IMU's (EKF2's acceleration) over 3 s, by over `SH_WD_VIO_DV`, for 0.5 s: a VIO running away. Also trips Structure Hover unless it holds on the rangefinder (`SH_HB_RANGE` 1); the handback then treats the horizontal estimate as lost. Clears only when the VIO's ODOMETRY `reset_counter` changes (a VIO restart) or on disarm | Yes |
+| 11 | `blind_close` | No fresh fix for 1 s and the forward range shows the wall more than 0.1 m inside `SH_WALL_MIN` on three readings in a row, while Structure Hover can take over on the range (`SH_HB_RANGE` 1) | Yes |
 
 The handback order (decided rows in `docs/decisions.md`; `Handback.hpp`):
 
@@ -268,6 +269,7 @@ Inspector).
 | Critical | `Structure Hold: arming blocked, the VIO reports motion with the vehicle on the ground (SH_WD_GND_V)` | The pre-arm VIO check, disarmed only; repeated every 15 s while it lasts |
 | Warning | `Structure Hold: wall guard moved the hold point <s> m back, to <d> m from the wall` | The guard pushed the hold point |
 | Info | `Structure Hold: wall guard has room again, hold point going back <s> m toward the wall` | The guard gives it back (`SH_WALL_BACK`); the drone moves toward the wall and stops where it was |
+| Warning | `Structure Hold: uneven surface, distance no longer held on the rangefinder` | Three new surfaces in the beam within 10 s (racking): the policy drops its rangefinder input until the next engage and flies on the position estimate; the wall guard goes on |
 | Warning | `Structure Hold: keep-out moved the hold point <s> m, to <d> m from the nearest obstacle` | The keep-out pushed the hold point (first push of each engage) |
 | Warning | `Structure Hold: keep-out <d> m is on but no obstacle data is coming in` | At engage, with the keep-out on and no fresh `obstacle_distance` or side range |
 | Warning | `Structure Hold: pass stopped after <s> m: <reason>` | A surface pass ended early (`keep-out`, `wall guard cap` or `ground`); the hold point stays where it stopped |
@@ -276,7 +278,7 @@ Inspector).
 | Info | `Structure Hold: pass <l> m at <v> m/s` / `pass done` | A surface pass starts moving (`SH_PASS_LEN`, `SH_PASS_SPD`) and reaches its end |
 | Info | `Structure Hold: locked out until disarm` | After a latched trip |
 | Info | `Structure Hold: handing back to <mode>` | Each handback target in turn |
-| Info | `Structure Hover: position back, holding on the estimate` | `SH_HB_RANGE` 1 only |
+| Info | `Structure Hover: position back, holding on the estimate` | `SH_HB_RANGE` 1 only: the estimate has been fresh, with its speed toward the wall within 0.3 m/s of the rangefinder's, for 2 s |
 | Info | `Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL <a>)` | The VIO restarted or the vehicle disarmed after the cut |
 | Info | `Structure Hold: arming allowed again, the VIO is still or silent` | The pre-arm block lifted |
 

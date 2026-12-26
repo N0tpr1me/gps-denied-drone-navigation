@@ -1,0 +1,18 @@
+# In front of a warehouse rack (docs/racking.md): a 60 s hold with the rangefinder on the edge
+# between an empty slot and a box, so every few centimetres sideways change what it reads by
+# 1.2 m.
+name: rack_hold_edge
+world: racking
+seed: 1
+spawn: {x: -1.0, y: 0.45, z: 0.0, yaw_deg: 0.0}   # 1 m from the rack, nose toward it
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}   # the rack's front
+wind_heading_deg: -90.0  # along the aisle, to the drone's right: a door open at its end
+disturbance:
+  mean_speed: 2.0
+  num_gusts: 2
+  gust_start: [40.0, 65.0]   # both inside the 60 s hover
+  gust_duration: [1.0, 2.0]
+  gust_speed: [1.0, 2.0]
+  turb_sigma: 0.5
+  turb_tau: 1.0
+hover: {altitude: 2.5, hover_s: 60.0}

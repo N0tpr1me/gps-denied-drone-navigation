@@ -38,15 +38,20 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | Test | v24 | Tuned PX4 | Details |
 | --- | --- | --- | --- |
 | 60 s hold 1 m from a wall, calm to 8 m/s wind (the benchmark) | **0.18 m**, 0 crashes | 0.33 m | `docs/baseline.md` |
-| 10-minute hold, 4 m/s wind | **0.47 m**, never closer to the wall than 0.90 m | 0.52 m, came as close as 0.32 m | `docs/long-holds.md` |
+| 10-minute hold, 4 m/s wind | **0.38 m**, never closer to the wall than 0.89 m | 0.52 m, came as close as 0.32 m | `docs/long-holds.md` |
 | Nine estimate faults (VIO reset, restart, silence, freeze, drift, dust and fog, GPS jump, RTK float, GPS loss) | touched the wall in **0 of 72** flights | 18 of 72 | `docs/fault-rates.md` |
 | Under a bridge deck and beside a pier, 8 m/s wind | **0.19 m** | 0.33 to 0.34 m | `docs/bridge-holds.md` |
 | Wind of 10 to 14 m/s (outside the 8 m/s limit in the safety manual) | **0.20 to 0.28 m**, 0 crashes | 0.34 to 0.35 m | `docs/hold-datasheet.md` |
-| Beam going through glass (v24 only) | **0.18 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
-| 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 to 0.08 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
+| The same faults during a 5 m pass, and two faults at once (nine tests) | touched the wall in **0 of 72** flights | 22 of 72 | `docs/combined-faults.md` |
+| A whole inspection job: take off, three 5 m rows with stops for photos, land | landed **8 of 8**, no touch | landed 6 of 8, 2 hit the wall | `docs/whole-job.md` |
+| Warehouse racking, front of posts, beams and gaps | **0.21 m**, never too close in 24 flights | 0.33 m | `docs/racking.md` |
+| Beam going through glass (v24 only) | **0.18 to 0.19 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
+| 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
 
-Known limits, all simulation too: after a 1.5 m GPS jump v24 backs away from the wall and does
-not return by itself; and PX4's own Return on radio loss or low battery climbs into whatever is
+Known limits, all simulation too: when the position estimate is gone, or runs away in heavy dust,
+the rangefinder keeps the drone off the wall but nothing measures how it moves along the wall. It
+slid up to 1.4 m after the camera froze or cut out (3.6 m in dust) and 24 to 41 m in 25 s after a runaway,
+so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). And PX4's own Return on radio loss or low battery climbs into whatever is
 overhead, with or without our module, when home is more than about 2 m away, so set it to land
 in place (`docs/failsafes-near-a-wall.md`).
 
@@ -55,7 +60,7 @@ in place (`docs/failsafes-near-a-wall.md`).
 | Gate 1 (simulator) | **Passed** on the x500 through an EKF2-like estimator, normal and stress test sets, against a classical PD controller (`docs/gate1.md`). Customer interviews, the other half of Gate 1, are still open. |
 | Gate 2 (PX4 + Gazebo against tuned PX4) | v24 holds 44 to 45 % tighter and v22 39 to 41 % tighter than tuned PX4 on the benchmark, 0 crashes. Holds are scored like for like since 2026-11-10; numbers quoted before that used an older scoring (`docs/baseline.md`, "Scored like for like"). |
 | Gate 3 (real flight) | Not started: it needs a design partner's drone. What the partner loads and fills in is ready (`docs/partner-pack.md`). |
-| Safety manual | Version **1.17, signed by the owner on 2026-12-25** (`docs/safety-manual.md`). The signature covers the simulation results and a partner's supervised test flights. It is not a certification. |
+| Safety manual | Version 1.18 (`docs/safety-manual.md`) follows the module fixes of 2026-12-25 and is **not signed yet**; 1.17 was signed by the owner on 2026-12-25, for the module before those fixes. A signature covers the simulation results and a partner's supervised test flights. It is not a certification. |
 | Glass, water and wet faces | Allowed since 2026-12-12 for a v24 build with GPS off. While the beam goes through the glass or off the water, the wall guard protects nothing. Water spray stays out. |
 | PX4 versions | v1.17.0 is the benchmark. The module also builds and flies in simulation on v1.16.2 and v1.18.0, with no hold numbers claimed there (`docs/px4-versions.md`). |
 | Other drone sizes | In our training simulator, against a PD controller, the same policy holds a 300 g, a 3 kg and a 16 kg drone without a retrain, as long as the rotors answer quickly and there is thrust to spare (`docs/airframe-sizes.md`). |

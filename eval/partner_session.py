@@ -85,7 +85,8 @@ STATE_HANDBACK = 3  # structure_hold_status.state
 CONTROLLERS = ("tuned_px4", "structure_hold")
 TRIP_NAMES = {0: "none", 1: "test_fault", 2: "estimate_invalid", 3: "estimate_stale",
               4: "tilt", 5: "position_error", 6: "estimate_reset", 7: "landed", 8: "range_lost",
-              9: "estimate_frozen", 10: "estimate_runaway"}
+              9: "estimate_frozen", 10: "estimate_runaway",
+              11: "blind_close"}
 HOLD_S, SETTLE_S = 60.0, 2.0
 # RTK truth: a hold with a fixed solution for less of its time than RTK_MIN_COVERAGE is not
 # scored (its numbers would describe some other part of the hold); under the report's

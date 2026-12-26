@@ -348,6 +348,62 @@ static void testRunawayFix()
 	}
 }
 
+/** No fix and the wall too close (docs/combined-faults.md: the camera dies in dust). */
+void testBlindClose()
+{
+	using structure_hold::BlindClose;
+	const float standoff = 0.7f;
+	uint64_t t = 1000000;
+	BlindClose b;
+
+	// With a fix, or one that has only just gone, the distance is the wall guard's business.
+	for (int i = 0; i < 20; i++) {
+		CHECK(!b.update(0.02f, t += 50000, 0.35f, standoff));
+		CHECK(!b.update(0.9f, t += 50000, 0.35f, standoff));
+	}
+
+	// The drift of 2026-12-25: the fix silent, the wall coming closer reading by reading. The
+	// trip comes on the third reading inside 0.60 m, not at PX4's own 4.5 s.
+	const float wall[] = {0.80f, 0.70f, 0.60f, 0.58f, 0.57f, 0.55f};
+	int tripped_at = -1;
+
+	for (int i = 0; i < 6; i++) {
+		t += 50000;
+
+		for (int tick = 0; tick < 5; tick++) {  // the same reading on several control ticks counts once
+			if (b.update(2.f + 0.05f * i, t, wall[i], standoff) && tripped_at < 0) { tripped_at = i; }
+		}
+	}
+
+	CHECK(tripped_at == 5);
+	b.reset();
+
+	// Two short readings off dust between good ones, and ticks without a usable one: no trip.
+	const float dusty[] = {0.95f, 0.45f, NAN, 0.40f, 0.95f, 0.30f, NAN, NAN, 0.52f, 0.96f};
+
+	for (int round = 0; round < 10; round++) {
+		for (float w : dusty) { CHECK(!b.update(3.f, t += 50000, w, standoff)); }
+	}
+
+	// A gust that takes the drone a few centimetres inside the standoff is not this, and with
+	// the guard off (SH_WALL_MIN 0) there is no standoff to be inside of.
+	for (int i = 0; i < 20; i++) {
+		CHECK(!b.update(3.f, t += 50000, 0.63f, standoff));
+	}
+
+	for (int i = 0; i < 20; i++) {
+		CHECK(!b.update(3.f, t += 50000, 0.2f, 0.f));
+	}
+
+	// The watchdog names it, after the estimate's own reasons.
+	const Watchdog wd;
+	WatchdogInputs in = healthy();
+	in.blind_close = true;
+	CHECK(wd.check(in) == Trip::BlindClose);
+	in.xy_valid = false;
+	CHECK(wd.check(in) == Trip::EstimateInvalid);
+}
+
 int main()
 {
 	WatchdogLimits limits{};
@@ -539,6 +595,7 @@ int main()
 
 	testRunawayFix();
 	testStillFix();
+	testBlindClose();
 
 	// Names are stable (they end up in logs and the status topic).
 	CHECK(std::string_view(Watchdog::name(Trip::None)) == "none");
@@ -553,6 +610,8 @@ int main()
 	CHECK(static_cast<int>(Trip::EstimateFrozen) == 9);  // structure_hold_status TRIP_ESTIMATE_FROZEN
 	CHECK(std::string_view(Watchdog::name(Trip::EstimateRunaway)) == "estimate_runaway");
 	CHECK(static_cast<int>(Trip::EstimateRunaway) == 10);  // structure_hold_status TRIP_ESTIMATE_RUNAWAY
+	CHECK(std::string_view(Watchdog::name(Trip::BlindClose)) == "blind_close");
+	CHECK(static_cast<int>(Trip::BlindClose) == 11);  // structure_hold_status TRIP_BLIND_CLOSE
 
 	// Every trip has its own plain-words reason for the pilot, and the longest ground-station
 	// message built from it ("Structure Hold: engage refused: " or the longer "watchdog trip"
@@ -563,7 +622,7 @@ int main()
 		const std::string_view unknown = Watchdog::reason(static_cast<Trip>(200));
 		CHECK(unknown == "unknown");
 
-		for (int t = 0; t <= static_cast<int>(Trip::EstimateRunaway); t++) {
+		for (int t = 0; t <= static_cast<int>(Trip::BlindClose); t++) {
 			const Trip trip = static_cast<Trip>(t);
 			const std::string_view reason = Watchdog::reason(trip);
 			const std::string_view code = Watchdog::name(trip);

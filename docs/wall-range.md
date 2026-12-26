@@ -23,7 +23,8 @@ is a reference latched at engage:
 - In the module (`RangeReference`, `WallGuard.hpp`): the wall guard's clearance at the first
   usable reading after engage. The hold point is the estimate at engage, so that is the
   vehicle's own measured distance; from then on an estimate jump or drift does not move it.
-  Each wall-guard shift of the hold point moves it back by the same amount.
+  A wall-guard shift of the hold point does not move it (since 2026-12-25, see "A line that
+  leans and a face that is not even"); it is never under the guard's own standoff.
 - In the mock: the hold point's true distance from the wall (`range_ref`), set at each reset
   and re-engage. `eval/gazebo_check.py`'s scripted re-engage latches it the module's way (the
   vehicle's distance at the switch).
@@ -329,6 +330,46 @@ the wall only when the beam is on the face. Structure Land's guard reads the sam
 inside the envelope for a v24 build with the surface memory, GPS off, with the
 rangefinder's guards accepted as lost while the beam is through; water spray stays out
 (safety manual 1.16, `docs/decisions.md` 2026-12-12).
+
+## A line that leans and a face that is not even (2026-12-25)
+
+A whole inspection job (`docs/whole-job.md`) and warehouse racking (`docs/racking.md`), both flown
+in Gazebo for the first time in December 2026, showed two mistakes in how the module kept the
+reference. Both made v24 stay too far away; the second also pulled it in.
+
+1. **The guard's shift moved the reference out.** A surface pass is drawn square to the heading, so
+   a heading that is 10 degrees off draws a line that leans into the wall by 0.9 m over 5 m. The
+   wall guard then moves the hold point back as it should, and the reference was moved back by the
+   same amount, as if the drone had been asked to stand further off. It had not: the distance it
+   was asked to keep is the one at the engage. On 8 of 8 flights the second row ended at exactly
+   the engage distance plus the guard's shift, and the next engage started from there. Now a shift
+   leaves the reference alone. The one floor left is the guard's standoff (`SH_WALL_MIN`,
+   `WallGuardOutput.standoff_m`): an engage closer than that still backs off.
+2. **Racking is a new surface every few steps.** The surface memory remembers one other surface.
+   Along a rack the beam meets boxes pushed in by different amounts, uprights, gaps and empty bays,
+   and each new one adds a small error: v24 strayed 1 to 2 m from the rack and came within 0.23 m
+   of it. Two rules now:
+   - *A sliding beam.* Along the side of a box the beam reaches deeper reading by reading, 0.1 to
+     0.2 m each, and the 0.25 m gate lets every one through as motion. The vehicle's own speed, as
+     EKF2 has it, tells the two apart: once two readings in a row are 0.2 m from what the speed
+     explains, the beam moved over the surface and not the vehicle, and the step goes into the
+     surface offset (`RANGE_SLIP_M`, `RangeReference::slide`). A jump of the VIO's position leaves
+     the speed alone, so jumps are still followed on the rangefinder as before.
+   - *An uneven front.* The **third new surface within 10 s** drops the range input until the next
+     engage, and the pilot is told. v24 then flies as it does without a rangefinder, on the
+     position estimate. Replayed on recorded flights, all 16 rack passes are recognised 3 to 9 s
+     after the engage; on a plain wall (8 whole jobs, 32 passes and holds with drift, gusts and
+     wind jets) no new surface is counted at all, and 1 of 24 flights in dust has three. Flicker
+     between two surfaces (glass) is not new surfaces.
+
+   The first version of the second rule took the distance up again after 10 s without a new surface.
+   In Gazebo that flew v24 into the rack: the position estimate had just jumped by 1.2 m, the new
+   distance was set on it, and at the same moment the beam slid along the side of a box. That
+   flight is where both rules come from.
+
+The wall guard is unchanged and keeps reading every return. The mock has the same rules
+(`range.uneven_check`, on by default). It never had the first mistake: its reference is the hold
+point's true distance.
 
 ## Where it stands
 

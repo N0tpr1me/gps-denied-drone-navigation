@@ -151,8 +151,7 @@ def fly(args: argparse.Namespace, controller: str, seed: int, failsafes: dict[st
     prof = load_profile(f"{'gps_on' if args.gps else 'vio'}_at_{anchor}").with_seed(seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)
     if controller == "hold":
-        prof = dataclasses.replace(prof, rangefinder=Rangefinder(sc.wall_point,
-                                                                 sc.wall_normal_toward))
+        prof = dataclasses.replace(prof, rangefinder=Rangefinder.for_scenario(sc))
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(args.runs_dir, f"{stamp}_failsafe_{args.event}_{controller}_{sc.name}"

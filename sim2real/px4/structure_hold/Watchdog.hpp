@@ -56,6 +56,15 @@
  * longer fuses it). Slots in which the vehicle was not at rest (carried, bumped) prove
  * nothing either way and are dropped.
  *
+ * Blind and close (BlindClose): with no fix EKF2 flies on the IMU alone and stays "valid" for
+ * about 4.5 s, and SH_WD_EST_TO waits 5 s, because a short loss is the policy's to ride out.
+ * But when the camera dies in dust the speed it last reported can be 0.3 m/s wrong, and the
+ * policy then holds that wrong speed at zero: in Gazebo v24 drifted from 0.8 to 0.3 m from the
+ * wall on it, touching, with the rangefinder reading every step of it right
+ * (docs/combined-faults.md). So a fix gone for a second and a wall measured clearly nearer
+ * than SH_WALL_MIN on three readings in a row is a trip of its own: Structure Hover then holds
+ * the distance on the rangefinder.
+ *
  * This header is deliberately free of PX4 dependencies so it compiles and runs in a plain
  * g++ unit test (tests/test_watchdog.cpp) without a PX4 tree.
  */
@@ -80,6 +89,7 @@ enum class Trip : uint8_t {
 	RangeLost = 8,        // Structure Hover on the range alone (SH_HB_RANGE) lost its range
 	EstimateFrozen = 9,   // the position fix arrives on time but has not moved (SH_WD_FRZ_T)
 	EstimateRunaway = 10, // the fix's velocity ran away from the IMU's (SH_WD_VIO_DV)
+	BlindClose = 11,      // no fix for a second and the wall measured inside SH_WALL_MIN
 };
 
 struct WatchdogLimits {
@@ -101,6 +111,37 @@ struct WatchdogInputs {
 	bool test_fault{false};
 	float fix_frozen_s{0.f};  // how long the fix has not moved (FrozenFix)
 	bool fix_runaway{false};  // the fix's velocity ran away from the IMU's (RunawayFix)
+	bool blind_close{false};  // no fix, and too close to the wall by the range (BlindClose)
+};
+
+/** No position fix, and the rangefinder says the wall is too close: see the header comment. */
+class BlindClose
+{
+public:
+	static constexpr float STALE_S = 1.f;    // a shorter loss is the policy's to ride out
+	static constexpr float INSIDE_M = 0.1f;  // this far inside the standoff: more than a gust
+	static constexpr int READINGS = 3;       // in a row, so a few short ones off dust do not count
+
+	/** Every tick: the fix's age, and the latest accepted range reading as a perpendicular
+	 * wall distance with its sample time (NaN: none this tick, which decides nothing). */
+	bool update(float stale_s, uint64_t sample_us, float wall_m, float min_standoff_m)
+	{
+		if (!(stale_s > STALE_S) || !(min_standoff_m > 0.f)) {
+			_count = 0;
+
+		} else if (std::isfinite(wall_m) && sample_us != _sample_us) {
+			_count = wall_m < min_standoff_m - INSIDE_M ? _count + 1 : 0;
+		}
+
+		_sample_us = sample_us;
+		return _count >= READINGS;
+	}
+
+	void reset() { _count = 0; }
+
+private:
+	uint64_t _sample_us{0};
+	int _count{0};
 };
 
 /** How long the position fix has stayed put: see the header comment. */
@@ -442,6 +483,10 @@ public:
 			return Trip::EstimateRunaway;
 		}
 
+		if (in.blind_close) {
+			return Trip::BlindClose;
+		}
+
 		if (!(in.tilt_rad <= _limits.max_tilt_rad)) {  // also catches NaN
 			return Trip::Tilt;
 		}
@@ -522,6 +567,8 @@ public:
 		case Trip::EstimateFrozen: return "estimate_frozen";
 
 		case Trip::EstimateRunaway: return "estimate_runaway";
+
+		case Trip::BlindClose: return "blind_close";
 		}
 
 		return "unknown";
@@ -555,6 +602,8 @@ public:
 		case Trip::EstimateFrozen: return "position fix stopped moving for SH_WD_FRZ_T";
 
 		case Trip::EstimateRunaway: return "VIO velocity ran away from the IMU's, past SH_WD_VIO_DV";
+
+		case Trip::BlindClose: return "no position fix, and closer to the wall than SH_WALL_MIN";
 		}
 
 		return "unknown";

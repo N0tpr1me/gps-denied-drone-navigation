@@ -13,15 +13,23 @@
  * needs no horizontal estimate for an acceleration-only xy setpoint:
  *
  *     along the wall normal n:  a_n = ff_n + clamp(kp e + kd de/dt + I)
- *     along the wall:           a_t = ff_t
+ *     along the wall:           a_t = ff_t - clamp(kv v_t)
  *
  * where e = wall - ref is positive when the vehicle is farther from the wall than the
  * reference (so a positive a_n accelerates it toward the wall), I is the integral of
- * ki e, de/dt comes from successive range readings, low-passed, and ref is the distance
- * when the range hover began, never under the minimum standoff (SH_WALL_MIN). Nothing
- * measures drift along the wall, so that axis keeps the wind feed-forward alone: the
- * vehicle drifts along the wall as fast as the wind there changes, which is no worse than
- * Altitude mode and a lot better than being pushed onto the face.
+ * ki e, and ref is the distance when the range hover began, never under the minimum standoff
+ * (SH_WALL_MIN). The distance and its rate come from the readings and the IMU together: the
+ * acceleration along the normal carries both from one reading to the next, and each reading
+ * corrects them. Until 2026-12-25 the rate was the difference of successive readings, and in dust
+ * (5 cm of noise, one reading in three missing or thrown out) that shook the vehicle at 0.3 to
+ * 0.8 m/s, which PX4's position loop then inherited (docs/combined-faults.md).
+ *
+ * Nothing measures drift along the wall, but the IMU still says how the speed changes: v_t is
+ * the last speed the estimate knew plus the IMU's accelerations since (InertialVelocity). That
+ * is worth a few seconds, which is what it takes to stop. Until 2026-12-25 this axis had the
+ * wind feed-forward alone, and a camera that froze in the middle of a pass left the vehicle
+ * sliding on along the wall, faster and faster: 35 to 56 m in 20 s (docs/combined-faults.md).
+ * It still drifts along the wall as the IMU's own error grows, slowly.
  *
  * The feed-forward (WindFeedForward) is the horizontal specific force of the thrust,
  * -g (R02, R12) / R22 in NED, low-passed while the estimate is good and frozen once it is
@@ -128,6 +136,59 @@ private:
 	float _since_push{0.f};
 };
 
+/** Horizontal velocity that outlives the position estimate, NED, m/s: the IMU's accelerations
+ * added up, drawn slowly to the estimate's velocity while that is good and to zero once it is
+ * not (an accelerometer's error must not grow for ever). */
+class InertialVelocity
+{
+public:
+	// Slow against a frozen fix or a VIO running away, which spoil the estimate's velocity for
+	// one to three seconds before they are caught; fast against the IMU's own drift.
+	static constexpr float TAU_GOOD_S = 5.f;
+	static constexpr float TAU_ALONE_S = 6.f;
+
+	/**
+	 * One tick: the earth-frame acceleration without gravity, and the estimate's velocity.
+	 * ``runaway``: a VIO that ran away has turned EKF2's tilt, and gravity shows up in that
+	 * acceleration (0.2 to 1 m/s^2 in Gazebo). Braking on it pushed the wrong way and fed the
+	 * error, up to 18 m/s along the wall, so there is no velocity then: the lean alone.
+	 */
+	void update(const float a_ned[2], const float v_ned[2], float dt, bool good, bool runaway = false)
+	{
+		if (runaway) {
+			reset();
+			return;
+		}
+
+		if (!(dt > 0.f)) {
+			return;
+		}
+
+		for (int i = 0; i < 2; i++) {
+			const bool pull = good && std::isfinite(v_ned[i]);
+
+			if (!_have && pull) {
+				_v[i] = v_ned[i];
+
+			} else {
+				const float a = std::isfinite(a_ned[i]) ? a_ned[i] : 0.f;
+				const float tau = pull ? TAU_GOOD_S : TAU_ALONE_S;
+				_v[i] += a * dt + ((pull ? v_ned[i] : 0.f) - _v[i]) * (dt / (tau + dt));
+			}
+		}
+
+		_have = _have || good;
+	}
+
+	void reset() { _v[0] = _v[1] = 0.f; _have = false; }
+	float x() const { return _v[0]; }
+	float y() const { return _v[1]; }
+
+private:
+	float _v[2] {0.f, 0.f};
+	bool _have{false};
+};
+
 struct RangeHoverGains {
 	// Sized on tests/test_range_hover.cpp's point mass (0.15 s tilt lag, 20 Hz range): a
 	// 4 m/s wind into the wall with no feed-forward at all comes no closer than 0.58 m from
@@ -137,8 +198,16 @@ struct RangeHoverGains {
 	float ki{1.0f};              // m/s^2 per m s
 	float max_correction{3.f};   // m/s^2, on top of the feed-forward
 	float max_integral{1.5f};    // m/s^2
-	float rate_tau_s{0.15f};     // low-pass on the range rate
-	float max_sample_gap_s{0.5f};  // a longer gap between readings restarts the rate
+	// How fast the readings correct the distance (1/s) and its rate (1/s^2): both poles at
+	// 5 rad/s. Slower poles pass less of the dust and more of an accelerometer's error: 0.3
+	// m/s^2 of it costs 0.12 m/s of rate here. One reading counts for ``obs_max_m`` at most, so
+	// a return off dust that got through the spike gate is not a wall that jumped.
+	float obs_dist{10.f};
+	float obs_rate{25.f};
+	float obs_max_m{0.1f};
+	float max_sample_gap_s{0.5f};  // after a longer gap the reading is taken as it is
+	float kv{2.0f};              // m/s^2 per m/s along the wall
+	float max_brake{1.5f};       // m/s^2, along the wall
 };
 
 class RangeHover
@@ -150,19 +219,18 @@ public:
 	/**
 	 * Begin at the measured perpendicular distance ``wall_m``; the reference is that, but
 	 * never under ``min_standoff_m``. ``ff_n`` / ``ff_t`` are the wind feed-forward along
-	 * the wall normal (toward the wall) and along the wall.
+	 * the wall normal (toward the wall) and along the wall, ``v_n`` the speed toward the wall
+	 * (InertialVelocity's).
 	 */
-	void start(float wall_m, float min_standoff_m, float ff_n, float ff_t)
+	void start(float wall_m, float min_standoff_m, float ff_n, float ff_t, float v_n = 0.f)
 	{
 		_ref_m = wall_m > min_standoff_m ? wall_m : min_standoff_m;
 		_ff_n = std::isfinite(ff_n) ? ff_n : 0.f;
 		_ff_t = std::isfinite(ff_t) ? ff_t : 0.f;
 		_integral = 0.f;
-		_rate = 0.f;
-		_last_wall_m = wall_m;
+		_rate = std::isfinite(v_n) ? -v_n : 0.f;
+		_dist_m = wall_m;
 		_last_sample_us = 0;
-		_have_rate = false;
-		_err_m = wall_m - _ref_m;
 		_active = true;
 	}
 
@@ -172,14 +240,19 @@ public:
 	/**
 	 * One control tick of ``dt`` seconds. ``wall_m`` is this tick's measured perpendicular
 	 * distance, or NaN without a usable reading; ``sample_us`` the reading's own timestamp
-	 * (the rate updates once per reading). Without a reading the last error is held and the
-	 * integral does not move. Returns the acceleration along the wall normal, toward the
-	 * wall positive.
+	 * (each reading counts once); ``accel_n`` the IMU's acceleration toward the wall, without
+	 * gravity. Without a reading the integral does not move. Returns the acceleration along the
+	 * wall normal, toward the wall positive.
 	 */
-	float step(float wall_m, uint64_t sample_us, float dt)
+	float step(float wall_m, uint64_t sample_us, float dt, float accel_n = 0.f)
 	{
 		if (!_active) {
 			return 0.f;
+		}
+
+		if (dt > 0.f) {
+			_rate -= std::isfinite(accel_n) ? accel_n * dt : 0.f;
+			_dist_m += _rate * dt;
 		}
 
 		const bool reading = std::isfinite(wall_m);
@@ -189,33 +262,37 @@ public:
 					    : static_cast<float>(sample_us - _last_sample_us) * 1e-6f;
 
 			if (gap_s > 0.f && gap_s <= _gains.max_sample_gap_s) {
-				const float raw = (wall_m - _last_wall_m) / gap_s;
-				_rate = _have_rate ? _rate + (raw - _rate) * (gap_s / (_gains.rate_tau_s + gap_s)) : raw;
-				_have_rate = true;
+				const float off = clamp(wall_m - _dist_m, _gains.obs_max_m);
+				const float k = gap_s / (1.f + _gains.obs_dist * gap_s);
+				_dist_m += _gains.obs_dist * k * off;
+				_rate += _gains.obs_rate * k * off;
 
 			} else {
-				_rate = 0.f;
-				_have_rate = false;
+				_dist_m = wall_m;
 			}
 
-			_last_wall_m = wall_m;
 			_last_sample_us = sample_us;
-			_err_m = wall_m - _ref_m;
 		}
 
 		if (reading && dt > 0.f) {
-			_integral = clamp(_integral + _gains.ki * _err_m * dt, _gains.max_integral);
+			_integral = clamp(_integral + _gains.ki * error() * dt, _gains.max_integral);
 		}
 
-		const float correction = clamp(_gains.kp * _err_m + _gains.kd * _rate + _integral, _gains.max_correction);
+		const float correction = clamp(_gains.kp * error() + _gains.kd * _rate + _integral, _gains.max_correction);
 		return _ff_n + correction;
 	}
 
 	float reference() const { return _ref_m; }
-	float error() const { return _err_m; }
+	float error() const { return _dist_m - _ref_m; }
+	/** The distance to the wall now, from the readings and the IMU between them. */
+	float distance() const { return _dist_m; }
 	float rate() const { return _rate; }
 	float integral() const { return _integral; }
-	float alongWall() const { return _ff_t; }
+	/** The acceleration along the wall for the speed along it (m/s, InertialVelocity's). */
+	float alongWall(float v_t) const
+	{
+		return _ff_t - (std::isfinite(v_t) ? clamp(_gains.kv * v_t, _gains.max_brake) : 0.f);
+	}
 
 private:
 	static float clamp(float v, float lim) { return v < -lim ? -lim : (v > lim ? lim : v); }
@@ -226,11 +303,9 @@ private:
 	float _ff_n{0.f};
 	float _ff_t{0.f};
 	float _integral{0.f};
-	float _rate{0.f};
-	bool _have_rate{false};
-	float _last_wall_m{0.f};
+	float _rate{0.f};    // of the distance, away from the wall positive
+	float _dist_m{0.f};
 	uint64_t _last_sample_us{0};
-	float _err_m{0.f};
 };
 
 } // namespace structure_hold

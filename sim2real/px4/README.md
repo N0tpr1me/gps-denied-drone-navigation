@@ -184,7 +184,11 @@ What it does today:
   distance on the forward range alone (never under `SH_WALL_MIN`), leaning into the wind it
   held against before the estimate went, with the height on PX4's own altitude control
   (`RangeHover.hpp`: an acceleration-only xy `trajectory_setpoint`, as Altitude mode flies).
-  The estimate back and fresh for 1 s: it holds a point on the estimate again. No usable
+  The distance and its rate come from the range and the IMU together, and the speed along the
+  wall is braked on the IMU (`InertialVelocity`; not after a VIO runaway, which leaves the tilt
+  that needs wrong). A reading that agrees with the distance it keeps is the wall, whatever the last
+  accepted one was (`RangeReference`, `expected_m`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
+  the range sees: it holds a point on the estimate again. No usable
   range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
   no longer needs a local position to be selected.
 - **Frozen-fix trip** (`SH_WD_FRZ_T`, seconds, default 1.0 since 2026-11-02,
@@ -196,6 +200,11 @@ What it does today:
   Land, where Position mode would only fly the same frozen estimate without the wall guard;
   with `SH_HB_RANGE` 1 Structure Hover counts a frozen fix as no estimate and holds the wall
   distance on the rangefinder until the fix moves again.
+- **Blind and too close** (`BlindClose` in `Watchdog.hpp`, trip 11 `blind_close`; Proposed,
+  `docs/decisions.md` 2026-12-25). A silent camera leaves EKF2 on the IMU, and it calls its position
+  valid for another 4.5 s; with the speed already wrong from dust the policy then flew into the wall
+  (`docs/combined-faults.md`). No fix for 1 s and three readings in a row more than 0.1 m inside
+  `SH_WALL_MIN` trip Structure Hold at once, when Structure Hover can take over on the rangefinder.
 - **VIO runaway trip** (`SH_WD_VIO_DV`, m/s, default 0.8, 0 = off; `RunawayFix` in
   `Watchdog.hpp`; `docs/field-faults.md` "Heavy dust"). In heavy dust a VIO can keep
   running and keep its noise small while its velocity runs away; EKF2 fuses it, nothing
@@ -389,7 +398,7 @@ also drops three EKF2 options a GPS-denied multicopter at a wall does not use: t
 auxiliary velocity fusion (`EKF2_AUXVEL`, fed only by the landing-target estimator the
 variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_POSITION`)
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
-0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare). Put a line
+0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare). Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 
@@ -514,7 +523,8 @@ broken readings real drivers and MAVLink send (inf, 0, negative, 65535 cm, unset
 limits, bad quality, the age and range edges). `test_handback.cpp` walks every handback
 sequence of the decided rows (including the `SH_HB_RANGE` one); `test_range_hover.cpp`
 flies the range hover on a point mass with a tilt lag (a 4 m/s wind into the wall, with and
-without the wind feed-forward, a drifting entry, an entry inside the standoff);
+without the wind feed-forward, a drifting entry, an entry inside the standoff, dust on the range,
+an accelerometer that is off, a slide along the wall after a frozen camera);
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);

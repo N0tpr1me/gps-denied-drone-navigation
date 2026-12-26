@@ -138,8 +138,10 @@ public:
 	// Structure Hover on the range alone (SH_HB_RANGE): no usable reading for this long
 	// trips it, and the estimate must be back and fresh for this long to leave it.
 	static constexpr hrt_abstime RANGE_HOVER_LOST = 500_ms;
-	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 1_s;
+	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 2_s;
+	static constexpr float RANGE_HOVER_SPEED_OK = 0.3f;  // m/s: the estimate against the range
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good
+	static constexpr float FROZEN_SKIP_S = 0.2f;  // not moved this long: not a velocity either
 	// Run() is woken by vehicle_angular_velocity, which a flight controller can publish at
 	// 1 to 8 kHz; the control tick is 10 ms, so wake-ups closer than this are skipped.
 	static constexpr hrt_abstime WAKE_INTERVAL = 2_ms;
@@ -174,6 +176,7 @@ private:
 	void engageGuarded(const vehicle_local_position_s &lpos, bool descend);
 	void guardedStep(const hrt_abstime now);
 	bool rangeHoverWanted(const hrt_abstime now) const;
+	void windLean(float lean[2]) const;
 	void rangeHoverStep(const hrt_abstime now, const matrix::Dcmf &r);
 	float measuredWall(const hrt_abstime now, const matrix::Dcmf &r) const;
 	bool estimateGood() const;
@@ -285,6 +288,8 @@ private:
 	float _stale_s{0.f};
 	structure_hold::FrozenFix _frozen_fix{};  // how long the odometry fix has not moved
 	float _fix_frozen_s{0.f};
+	structure_hold::BlindClose _blind_close{};  // no fix, and the wall measured inside the standoff
+	bool _too_close_blind{false};
 	structure_hold::RunawayFix _runaway_fix{};  // the fix's velocity against the IMU's
 	bool _runaway_warned{false};
 	// SH_WD_GND_V: the VIO's speed while the vehicle is disarmed and at rest; while it says
@@ -329,6 +334,7 @@ private:
 	param_t _param_cp_dist{PARAM_INVALID};  // PX4's CP_DIST, if this build has it
 	bool _keep_out_warned{false};          // "keep-out moved the hold point" sent this engage
 	bool _wall_returning{false};           // "going back toward the wall" sent since the last shift
+	bool _uneven{false};                   // the rangefinder's surface is uneven, message sent
 	bool _wall_capped_warned{false};       // the wall guard's retreat cap message sent this engage
 	bool _keep_out_capped_warned{false};   // the keep-out's retreat cap message sent this engage
 	bool _no_room_warned{false};
@@ -338,8 +344,11 @@ private:
 	// last seen, and since when the estimate has been back.
 	structure_hold::RangeHover _range_hover{};
 	structure_hold::WindFeedForward _wind_ff{};
+	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
+	hrt_abstime _range_hover_step_us{0};
+	hrt_abstime _range_hover_wait_us{0};  // since when its start waits for a reading, 0 = not
 	hrt_abstime _range_hover_xy_back_us{0};
 	bool _range_hover_handback{false};  // the handback running started from a range hover
 

@@ -22,6 +22,7 @@ uint8 TRIP_LANDED = 7         # entry refused: the land detector says the vehicl
 uint8 TRIP_RANGE_LOST = 8     # Structure Hover on the rangefinder alone (SH_HB_RANGE) lost its range
 uint8 TRIP_ESTIMATE_FROZEN = 9 # the position fix arrives on time but has not moved (SH_WD_FRZ_T)
 uint8 TRIP_ESTIMATE_RUNAWAY = 10 # the fix's velocity ran away from the IMU's (SH_WD_VIO_DV)
+uint8 TRIP_BLIND_CLOSE = 11    # no position fix for a second and the wall measured inside SH_WALL_MIN
 uint8 trip_reason             # TRIP_*: last watchdog trip or refusal; cleared on disarm
 uint8 trip_count              # trips since boot
 

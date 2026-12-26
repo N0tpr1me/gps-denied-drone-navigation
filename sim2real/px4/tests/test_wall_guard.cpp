@@ -274,12 +274,13 @@ int main()
 		ref.update(o, 3u, 0.f);
 		CHECK(ref.error(o, err) && near(err, 0.3f));
 
-		// The guard shifts the hold point back 0.4 m: the reference moves with it.
+		// The guard shifts the hold point back 0.4 m, to its 0.7 m: the distance to keep,
+		// measured on the wall, stays 1.5 m.
 		float near_hold[3] = {1.f, 0.f, -2.5f};  // hold point 1 m ahead, wall 1.3 m ahead
 		o = g.apply(range(1.3f), NOW, origin, n_north, bx_north, near_hold);
 		ref.update(o, 4u, 0.f);
 		CHECK(near(o.shift_m, 0.4f));
-		CHECK(near(ref.reference(), 1.9f));
+		CHECK(near(ref.reference(), 1.5f));
 
 		// No usable range: no input; a new engage forgets the reference.
 		RangeSample stale = range(1.5f);
@@ -763,7 +764,8 @@ int main()
 		h.run(2000, 1.0f, 0.f);
 		CHECK(near(h.hold[0], -0.8f));
 
-		// The wall-range input's reference follows the point, both ways.
+		// The estimate jumps and the guard moves the point back, then gives it back: the
+		// wall-range input says the vehicle is where it should be, all along.
 		Hold k{};
 		k.g.setLimits(l);
 		RangeReference ref{};
@@ -772,16 +774,171 @@ int main()
 			for (int i = 0; i < ticks; i++) {
 				const WallGuardOutput o = k.tick(1.0f, off_m, ref.surfaceOffset());
 				ref.update(o, k.t, off_m);
-				ref.moveBack(-k.back);
+				CHECK(ref.error(o, err) && near(err, 0.f));
 			}
-			CHECK(ref.error(k.tick(1.0f, off_m, ref.surfaceOffset()), err));
 		};
 		both(10, 0.f);
-		CHECK(near(err, 0.f));
 		both(10, -1.1f);
-		CHECK(near(err, 0.8f, 1e-3f));
+		CHECK(near(k.hold[0], -0.8f, 1e-3f));
 		both(1500, 0.f);
-		CHECK(near(err, 0.f, 3e-3f));
+		CHECK(near(k.hold[0], 0.f, 3e-3f));
+	}
+
+	// A pass whose line leans into the wall (docs/whole-job.md): the moving point runs up to the
+	// guard and is held at 0.7 m, tick after tick, while the vehicle keeps its 1.0 m. The
+	// distance to keep stays 1.0 m.
+	{
+		WallGuard g = guard(0.7f);
+		RangeReference ref{};
+		ref.setSpikeGate(0.25f);
+		float err = 0.f;
+		float hold[3] = {0.f, 0.f, -2.5f};
+		uint64_t t = NOW;
+
+		for (int i = 0; i < 1000; i++) {  // 10 s at 100 Hz, 0.09 m/s toward the wall
+			t += 10000;
+			RangeSample s = range(1.0f);
+			s.timestamp_us = t;
+			const WallGuardOutput o = g.apply(s, t, origin, n_north, bx_north, hold);
+			ref.update(o, t, 0.f);
+			CHECK(ref.error(o, err) && near(err, 0.f));
+			hold[0] += 0.0009f;
+		}
+
+		CHECK(near(g.totalShift(), 0.6f, 1e-2f));
+		CHECK(near(ref.reference(), 1.0f));
+
+		// A column 0.5 m away beside the pass, inside the standoff: the input asks for the
+		// guard's 0.7 m from it, and for the 1.0 m again once the wall is back.
+		const auto see = [&](float wall_m) {
+			for (int i = 0; i < 3; i++) {
+				t += 50000;
+				RangeSample s = range(wall_m);
+				s.timestamp_us = t;
+				const WallGuardOutput o = g.apply(s, t, origin, n_north, bx_north, hold);
+				ref.update(o, t, 0.f);
+				ref.error(o, err);
+			}
+		};
+		see(0.5f);
+		CHECK(near(ref.surfaceOffset(), -0.5f));
+		CHECK(near(err, 0.2f));
+		see(1.0f);
+		CHECK(near(ref.surfaceOffset(), 0.f));
+		CHECK(near(err, 0.f));
+	}
+
+	// The range hover in dust, without an estimate: the last reading before a dropout was a little
+	// short (0.57 m, inside the gate), the wall is at 0.9 m, and "longer after a gap" is not used, so
+	// the wall was refused until the hover gave up (docs/field-faults.md). The hover knows the distance
+	// it keeps, and a reading that agrees with that is the wall. What is behind a glass is not.
+	{
+		const auto after_gap = [](float expected_m, float wall_m, float &err) {
+			RangeReference ref{};
+			ref.setSpikeGate(0.25f);
+			uint64_t t = NOW;
+			const auto see = [&](float m) {
+				t += 60000;
+				WallGuardOutput o{};
+				o.range_ok = true;
+				o.wall_m = m;
+				o.clearance_m = m;
+				ref.update(o, t, NAN, NAN, expected_m);
+				return ref.error(o, err);
+			};
+			CHECK(see(0.9f) && see(0.78f) && see(0.57f));
+			t += 250000;  // lost, or thrown out
+			see(wall_m);
+			return see(wall_m);
+		};
+		float err = 0.f;
+		CHECK(!after_gap(NAN, 0.9f, err));
+		CHECK(after_gap(0.88f, 0.9f, err) && near(err, 0.f));
+		CHECK(!after_gap(0.88f, 1.9f, err));
+	}
+
+	// Racking (docs/racking.md): the third new surface within 10 s says the front is uneven, and
+	// it stays so until the next engage. Two (glass and its frame, dust) do not.
+	{
+		WallGuard g = guard(0.f);
+		RangeReference ref{};
+		ref.setSpikeGate(0.25f);
+		float err = 0.f;
+		float hold[3] = {0.f, 0.f, -2.5f};
+		uint64_t t = NOW;
+		const auto see = [&](float wall_m, float seconds) {
+			for (int i = 0; i < static_cast<int>(seconds * 20.f + 0.5f); i++) {
+				t += 50000;
+				RangeSample s = range(wall_m);
+				s.timestamp_us = t;
+				const WallGuardOutput o = g.apply(s, t, origin, n_north, bx_north, hold);
+				ref.update(o, t, 0.f);
+				CHECK(i == 0 || ref.error(o, err));  // a step's first reading waits
+			}
+		};
+		see(1.0f, 1.f);
+		see(1.6f, 1.f);  // an empty bay
+		see(2.2f, 1.f);  // the back of it
+		CHECK(!ref.uneven());
+		see(1.6f, 1.f);  // known: not counted
+		CHECK(!ref.uneven());
+		see(1.0f, 1.f);  // known no more: the third
+		CHECK(ref.uneven());
+		see(1.0f, 30.f);  // a flat stretch does not bring the distance back
+		CHECK(ref.uneven());
+
+		// An engage forgets them, and latches the distance afresh on the point as it is now.
+		hold[0] = 0.1f;
+		ref.engage();
+		see(1.0f, 0.2f);
+		CHECK(!ref.uneven());
+		CHECK(near(ref.reference(), 0.9f) && near(ref.surfaceOffset(), 0.f) && near(err, -0.1f));
+
+		// Slower than three in 10 s: never.
+		see(1.0f, 6.f);
+		see(1.6f, 6.f);
+		see(2.2f, 6.f);
+		see(3.0f, 6.f);
+		CHECK(!ref.uneven());
+	}
+
+	// The beam slides along the side of a box, 0.15 m deeper at each reading: every one is inside
+	// the gate, and with the vehicle's speed known none of it is the vehicle (docs/racking.md).
+	// Without a speed it reads as motion, as before. A vehicle that really moves away that fast
+	// is followed to the centimetre, and so is one whose speed the estimate has 0.3 m/s wrong.
+	{
+		const auto fly = [&](float deeper_mps, float moves_mps, float speed_mps, bool &uneven) {
+			WallGuard g = guard(0.f);
+			RangeReference ref{};
+			ref.setSpikeGate(0.25f);
+			float hold[3] = {0.f, 0.f, -2.5f};
+			float err = 0.f, wall = 1.f, off = 0.f;
+			uint64_t t = NOW;
+
+			for (int i = 0; i < 60; i++) {
+				t += 50000;
+
+				if (i >= 20 && i < 40) {  // a second of it
+					wall += (deeper_mps + moves_mps) * 0.05f;
+					off += moves_mps * 0.05f;
+				}
+
+				RangeSample s = range(wall);
+				s.timestamp_us = t;
+				const float pos[3] = {-off, 0.f, -2.5f};
+				const WallGuardOutput o = g.apply(s, t, pos, n_north, bx_north, hold);
+				ref.update(o, t, -off, i >= 20 && i < 40 ? -speed_mps : 0.f);
+				(void)ref.error(o, err);
+			}
+
+			uneven = ref.uneven();
+			return err + off;  // what the input has wrong
+		};
+		bool uneven = false;
+		CHECK(std::fabs(fly(3.f, 0.f, 0.f, uneven)) < 0.25f && uneven);
+		CHECK(near(fly(3.f, 0.f, NAN, uneven), -3.f, 1e-3f) && !uneven);
+		CHECK(near(fly(0.f, 1.5f, 1.5f, uneven), 0.f, 1e-3f) && !uneven);
+		CHECK(near(fly(0.f, 0.6f, 0.3f, uneven), 0.f, 1e-3f) && !uneven);
 	}
 
 	if (failures == 0) {

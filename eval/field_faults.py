@@ -19,6 +19,15 @@ fault and reports:
 - ``trip``: the module's first watchdog trip (hold runner only, from px4.log); "none" when the
   only one is the test sequence's scripted ``test_fault`` after the hold.
 
+On a surface pass (a scenario with a ``pass`` block; ``docs/combined-faults.md``) moving is the
+job, so the largest move says little there. Two more numbers take its place, against the line
+the inspector asked for: from where the vehicle truly was at the engage, the pass length along
+the wall (or up it):
+
+- ``max_off_path_m``: furthest from that line, its two ends included, so running past the end
+  counts;
+- ``path_end_m``: how far along it the vehicle was at the end of the window.
+
 Works for both runners' folders (``run_gazebo`` for the module, ``run_estimate`` for stock
 PX4), so the two can be read side by side, as every result here must be.
 
@@ -50,6 +59,24 @@ def wall_clearance(scenario: Scenario, pos_enu: np.ndarray) -> np.ndarray:
     """Distance from each position to the wall plane along its normal, m (positive: in front)."""
     n = np.asarray(scenario.wall_normal_toward, dtype=np.float64)
     return (np.asarray(scenario.wall_point, dtype=np.float64) - pos_enu) @ n
+
+
+def path_line(scenario: Scenario, start: np.ndarray) -> tuple[np.ndarray, float]:
+    """(unit direction, length) of the scenario's pass from ``start``: to the right of a drone
+    that faces the wall for a positive length, or up the wall."""
+    sp = scenario.surface_pass
+    n = np.asarray(scenario.wall_normal_toward, dtype=np.float64)
+    d = np.array([0.0, 0.0, 1.0]) if sp.up else np.array([n[1], -n[0], 0.0])
+    return np.sign(sp.length_m) * d / np.linalg.norm(d), abs(float(sp.length_m))
+
+
+def off_path(scenario: Scenario, start: np.ndarray, pos: np.ndarray
+             ) -> tuple[np.ndarray, np.ndarray]:
+    """(distance from the pass's line, how far along it) for each position."""
+    d, length = path_line(scenario, start)
+    along = (pos - start) @ d
+    nearest = start + np.outer(np.clip(along, 0.0, length), d)
+    return np.linalg.norm(pos - nearest, axis=1), along
 
 
 def first_trip(px4_log: Path) -> str | None:
@@ -113,6 +140,11 @@ def score_run(run: Path, window_s: float = WINDOW_S) -> dict[str, Any]:
         "airborne_end": bool(truth[end_i, 2] - ground > 0.5),
         "trip": first_trip(run / "px4.log") if runner == "hold" else None,
     })
+    if scenario.surface_pass is not None:
+        start = truth[min(int(np.searchsorted(t, float(anchor_t))), t.size - 1)]
+        off, along = off_path(scenario, start, truth[win])
+        row["max_off_path_m"] = round(float(off.max()), 3)
+        row["path_end_m"] = round(float(along[-1]), 3)
     return row
 
 
@@ -120,6 +152,8 @@ def table(rows: list[dict[str, Any]]) -> str:
     cols = ["profile", "runner", "seed", "clearance_before_m", "min_clearance_m", "contact",
             "max_horizontal_m", "max_drop_m", "max_climb_m", "min_height_m", "airborne_end",
             "trip"]
+    if any("max_off_path_m" in r for r in rows):
+        cols[-1:-1] = ["max_off_path_m", "path_end_m"]
     out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
         if "error" in r:

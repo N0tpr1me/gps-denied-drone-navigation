@@ -1,0 +1,27 @@
+# A whole inspection job in one flight (docs/whole-job.md): three 5 m passes at three heights,
+# 1 m off the wall, in the 4 m/s wind of wall1m_wind_4ms with a gust about every 20 s.
+name: wall1m_job_wind_4ms
+seed: 1
+# 1 m from the wall (x = 0), nose toward it. The first pass goes from y = 2.5 to y = -2.5.
+spawn: {x: -1.0, y: 2.5, z: 0.0, yaw_deg: 0.0}
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}
+wind_heading_deg: 0.0   # mean wind toward +x, i.e. into the wall
+disturbance:
+  mean_speed: 4.0
+  # The job runs from 60 s to about 155 s.
+  num_gusts: 5
+  gust_start: [62.0, 152.0]
+  gust_duration: [1.0, 2.0]
+  gust_speed: [1.0, 3.0]
+  turb_sigma: 0.5
+  turb_tau: 1.0
+# The slab overhead is at 5 m: the rows are at 1.5, 2.5 and 3.5 m.
+hover: {altitude: 1.5, hover_s: 95.0}
+job:
+  legs: [[right, 5.0], [up, 1.0], [left, 5.0], [up, 1.0], [right, 5.0]]
+  speed_mps: 0.5
+  settle_s: 3.0
+  photo_s: 8.0
+  pause_s: 2.0
+  release_s: 3.0
+  engage_at_s: 60.0

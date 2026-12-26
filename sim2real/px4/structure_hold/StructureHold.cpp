@@ -481,6 +481,8 @@ void StructureHold::engage(const vehicle_local_position_s &lpos)
 
 	_wall_guard.engage();
 	_wall_out = WallGuardOutput{};
+	_blind_close.reset();
+	_too_close_blind = false;
 	_range_ref.engage();
 	_keep_out.engage();
 	_keep_out_out = KeepOutOutput{};
@@ -581,6 +583,7 @@ void StructureHold::engageGuarded(const vehicle_local_position_s &lpos, bool des
 	_wall_returning = false;
 	_keep_out_capped_warned = false;
 	_range_hover.stop();
+	_range_hover_wait_us = 0;
 	_range_hover_xy_back_us = 0;
 	sayEngaged(hrt_absolute_time(), descend ? LAND_MODE_NAME : HOVER_MODE_NAME);
 	PX4_INFO("%s: N %.2f E %.2f D %.2f m, yaw %.0f deg%s", descend ? LAND_MODE_NAME : HOVER_MODE_NAME,
@@ -796,7 +799,9 @@ void StructureHold::updateFix(const hrt_abstime now)
 				v = Dcmf(Quatf(_attitude.q)) * Vector3f(odom.velocity);
 			}
 
-			if (useOdometryFix()) {
+			// A fix that has stopped moving says nothing about its velocity: left out, or the
+			// first good one after a freeze in flight reads as a runaway (docs/combined-faults.md).
+			if (useOdometryFix() && _frozen_fix.frozenSeconds() < FROZEN_SKIP_S) {
 				_runaway_fix.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
 			}
 
@@ -904,7 +909,8 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 	const bool shifted_before = _wall_guard.totalShift() > 0.f;
 	_wall_out = _wall_guard.apply(_range, now, pos_ned, normal, body_x, hold);
 	// the wall-range input (WallGuard.hpp); a longer step in range needs the estimate to have moved
-	_range_ref.update(_wall_out, _range.timestamp_us, pos_ned[0] * normal[0] + pos_ned[1] * normal[1]);
+	const float speed = _local_position.v_xy_valid ? _local_position.vx * normal[0] + _local_position.vy * normal[1] : NAN;
+	_range_ref.update(_wall_out, _range.timestamp_us, pos_ned[0] * normal[0] + pos_ned[1] * normal[1], speed);
 
 	// Room at the wall again after a shift: the point eases back (WallGuard::giveBack). Only in
 	// Structure Hold: the guarded modes fly after a trip, or down to a landing, and a keep-out
@@ -915,8 +921,7 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 
 	if (back > 0.f) {
 		_setpoint.pos = Vector3f(hold);
-		_policy.moveHold(hold);
-		_range_ref.moveBack(-back);
+		_policy.moveHold(hold);  // the range reference never went back with the point
 
 		if (!_wall_returning) {
 			_wall_returning = true;
@@ -1046,6 +1051,12 @@ Trip StructureHold::checkWatchdog(const hrt_abstime now, const Dcmf &r, float po
 	// estimate as gone: Altitude mode, never Position mode chasing the runaway. Structure
 	// Land carries on down.
 	in.fix_runaway = _state != structure_hold_status_s::STATE_LANDING && fixRunaway();
+	// No fix, and the wall measured inside the standoff: the policy is following a wrong
+	// speed toward it. Only from Structure Hold, and only when the guarded hover can take
+	// over (it then flies on the range, estimateGood()): stock Position mode would not see
+	// the wall either.
+	in.blind_close = _state == structure_hold_status_s::STATE_ENGAGED && _too_close_blind
+			 && _param_hb_range.get() != 0 && guardedHandbackAvailable(now);
 	const bool xy_valid = in.xy_valid && !fixRunaway();
 
 	if (range_only) {
@@ -1132,6 +1143,8 @@ void StructureHold::controlStep(const hrt_abstime now)
 
 	// Measured floor under the hold point before either controller reads it.
 	applyWallGuard(now, pos, r);
+	_too_close_blind = _blind_close.update(_stale_s, _range.timestamp_us, _wall_out.range_ok ? _wall_out.wall_m : NAN,
+					       _param_wall_min.get());
 
 	if (_pass.moving() && !_pass.ending()) {
 		// What ends a pass early: an obstacle within the keep-out of where the point would
@@ -1212,6 +1225,18 @@ void StructureHold::controlStep(const hrt_abstime now)
 		// The wall-range input (read only by policies with it, v23 on): the latched
 		// reference minus the measured perpendicular distance, positive toward the wall.
 		sample.range_ok = _range_ref.error(_wall_out, sample.range_err_m);
+
+		// Over an uneven front its steps read as motion: fly on the estimate, as without one.
+		if (_range_ref.uneven()) {
+			sample.range_ok = false;
+			sample.range_err_m = 0.f;
+
+			if (!_uneven) {
+				mavlink_log_warning(&_mavlink_log_pub, "Structure Hold: uneven surface, distance no longer held on the rangefinder");
+			}
+		}
+
+		_uneven = _range_ref.uneven();
 
 		const PolicyOutput out = _policy.step(sample, _stale_s, _hover_thrust);
 
@@ -1338,6 +1363,8 @@ void StructureHold::guardedStep(const hrt_abstime now)
 		return;
 	}
 
+	_range_hover_wait_us = 0;
+
 	// Structure Land: height is the descent's, not a setpoint to hold, so only xy counts as
 	// hold error. Structure Hover holds the height it entered at.
 	const bool descend = _state == structure_hold_status_s::STATE_LANDING;
@@ -1446,6 +1473,21 @@ float StructureHold::measuredWall(const hrt_abstime now, const Dcmf &r) const
 	return _range.distance_m * cos_off;
 }
 
+void StructureHold::windLean(float lean[2]) const
+{
+	// The wind the vehicle leaned into while the estimate was good, NED. After a VIO runaway
+	// the last seconds' lean chased the runaway (the policy followed it, and EKF2 tilted to
+	// agree): the lean of before it. In Gazebo the current one held 0.4 to 0.9 m/s^2 along
+	// the wall and slid the vehicle 60 m.
+	if (fixRunaway()) {
+		_wind_ff.lagged(lean);
+
+	} else if (_wind_ff.valid()) {
+		lean[0] = _wind_ff.x();
+		lean[1] = _wind_ff.y();
+	}
+}
+
 void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 {
 	const float nx = cosf(_setpoint.yaw), ny = sinf(_setpoint.yaw);  // wall normal, NED
@@ -1470,7 +1512,8 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		seen.range_ok = true;
 		seen.wall_m = wall;
 		seen.clearance_m = wall;
-		_hover_surface.update(seen, _range.timestamp_us, NAN);
+		_hover_surface.update(seen, _range.timestamp_us, NAN, NAN,
+				      _range_hover.active() ? _range_hover.distance() + _hover_surface.surfaceOffset() : NAN);
 		float unused = 0.f;
 		wall = _hover_surface.error(seen, unused) ? wall - _hover_surface.surfaceOffset() : NAN;
 	}
@@ -1481,29 +1524,47 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 
 	if (!_range_hover.active()) {
 		if (!PX4_ISFINITE(wall)) {
-			handBack(Trip::RangeLost, xy_valid);
+			// The newest reading may be dust or a missed return, and the wall the next one,
+			// so the start waits as long for one as the range hover itself does. Until
+			// 2026-12-25 one such reading at the wrong moment ended in Altitude mode beside
+			// the wall (docs/combined-faults.md). Meanwhile: the wind lean and a brake.
+			if (_range_hover_wait_us == 0) {
+				_range_hover_wait_us = now;
+			}
+
+			if (now - _range_hover_wait_us > RANGE_HOVER_LOST) {
+				handBack(Trip::RangeLost, xy_valid);
+				return;
+			}
+
+			if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
+				return;
+			}
+
+			if (!PX4_ISFINITE(_setpoint.pos(2))) {
+				_setpoint.pos(2) = _local_position.z;
+			}
+
+			float lean[2] {0.f, 0.f};
+			windLean(lean);
+			const structure_hold::RangeHoverGains gains{};
+			publishAccelerationSetpoint(lean[0] - math::constrain(gains.kv * _coast.x(), -gains.max_brake, gains.max_brake),
+						    lean[1] - math::constrain(gains.kv * _coast.y(), -gains.max_brake, gains.max_brake));
 			return;
 		}
 
-		// The wind the vehicle leaned into while the estimate was good, split along the
-		// normal (toward the wall positive) and along the wall (t = n rotated +90 deg).
-		// After a VIO runaway the last seconds' lean chased the runaway (the policy followed
-		// it, and EKF2 tilted to agree): start from the lean of before it. In Gazebo the
-		// current one held 0.4 to 0.9 m/s^2 along the wall and slid the vehicle 60 m.
+		_range_hover_wait_us = 0;
+
+		// Split along the normal (toward the wall positive) and along the wall (t = n
+		// rotated +90 deg).
 		float lean[2] {0.f, 0.f};
-
-		if (fixRunaway()) {
-			_wind_ff.lagged(lean);
-
-		} else if (_wind_ff.valid()) {
-			lean[0] = _wind_ff.x();
-			lean[1] = _wind_ff.y();
-		}
-
+		windLean(lean);
 		const float fx = lean[0];
 		const float fy = lean[1];
-		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx);
+		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx,
+				   _coast.x() * nx + _coast.y() * ny);
 		_range_hover_seen_us = now;
+		_range_hover_step_us = now;
 		_range_hover_xy_back_us = 0;
 
 		if (!PX4_ISFINITE(_setpoint.pos(2))) {
@@ -1514,9 +1575,14 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 				     (double)_range_hover.reference());
 	}
 
-	// The estimate back and fresh for a second: hold the point on it again, where the
-	// vehicle is now (the wall guard keeps that off the wall).
-	if (good) {
+	// The estimate back, fresh, and for two seconds with the speed the wall sees: hold the
+	// point on it again, where the vehicle is now (the wall guard keeps that off the wall).
+	// EKF2 needs a while to find its velocity again after flying without a fix, and PX4's
+	// position loop on a velocity half the true one swung 1 m either way, into the wall
+	// (docs/combined-faults.md).
+	const float speed = _local_position.vx * nx + _local_position.vy * ny;
+
+	if (good && fabsf(speed + _range_hover.rate()) < RANGE_HOVER_SPEED_OK) {
 		if (_range_hover_xy_back_us == 0) {
 			_range_hover_xy_back_us = now;
 
@@ -1547,8 +1613,13 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		return;
 	}
 
-	const float a_n = _range_hover.step(wall, _range.timestamp_us, CONTROL_INTERVAL * 1e-6f);
-	const float a_t = _range_hover.alongWall();
+	// The real time since the last step: the control tick is a multiple of the gyro's, 12 ms
+	// in simulation for a CONTROL_INTERVAL of 10, and the IMU is integrated over it.
+	const float dt = math::constrain((now - _range_hover_step_us) * 1e-6f, 0.002f, 0.05f);
+	_range_hover_step_us = now;
+	const float a_n = _range_hover.step(wall, _range.timestamp_us, dt,
+					    _local_position.ax * nx + _local_position.ay * ny);
+	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);
 
 	// Status: the measured distance and the reference it holds.
@@ -1595,6 +1666,7 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 
 	if (!_armed) {
 		_wind_ff.reset();
+		_coast.reset();
 		return;
 	}
 
@@ -1603,7 +1675,11 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	// while the range hover itself flies.
 	const Dcmf r(Quatf(_attitude.q));
 	const float body_z[3] = {r(0, 2), r(1, 2), r(2, 2)};
-	_wind_ff.update(body_z, dt, !_landed && estimateGood() && !_range_hover.active());
+	const bool good = !_landed && estimateGood();
+	_wind_ff.update(body_z, dt, good && !_range_hover.active());
+	const float accel[2] = {_local_position.ax, _local_position.ay};
+	const float vel[2] = {_local_position.vx, _local_position.vy};
+	_coast.update(accel, vel, dt, good, fixRunaway());
 }
 
 void StructureHold::publishStatus(const hrt_abstime now)

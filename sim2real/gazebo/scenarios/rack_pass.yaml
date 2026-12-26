@@ -1,0 +1,20 @@
+# Along a warehouse rack (docs/racking.md): the 5 m pass 1 m off the rack's front. The
+# rangefinder starts on a box, crosses gaps, an empty slot and uprights, and ends looking through
+# an empty bay into the next aisle, a hand's width from the next box.
+name: rack_pass
+world: racking
+seed: 1
+spawn: {x: -1.0, y: 2.5, z: 0.0, yaw_deg: 0.0}   # the pass goes from y = 2.5 to -2.5
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}   # the rack's front
+wind_heading_deg: -90.0  # along the aisle, to the drone's right: a door open at its end
+disturbance:
+  mean_speed: 2.0
+  num_gusts: 2
+  gust_start: [66.0, 78.0]
+  gust_duration: [1.0, 2.0]
+  gust_speed: [1.0, 2.0]
+  turb_sigma: 0.5
+  turb_tau: 1.0
+# The hold: 3 s still, 11 s for the 5 m (0.5 m/s, 0.5 m/s^2), 16 s still at the end.
+hover: {altitude: 2.5, hover_s: 30.0}
+pass: {length_m: 5.0, speed_mps: 0.5, start_s: 3.0, engage_at_s: 60.0}

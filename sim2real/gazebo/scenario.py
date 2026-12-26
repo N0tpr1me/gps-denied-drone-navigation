@@ -5,9 +5,10 @@ pose, the wall, an optional second surface (the deck over the drone in ``bridge_
 docs/bridge-holds.md), the ``envs.disturbance`` config, the seed, the hover to fly,
 optionally a surface pass flown in it (``pass``; docs/surface-passes.md "In Gazebo") and
 optionally a payload fixed under the x500 (``payload: {mass_kg, offset_down_m}``; the SITL
-image adds it to the model before PX4 spawns it, ``sim2real/docker/add_payload.py``). The
-world defaults to ``wall_slab``, so every scenario written before the others flies where it
-did. ``sample_scenario``
+image adds it to the model before PX4 spawns it, ``sim2real/docker/add_payload.py``). A ``job``
+block instead of ``pass`` is a whole inspection job, several passes in one flight
+(docs/whole-job.md). The world defaults to ``wall_slab``, so every scenario written before the
+others flies where it did. ``sample_scenario``
 draws the episode's disturbance exactly as ``envs/structure_hold`` does (same
 ``sample_params``, same seed, one env), so a Gazebo run and a torch_quad run with the same
 scenario see identical wind.
@@ -104,6 +105,73 @@ class SurfacePass:
         return args
 
 
+# A leg of a job: which way along the wall as the drone faces it, or up or down it.
+LEG_DIRECTIONS = {"right": (1.0, False), "left": (-1.0, False), "up": (1.0, True),
+                  "down": (-1.0, True)}
+
+
+@dataclass(frozen=True)
+class Leg:
+    """One pass of a job: ``direction`` (``LEG_DIRECTIONS``) and how far, m."""
+
+    direction: str
+    length_m: float
+
+    def __post_init__(self) -> None:
+        if self.direction not in LEG_DIRECTIONS:
+            raise ValueError(f"job leg direction must be one of {sorted(LEG_DIRECTIONS)}")
+        if not 0.0 < self.length_m <= 10.0:
+            raise ValueError("job leg length must lie in 0 to 10 m (SH_PASS_LEN)")
+
+    @property
+    def up(self) -> bool:
+        return LEG_DIRECTIONS[self.direction][1]
+
+    @property
+    def signed_m(self) -> float:
+        """``SH_PASS_LEN``: positive right or up."""
+        return LEG_DIRECTIONS[self.direction][0] * self.length_m
+
+
+@dataclass(frozen=True)
+class Job:
+    """A whole inspection job flown in one flight (docs/whole-job.md): ``legs`` one after the
+    other, each its own engage of Structure Hold with ``settle_s`` still first, then the pass at
+    ``speed_mps``, then still for the photos: ``photo_s`` after a pass along the wall, ``pause_s``
+    after a step up or down. Between two legs the module is let go for ``release_s``. Every
+    controller flies to the same clock, from ``engage_at_s`` of simulation time."""
+
+    legs: tuple[Leg, ...]
+    speed_mps: float = 0.5
+    settle_s: float = 3.0
+    photo_s: float = 8.0
+    pause_s: float = 2.0
+    release_s: float = 3.0
+    engage_at_s: float = 60.0
+
+    def __post_init__(self) -> None:
+        if not self.legs:
+            raise ValueError("a job needs at least one leg")
+        if not 0.1 <= self.speed_mps <= 1.0:
+            raise ValueError("job.speed_mps must lie in 0.1 to 1 m/s (SH_PASS_SPD)")
+        if min(self.settle_s, self.photo_s, self.pause_s, self.release_s) < 0 \
+                or self.engage_at_s <= 0:
+            raise ValueError("job times must be >= 0 and engage_at_s > 0")
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Job:
+        """``legs`` is a list of ``[direction, metres]`` pairs."""
+        d = dict(d)
+        return cls(legs=tuple(Leg(str(k), float(m)) for k, m in d.pop("legs", ())), **d)
+
+    def flight_args(self) -> list[str]:
+        """The same job as ``job_flight.py`` options."""
+        return ["--legs", *[f"{leg.direction}:{leg.length_m:g}" for leg in self.legs],
+                "--speed", str(self.speed_mps), "--settle-s", str(self.settle_s),
+                "--photo-s", str(self.photo_s), "--pause-s", str(self.pause_s),
+                "--release-s", str(self.release_s), "--engage-at-boot-s", str(self.engage_at_s)]
+
+
 @dataclass(frozen=True)
 class Scenario:
     name: str
@@ -120,8 +188,11 @@ class Scenario:
     surface2_point: tuple[float, float, float] | None = None
     surface2_normal_toward: tuple[float, float, float] | None = None
     surface2_across: tuple[float, float, float] | None = None
+    # False: only a source of wake (the deck of the next bridge), nothing there to touch.
+    surface2_solid: bool = True
     # A surface pass flown in the hover (the YAML key is ``pass``); None: a plain hold.
     surface_pass: SurfacePass | None = None
+    job: Job | None = None  # a whole inspection job flown instead (sim2real/px4/run_job.py)
     payload: Payload = field(default_factory=Payload)
 
     @property
@@ -135,7 +206,7 @@ class Scenario:
         d = dict(d)
         known = {
             "name", "seed", "spawn", "wall", "disturbance", "wind_heading_deg", "hover",
-            "world", "surface2", "pass", "payload",
+            "world", "surface2", "pass", "job", "payload",
         }
         unknown = set(d) - known
         if unknown:
@@ -157,10 +228,10 @@ class Scenario:
         s2_point = s2_normal = s2_across = None
         if s2 is not None:
             s2 = dict(s2)
-            unknown_s2 = set(s2) - {"point", "normal_toward", "across"}
+            unknown_s2 = set(s2) - {"point", "normal_toward", "across", "solid"}
             if unknown_s2 or not {"point", "normal_toward"} <= set(s2):
                 raise ValueError("surface2 needs point and normal_toward (and optionally "
-                                 f"across); got {sorted(s2)}")
+                                 f"across and solid); got {sorted(s2)}")
             s2_point = _vec3(s2["point"], "surface2.point")
             s2_normal = _vec3(s2["normal_toward"], "surface2.normal_toward", nonzero=True)
             if s2.get("across") is not None:
@@ -178,7 +249,9 @@ class Scenario:
             surface2_point=s2_point,
             surface2_normal_toward=s2_normal,
             surface2_across=s2_across,
+            surface2_solid=bool((s2 or {}).get("solid", True)),
             surface_pass=SurfacePass(**d["pass"]) if d.get("pass") else None,
+            job=Job.from_dict(d["job"]) if d.get("job") else None,
             payload=Payload(**(d.get("payload") or {})),
         )
 

@@ -103,6 +103,7 @@ struct WallGuardOutput {
 	float clearance_m{-1.f};   // hold point -> wall along n, -1 without a sample
 	float shift_m{0.f};        // hold point moved back this tick
 	bool capped{false};        // the retreat cap held the point short of the standoff this tick
+	float standoff_m{0.f};     // the minimum in force, 0 with the guard off
 };
 
 class WallGuard
@@ -195,6 +196,7 @@ public:
 		}
 
 		out.range_ok = true;
+		out.standoff_m = enabled() ? _limits.min_standoff_m : 0.f;
 		const float ahead = (hold_ned[0] - pos_ned[0]) * normal_ned[0] + (hold_ned[1] - pos_ned[1]) * normal_ned[1];
 		out.clearance_m = out.wall_m - ahead;
 
@@ -320,8 +322,15 @@ private:
  * engage, minus the measured perpendicular distance each tick. Positive toward the wall, like
  * the estimated x error, but measured on the wall: once latched, an estimate jump or drift
  * does not move it. At an engage on the estimate the latch is the vehicle's own measured
- * distance (the clearance with the hold point where the vehicle is); the guard's own shifts
- * move the reference back with the hold point.
+ * distance (the clearance with the hold point where the vehicle is).
+ *
+ * The guard's shifts do not move the reference. A shift means the point, carried by the
+ * estimate, had come too close to the wall: a jump of the estimate, or a pass whose line leans
+ * into the wall. The distance to keep, measured on the wall itself, is as right as it was. What
+ * the guard does set is the least of it: on a surface nearer than the one latched (a column
+ * beside a pass, dust) the input asks for the guard's standoff, for as long as the beam is on
+ * it. Until 2026-12-25 the reference went back by every shift, and a 5 m pass leaning 10 deg
+ * into the wall ended 0.5 m too far out (docs/whole-job.md).
  *
  * Spike rejection (the env's RangeSensor.spike_gate_m): a new reading whose perpendicular
  * distance is more than the gate from the last accepted one is not used, and the input goes
@@ -359,7 +368,9 @@ private:
  *   (the wall guard still takes them on its own gate, and moves the point back).
  * - With no estimate (``along_m`` not finite, as in the range hover), after a gap: a shorter
  *   step is a move, on the sensor's word (away from the wall), and a longer one is not used
- *   until the readings come back to within the gate of the last accepted distance.
+ *   until the readings come back to within the gate of the last accepted distance, or of the
+ *   distance the range hover itself keeps: in dust that last one may have been a short return
+ *   just inside the gate, and the wall was then refused until the hover gave up.
  *
  * What this gives up: a move during a range dropout that the estimate did not see (its
  * error grew while the sensor was out), or a move faster than the gate between two quick
@@ -378,8 +389,27 @@ private:
  * becomes offset 0. A beam that is through the glass at the engage is latched on what is
  * behind, and when the face shows the step is a surface change: the vehicle stays where it
  * is (before 2026-12-10 it backed off by the extra).
+ *
+ * Steps under the gate, and slides. A beam that runs along the side of a box reaches deeper
+ * reading by reading, 0.1 to 0.2 m each, and the gate lets every one through as motion: that
+ * flew v24 into a rack (docs/racking.md). The vehicle's own speed tells the two apart. The
+ * distance is followed with it (``_track_m``), and once two readings in a row are more than
+ * RANGE_SLIP_M from what the speed explains, the beam moved over the surface and not the vehicle:
+ * a surface change, as above. The speed is EKF2's, which a position jump of the VIO leaves alone.
+ *
+ * Uneven surfaces (warehouse racking: boxes pushed in differently, empty bays). One change of
+ * surface can be told from motion; a row of them adds a small error each, and v24 strayed up to
+ * 1.9 m along a rack. The third surface not seen before within RANGE_UNEVEN_US says the beam runs
+ * over such a front: uneven() is then true until the next engage, and the module flies on the
+ * estimate alone, as without a sensor. Taking the distance up again when the surface looked
+ * even was tried and flew into the rack: an estimate that had jumped set it. On racks there were 4
+ * to 7 new surfaces in 10 s, in dust 3 on one flight of 24, on a plain wall none. The wall guard
+ * works on.
  */
 constexpr uint64_t RANGE_SURFACE_GAP_US = 250000;  // a 10 Hz sensor behind the guard's gate, with room
+constexpr uint64_t RANGE_UNEVEN_US = 10000000;     // three new surfaces within this long: uneven
+constexpr float RANGE_SLIP_M = 0.2f;       // this far from what the vehicle's speed explains: a slide
+constexpr float RANGE_SLIP_TAU_S = 0.5f;   // how long a smaller difference is remembered
 
 class RangeReference
 {
@@ -391,6 +421,8 @@ public:
 		_valid = false;
 		_fresh = true;
 		_have_alt = false;
+		_uneven = false;
+		_new_us[0] = _new_us[1] = 0;
 	}
 
 	/** Forget every reading, as for a new sensor: the next one is accepted and latched. */
@@ -403,27 +435,26 @@ public:
 
 	/**
 	 * One tick, after WallGuard::apply; ``sample_us`` is the reading's own timestamp and
-	 * ``along_m`` the estimated position along the wall normal (pos . n).
+	 * ``along_m`` the estimated position along the wall normal (pos . n), ``speed_mps`` the
+	 * estimated speed toward the wall. NaN: no estimate. ``expected_m`` is the reading the caller
+	 * expects from the distance it keeps itself (the range hover's): one within the gate of it is
+	 * the surface seen before, whatever the last accepted reading was. NaN: not known.
 	 */
-	void update(const WallGuardOutput &w, uint64_t sample_us, float along_m)
+	void update(const WallGuardOutput &w, uint64_t sample_us, float along_m, float speed_mps = NAN,
+		    float expected_m = NAN)
 	{
 		if (!w.range_ok) { return; }
 
 		if (sample_us != _sample_us) {  // a new reading: through the gate once
 			_sample_us = sample_us;
-			step(w.wall_m, sample_us, along_m);
+			step(w.wall_m, sample_us, along_m, speed_mps, expected_m);
 		}
 
-		if (!_valid) {
-			if (_sample_ok) {
-				_ref_m = w.clearance_m;  // after this tick's shift, if any
-				_alt_m -= _off_m;        // the surface seen now is offset 0
-				_off_m = 0.f;
-				_valid = true;
-			}
-
-		} else {
-			_ref_m += w.shift_m;  // the guard moved the hold point, whatever the gate said
+		if (!_valid && _sample_ok) {
+			_ref_m = w.clearance_m;  // after this tick's shift, if any
+			_alt_m -= _off_m;        // the surface seen now is offset 0
+			_off_m = 0.f;
+			_valid = true;
 		}
 	}
 
@@ -434,27 +465,33 @@ public:
 
 		if (!_valid || !w.range_ok || !_sample_ok) { return false; }
 
-		err_m = _ref_m + _off_m - w.wall_m;
+		const float keep_m = _ref_m + _off_m;  // the distance to keep from the surface seen now
+		err_m = (keep_m > w.standoff_m ? keep_m : w.standoff_m) - w.wall_m;
 		return true;
 	}
 
-	/** The hold point was moved ``m`` farther from the wall (negative: nearer) by something
-	 *  other than WallGuard::apply: the keep-out, or WallGuard::giveBack. */
+	/** The hold point was moved ``m`` farther from the wall (negative: nearer) by the
+	 *  keep-out, away from an obstacle that is not the wall: the reference goes with it. */
 	void moveBack(float m)
 	{
 		if (_valid) { _ref_m += m; }
 	}
 
 	bool valid() const { return _valid; }
+	/** The beam runs over many surfaces: its steps cannot be told from motion (see the top). */
+	bool uneven() const { return _uneven; }
 	float reference() const { return _ref_m; }
 	/** How much farther than the latched surface the beam's surface is now (m). */
 	float surfaceOffset() const { return _off_m; }
 
 private:
-	void step(float wall_m, uint64_t sample_us, float along_m)
+	void step(float wall_m, uint64_t sample_us, float along_m, float speed_mps, float expected_m)
 	{
-		if (!(_gate_m > 0.f) || !_have_accepted || std::fabs(wall_m - _accepted_m) <= _gate_m) {
+		if (!(_gate_m > 0.f) || !_have_accepted || std::fabs(wall_m - _accepted_m) <= _gate_m
+		    || std::fabs(wall_m - expected_m) <= _gate_m) {
+			const float track = slide(wall_m, sample_us, speed_mps);
 			accept(wall_m, sample_us, along_m);  // first, gate off, or inside the gate
+			_track_m = track;
 			return;
 		}
 
@@ -483,16 +520,7 @@ private:
 			// surface. Between two quick readings the vehicle cannot have moved the gate,
 			// and the estimate is not asked: a jump of its own there would corrupt the
 			// offset (in the mock it did, and flew v24 into the wall).
-			const float off = _off_m + jump + (quick ? 0.f : moved);
-
-			if (_have_alt && std::fabs(off - _alt_m) <= _gate_m) {
-				switchSurface();  // back on the surface remembered: its offset as it was
-
-			} else {
-				_alt_m = _off_m;
-				_off_m = off;
-				_have_alt = true;
-			}
+			surface(_off_m + jump + (quick ? 0.f : moved), _gate_m, sample_us);
 
 		} else if (!seen && jump > 0.f) {  // longer after a gap, and no estimate to tell
 			_pending_m = wall_m;
@@ -503,16 +531,55 @@ private:
 		accept(wall_m, sample_us, along_m);
 	}
 
-	void switchSurface()
+	/** A reading inside the gate: sorts a slide of the beam from motion, returns the track. */
+	float slide(float wall_m, uint64_t sample_us, float speed_mps)
 	{
-		const float off = _alt_m;
-		_alt_m = _off_m;
-		_off_m = off;
+		if (_fresh || !(_gate_m > 0.f) || !std::isfinite(speed_mps)
+		    || sample_us - _accepted_us > RANGE_SURFACE_GAP_US) {
+			_slips = 0;
+			return wall_m;
+		}
+
+		const float dt = static_cast<float>(sample_us - _accepted_us) * 1e-6f;
+		const float track = _track_m - speed_mps * dt;
+		const float slip = wall_m - track;
+
+		if (std::fabs(slip) <= RANGE_SLIP_M) {
+			_slips = 0;
+			return track + slip * (dt / (RANGE_SLIP_TAU_S + dt));
+		}
+
+		if (++_slips < 2) { return track; }
+
+		_slips = 0;
+		surface(_off_m + slip, 0.5f * RANGE_SLIP_M, sample_us);
+		return wall_m;
+	}
+
+	/** The beam is on another surface, ``off_m`` behind the latched one: the one remembered when
+	 *  that is within ``near_m`` of it. */
+	void surface(float off_m, float near_m, uint64_t sample_us)
+	{
+		const float left = _off_m;
+
+		if (_have_alt && std::fabs(off_m - _alt_m) <= near_m) {
+			_off_m = _alt_m;  // back on the surface remembered: its offset as it was
+
+		} else {
+			_off_m = off_m;
+			_have_alt = true;
+			_uneven = _uneven || (_new_us[0] > 0 && sample_us - _new_us[0] <= RANGE_UNEVEN_US);  // the third
+			_new_us[0] = _new_us[1];
+			_new_us[1] = sample_us;
+		}
+
+		_alt_m = left;
 	}
 
 	void accept(float wall_m, uint64_t sample_us, float along_m)
 	{
 		_accepted_m = wall_m;
+		_track_m = wall_m;
 		_accepted_us = sample_us;
 		_accepted_along_m = along_m;
 		_have_accepted = true;
@@ -537,6 +604,10 @@ private:
 	float _alt_m{0.f};   // the other surface remembered, same terms
 	bool _have_alt{false};
 	bool _fresh{true};  // no reading accepted since the engage
+	uint64_t _new_us[2] {};    // when the last two new surfaces were met, older first; 0 = none
+	bool _uneven{false};       // the third came within RANGE_UNEVEN_US of the first
+	float _track_m{0.f};       // the distance, followed with the vehicle's own speed
+	int _slips{0};             // readings in a row it does not explain
 };
 
 } // namespace structure_hold
