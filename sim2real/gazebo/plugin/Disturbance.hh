@@ -3,7 +3,7 @@
 // The Python module is the source of truth. This header exists only so the Gazebo plugin
 // can evaluate the force inside every physics step without a Python round trip. It must
 // stay a line-for-line translation of ``_wind``, ``_shelter`` (with ``_wall_shelter`` and
-// ``_surface2_shelter``), ``_air``, ``_drag`` and ``_force`` in
+// ``_surface2_shelter``), ``_zoned_air``, ``_air``, ``_drag`` and ``_force`` in
 // core.py; sim2real/gazebo/parity.py (run by pytest wherever a C++ compiler exists, and
 // inside the SITL image) checks the two agree to 1e-9 N on random inputs.
 //
@@ -72,6 +72,9 @@ struct Params
   double surface2_shed_omega{0.0};
   double surface2_shed_phase{0.0};
   double surface2_wake_length{1.0};
+  // Wind zones along the first surface (docs/wind-by-place.md); empty means none.
+  Vec3 zone_dir{0.0, 0.0, 0.0};
+  std::vector<double> zone_from, zone_to, zone_edge, zone_gain, zone_open, zone_along;  // Z
 };
 
 namespace detail
@@ -192,6 +195,15 @@ inline Params LoadParams(const std::string &path)
   p.surface2_shed_omega = detail::Optional(fields, "surface2_shed_omega", 1, 0.0)[0];
   p.surface2_shed_phase = detail::Optional(fields, "surface2_shed_phase", 1, 0.0)[0];
   p.surface2_wake_length = detail::Optional(fields, "surface2_wake_length", 1, 1.0)[0];
+  // The wind zones: files written before them have none.
+  p.zone_dir = detail::ToVec3(detail::Optional(fields, "zone_dir", 3, 0.0));
+  const std::size_t nz = fields.count("zone_from") ? detail::Field(fields, "zone_from").size() : 0;
+  p.zone_from = detail::Optional(fields, "zone_from", nz, 0.0);
+  p.zone_to = detail::Optional(fields, "zone_to", nz, 0.0);
+  p.zone_edge = detail::Optional(fields, "zone_edge", nz, 1.0);
+  p.zone_gain = detail::Optional(fields, "zone_gain", nz, 1.0);
+  p.zone_open = detail::Optional(fields, "zone_open", nz, 0.0);
+  p.zone_along = detail::Optional(fields, "zone_along", nz, 0.0);
   return p;
 }
 
@@ -239,6 +251,23 @@ inline double Shelter(const Params &p, const Vec3 &pos)
   return WallShelter(p, pos) * Surface2Shelter(p, pos);
 }
 
+/// The sheltered wind with the zones' changes: ``g`` is the surfaces' shelter there.
+inline Vec3 ZonedAir(const Params &p, const Vec3 &pos, const Vec3 &wind, double g)
+{
+  const double s = dot(pos - p.wall_point, p.zone_dir);
+  double open = 0.0, gain = 1.0, along = 0.0;
+  for (std::size_t i = 0; i < p.zone_from.size(); ++i)
+  {
+    const double inside = 0.5 * (std::tanh((s - p.zone_from[i]) / p.zone_edge[i])
+                                 - std::tanh((s - p.zone_to[i]) / p.zone_edge[i]));
+    open += inside * p.zone_open[i];
+    gain += inside * (p.zone_gain[i] - 1.0);
+    along += inside * p.zone_along[i];
+  }
+  g = g + open * (1.0 - g);
+  return (g * gain) * wind + (along * std::sqrt(dot(wind, wind))) * p.zone_dir;
+}
+
 /// Air velocity (m/s) at ``pos``: the sheltered wind plus the near-wall flow (windward
 /// deflection, leeward recirculation, wake turbulence, vortex shedding) and the second
 /// surface's edge shedding.
@@ -246,7 +275,8 @@ inline Vec3 Air(const Params &p, double t, const Vec3 &pos)
 {
   const Vec3 wind = Wind(p, t);
   const double g = WallShelter(p, pos);
-  const Vec3 air = (g * Surface2Shelter(p, pos)) * wind;
+  const Vec3 air = p.zone_from.empty() ? (g * Surface2Shelter(p, pos)) * wind
+                                       : ZonedAir(p, pos, wind, g * Surface2Shelter(p, pos));
   const double d = std::max(dot(pos - p.wall_point, p.wall_normal), 0.0);
   const double w_n = dot(wind, p.wall_normal);  // > 0 blows away from the surface
   const double deflect = p.wall_deflect * (1.0 - g) * std::max(-w_n, 0.0);

@@ -11,12 +11,16 @@ is the classical baseline a Route Follow policy has to beat before it becomes a 
 | `routes/*.yaml` | The benchmark routes: `tunnel_bend` (3 m tube, S-bend), `corridor_ramp` (3 x 2.6 m corridor, two 90 degree turns, a 5 degree ramp), `pipe_narrow` (1.8 m pipe, 0.5 m/s), `drift_arched` (arched mine drift with a stretch narrowed to 70 %) |
 | `world.py` | Loads a route file into the mock's own `Routes` (same speed plan) and writes its Gazebo world from `sim2real/gazebo/worlds/wall_slab.sdf` (same physics, systems, wind plugin) |
 | `walls.py` | The mock's route geometry (`envs/route_follow/geometry.py`) for one route in NumPy: clearance, beams, cross-track, the moving target; pinned to the torch version by `tests/test_walls.py` |
+| `policy_flight.py`, `observe.py` | Runs in the SITL image: a route policy flown in Offboard (body rates and thrust, 83 Hz), its inputs rebuilt in NumPy and pinned to the training env by a test. `run_mission --policy <onnx>`, `--no-ranges`; a test link, not the product (`docs/route-scenarios.md`) |
 | `mission_flight.py` | Runs in the SITL image: uploads the mission (MAVSDK), takes off from the tunnel floor, flies it, holds, lands |
 | `run_mission.py` | Host runner: builds each flight's world, mission, wind and estimate files, flies it in Docker (`--jobs` for several at once), scores the ulog, writes the batch table and LOG.md lines |
 
 The estimate profiles are `sim2real/estimate_bridge/profiles/route_*.yaml`: `route_clean`
 (the plumbing check), `route_vio` (the mock's tunnel estimate, the baseline), `route_drift`
-(drift doubled) and `route_degrade` (20 s of dust or fog).
+(drift doubled), `route_degrade` (20 s of dust or fog), `route_long` (drift as real VIO has it over 300 m) and
+`route_exit` (an RTK receiver that sees the sky only outside the tunnel).
+
+Three more routes (2026-12-25, `docs/route-scenarios.md`): `tunnel_long`, `tunnel_exit`, `there_and_back`.
 
 ```
 # plan only (no Docker): every route's world and mission

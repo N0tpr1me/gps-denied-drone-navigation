@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
+from envs.disturbance import air_velocity
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.route_follow.run_mission import (
     ORIGIN,
@@ -90,12 +91,51 @@ def test_mission_is_the_route() -> None:
     assert m["planned_s"] == pytest.approx(rw.walls.duration)
 
 
+def test_out_of_the_tunnel() -> None:
+    """The tunnel's walls end at the exit, the rock face and the ground stay, and the wind is
+    outside."""
+    rw = load_route_world("tunnel_exit")
+    w = rw.walls
+    clear = w.clearance(np.array([[10.0, 0.0, 1.5], [10.0, 1.4, 1.5], [21.0, 0.0, 1.5],
+                                  [20.3, 3.0, 1.5], [40.0, 5.0, 1.2], [19.0, 3.0, 1.5]]))
+    np.testing.assert_allclose(clear[:5], [1.5, 0.1, 1.0, 0.3, 1.2], atol=0.2)
+    assert clear[5] < 0  # inside the rock
+    wind = rw.wind()
+    pos = np.array([[5.0, 0.0, 1.5]]), np.array([[30.0, 0.0, 1.5]])
+    inside, outside = (np.linalg.norm(air_velocity(wind, 10.0, p)) for p in pos)
+    assert outside == pytest.approx(8.0, abs=2.5) and inside < 0.15 * outside
+    # From the drone's right to its left as it leaves.
+    assert air_velocity(wind, 10.0, pos[1])[0, 1] > 5.0
+
+
+def test_side_tunnels_are_open() -> None:
+    """The scorer's walls open into each side tunnel, and no drawn panel crosses an opening."""
+    rw = load_route_world("there_and_back")
+    w = rw.walls
+    assert w.num_branches == 2
+    assert w.clearance(np.array([8.0, 4.0, 1.3])) > 0.4
+    assert w.clearance(np.array([17.0, -4.0, 1.3])) > 0.4
+    assert w.clearance(np.array([12.0, 2.0, 1.3])) < 0
+    root = ET.fromstring(world_sdf(rw))
+    for v in root.iter("visual"):
+        if not v.get("name", "").startswith("panel"):
+            continue
+        pose = [float(x) for x in v.find("pose").text.split()]
+        size = [float(x) for x in v.find("geometry/box/size").text.split()]
+        for mouth in ((8.0, 1.52), (17.0, -1.52)):
+            c, s = math.cos(pose[5]), math.sin(pose[5])
+            dx, dy = mouth[0] - pose[0], mouth[1] - pose[1]
+            on = (abs(c * dx + s * dy) < 0.5 * size[0] and abs(-s * dx + c * dy) < 0.5 * size[1]
+                  and abs(1.3 - pose[2]) < 0.5 * size[2])
+            assert not on, v.get("name")
+
+
 def test_rejects_a_route_in_the_ground() -> None:
     with pytest.raises(ValueError, match="ground"):
         route_world_from_dict({"name": "x", "kind": "tunnel", "radius_m": 1.5,
                                "waypoints": [[0, 0, 1.0], [10, 0, 1.0]]})
     with pytest.raises(ValueError, match="unknown"):
-        route_world_from_dict({"name": "x", "branches": 2,
+        route_world_from_dict({"name": "x", "junctions": 2,
                                "waypoints": [[0, 0, 2.0], [10, 0, 2.0]]})
 
 
@@ -132,7 +172,8 @@ def test_score_route_judges_contact_on_truth() -> None:
     assert m["min_clearance_m"] < 0.4
 
 
-@pytest.mark.parametrize("name", ["route_clean", "route_vio", "route_drift", "route_degrade"])
+@pytest.mark.parametrize("name", ["route_clean", "route_vio", "route_drift", "route_degrade",
+                                  "route_long"])
 def test_route_profiles(name: str) -> None:
     prof = load_profile(name).with_anchor_altitude(1.5)
     assert prof.gps is None and prof.rangefinder is None

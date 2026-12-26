@@ -1,0 +1,22 @@
+# Out of a tunnel into the wind: 20 m of calm tunnel, 3 m across, then 30 m in the open with 8 m/s
+# from the side (docs/route-scenarios.md). The wind comes in over the last metre. Flown on the
+# route_exit profile, where a GPS receiver finds the sky at the exit, 1.5 m off.
+name: tunnel_exit
+seed: 1
+kind: tunnel
+radius_m: 1.5
+waypoints:
+  - [0.0, 0.0, 1.5]
+  - [20.0, 0.0, 1.5]
+  - [50.0, 0.0, 1.5]
+open_from: 1
+wind_inside: 0.1
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: across
+disturbance:
+  mean_speed: 8.0
+  gust_speed: [2.0, 4.0]
+  gust_start: [50.0, 90.0]
+  turb_sigma: 1.0

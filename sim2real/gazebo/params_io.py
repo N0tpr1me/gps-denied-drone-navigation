@@ -17,6 +17,7 @@ from envs.disturbance import DisturbanceParams
 
 HEADER = "structure-hold-wind-params v1"
 
+_ZONES = ("zone_from", "zone_to", "zone_edge", "zone_gain", "zone_open", "zone_along")
 # Field name -> trailing shape per env (after the leading num_envs axis). Order is the file
 # order; the C++ reader is keyed by name so it does not depend on it.
 _FIELDS: dict[str, tuple[int, ...] | None] = {
@@ -54,6 +55,8 @@ _FIELDS: dict[str, tuple[int, ...] | None] = {
     "surface2_shed_omega": (),
     "surface2_shed_phase": (),
     "surface2_wake_length": (),
+    "zone_dir": (3,),
+    **{name: None for name in _ZONES},  # (Z,), or (0,) without wind zones
 }
 # Fields added with the near-wall flow (docs/near-wall-flow.md). Files written before it
 # lack them; they read as the flow switched off.
@@ -65,7 +68,7 @@ _OPTIONAL = {"wall_deflect": 0.0, "wall_tangent": 0.0, "wall_recirc": 0.0,
              "has_surface2": 0.0, "surface2_point": 0.0, "surface2_normal": 0.0,
              "surface2_decay": 1.0, "surface2_floor": 1.0, "surface2_shed_amp": 0.0,
              "surface2_shed_omega": 0.0, "surface2_shed_phase": 0.0,
-             "surface2_wake_length": 1.0}
+             "surface2_wake_length": 1.0, "zone_dir": 0.0}
 
 
 def write_params(path: str | Path, p: DisturbanceParams, env: int = 0) -> None:
@@ -93,8 +96,8 @@ def read_params(path: str | Path) -> DisturbanceParams:
         if int(count) != len(values):
             raise ValueError(f"{path}: field '{name}' has {len(values)} values, not {count}")
         fields[name] = np.array([float(v) for v in values], dtype=np.float64)
-    for name in ("wake_amp", "wake_phase"):
-        fields.setdefault(name, np.zeros(0))  # no wake sinusoids: the flow is off
+    for name in ("wake_amp", "wake_phase", *_ZONES):
+        fields.setdefault(name, np.zeros(0))  # the flow is off, or no wind zones
     missing = set(_FIELDS) - set(fields) - set(_OPTIONAL)
     if missing:
         raise ValueError(f"{path}: missing fields {sorted(missing)}")
@@ -112,6 +115,7 @@ def read_params(path: str | Path) -> DisturbanceParams:
         "turb_phase": (3, m),
         "wake_amp": (3, m_wake),
         "wake_phase": (3, m_wake),
+        **{name: (fields["zone_from"].size,) for name in _ZONES},
     }
     arrays = {}
     for name, shape in shapes.items():

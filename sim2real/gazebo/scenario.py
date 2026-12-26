@@ -4,8 +4,9 @@ A scenario is one YAML file (``sim2real/gazebo/scenarios/*.yaml``) with the worl
 pose, the wall, an optional second surface (the deck over the drone in ``bridge_deck``;
 docs/bridge-holds.md), the ``envs.disturbance`` config, the seed, the hover to fly,
 optionally a surface pass flown in it (``pass``; docs/surface-passes.md "In Gazebo") and
-optionally a payload fixed under the x500 (``payload: {mass_kg, offset_down_m}``; the SITL
-image adds it to the model before PX4 spawns it, ``sim2real/docker/add_payload.py``). A ``job``
+optionally a payload fixed under the x500 (``payload: {mass_kg, offset_down_m, offset_right_m}``)
+or one damaged propeller (``prop: {rotor, thrust_loss, imbalance_gcm}``, docs/damaged-prop.md);
+the SITL image writes both into the model before PX4 spawns it (``sim2real/docker/``). A ``job``
 block instead of ``pass`` is a whole inspection job, several passes in one flight
 (docs/whole-job.md). The world defaults to ``wall_slab``, so every scenario written before the
 others flies where it did. ``sample_scenario``
@@ -56,14 +57,33 @@ class Hover:
 @dataclass(frozen=True)
 class Payload:
     """A rigid payload fixed under the vehicle's base_link: a 0.10 x 0.10 x 0.05 m box of
-    ``mass_kg`` whose centre sits ``offset_down_m`` below it. Mass 0 means none."""
+    ``mass_kg`` whose centre sits ``offset_down_m`` below it and ``offset_right_m`` to its
+    right. Mass 0 means none."""
 
     mass_kg: float = 0.0
     offset_down_m: float = 0.05
+    offset_right_m: float = 0.0
 
     def __post_init__(self) -> None:
         if self.mass_kg < 0 or self.offset_down_m < 0:
             raise ValueError("payload mass_kg and offset_down_m must be >= 0")
+
+
+@dataclass(frozen=True)
+class Prop:
+    """One damaged propeller, from take-off on (docs/damaged-prop.md): it pulls ``thrust_loss``
+    less at the same speed and, with ``imbalance_gcm`` (missing mass times its distance from the
+    axis, g cm), shakes the airframe once per turn. Rotors as in the x500's model: 0 front right,
+    1 rear left, 2 front left, 3 rear right."""
+
+    rotor: int = 0
+    thrust_loss: float = 0.0
+    imbalance_gcm: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.rotor not in (0, 1, 2, 3) or not 0 <= self.thrust_loss < 1 \
+                or self.imbalance_gcm < 0:
+            raise ValueError("prop needs rotor 0 to 3, 0 <= thrust_loss < 1, imbalance_gcm >= 0")
 
 
 @dataclass(frozen=True)
@@ -194,6 +214,7 @@ class Scenario:
     surface_pass: SurfacePass | None = None
     job: Job | None = None  # a whole inspection job flown instead (sim2real/px4/run_job.py)
     payload: Payload = field(default_factory=Payload)
+    prop: Prop | None = None
 
     @property
     def wall_clearance(self) -> float:
@@ -207,6 +228,7 @@ class Scenario:
         known = {
             "name", "seed", "spawn", "wall", "disturbance", "wind_heading_deg", "hover",
             "world", "surface2", "pass", "job", "payload",
+            "prop",
         }
         unknown = set(d) - known
         if unknown:
@@ -253,6 +275,7 @@ class Scenario:
             surface_pass=SurfacePass(**d["pass"]) if d.get("pass") else None,
             job=Job.from_dict(d["job"]) if d.get("job") else None,
             payload=Payload(**(d.get("payload") or {})),
+            prop=Prop(**d["prop"]) if d.get("prop") else None,
         )
 
 
@@ -294,10 +317,17 @@ def sample_scenario(sc: Scenario) -> DisturbanceParams:
                          **second)
 
 
-def payload_environment(sc: Scenario) -> dict[str, str]:
-    """The SITL image's environment for the scenario's payload (``sim2real/docker/
-    entrypoint.sh`` hands it to ``add_payload.py``); empty without one."""
-    if sc.payload.mass_kg <= 0:
-        return {}
-    return {"STRUCTURE_HOLD_PAYLOAD_KG": repr(float(sc.payload.mass_kg)),
-            "STRUCTURE_HOLD_PAYLOAD_OFFSET_M": repr(float(sc.payload.offset_down_m))}
+def model_environment(sc: Scenario) -> dict[str, str]:
+    """The SITL image's environment for the scenario's payload and damaged propeller
+    (``sim2real/docker/entrypoint.sh`` hands it to ``add_payload.py`` and ``damage_prop.py``);
+    empty for the stock x500."""
+    env = {}
+    if sc.payload.mass_kg > 0:
+        env |= {"STRUCTURE_HOLD_PAYLOAD_KG": repr(float(sc.payload.mass_kg)),
+                "STRUCTURE_HOLD_PAYLOAD_OFFSET_M": repr(float(sc.payload.offset_down_m)),
+                "STRUCTURE_HOLD_PAYLOAD_RIGHT_M": repr(float(sc.payload.offset_right_m))}
+    if sc.prop is not None:
+        env |= {"STRUCTURE_HOLD_PROP_ROTOR": str(sc.prop.rotor),
+                "STRUCTURE_HOLD_PROP_THRUST_LOSS": repr(float(sc.prop.thrust_loss)),
+                "STRUCTURE_HOLD_PROP_IMBALANCE_GCM": repr(float(sc.prop.imbalance_gcm))}
+    return env

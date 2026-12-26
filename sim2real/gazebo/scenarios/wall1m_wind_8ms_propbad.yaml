@@ -1,0 +1,17 @@
+# wall1m_wind_8ms on a drone with a badly chipped propeller (docs/damaged-prop.md): about 2 cm
+# gone from one blade tip of the front right propeller, 0.31 g at 11.5 cm, and 15 % less pull.
+name: wall1m_wind_8ms_propbad
+seed: 1
+spawn: {x: -1.0, y: 0.0, z: 0.0, yaw_deg: 0.0}   # 1 m from the wall (x = 0), nose toward it
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}
+wind_heading_deg: 0.0
+disturbance:
+  mean_speed: 8.0
+  num_gusts: 2
+  gust_start: [40.0, 65.0]   # both inside the 60 s hover (it starts ~25 s sim time)
+  gust_duration: [1.0, 2.0]
+  gust_speed: [2.0, 4.0]
+  turb_sigma: 1.0
+  turb_tau: 1.0
+hover: {altitude: 2.5, hover_s: 60.0}
+prop: {rotor: 0, thrust_loss: 0.15, imbalance_gcm: 3.6}

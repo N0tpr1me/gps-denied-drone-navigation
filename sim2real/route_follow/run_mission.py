@@ -29,6 +29,11 @@ take-off from the floor (where the clearance is zero) is not judged.
     python -m sim2real.route_follow.run_mission --label tuned_mission --jobs auto \\
         --params eval/baselines/px4_tuned_v2.params --seeds 1 2 3 4 5 6 7 8   # every route
 
+``--policy training/policies/route_follow_v2.onnx`` flies a Route Follow policy over PX4's Offboard
+link instead of the Mission (``policy_flight.py``), on the same routes, wind and estimate and with
+the same score; its window runs from the moment the target starts moving to the landing.
+``--no-ranges`` flies it without its rangefinders.
+
 Each flight writes ``runs/<time>_sitl_route_<route>_<profile>_<commit>/`` (``config.yaml``,
 ``world.sdf``, ``mission.json``, the wind and estimate files and their verification as
 ``sim2real.estimate_bridge.run_estimate``, ``summary.json`` from the flight, ``flight.ulg``,
@@ -62,6 +67,7 @@ from eval.baselines.run_baseline import cpu_slots, host_label
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.gps import enu_to_lat_lon_alt
 from sim2real.estimate_bridge.params import read_params, to_environment
+from sim2real.estimate_bridge.run_estimate import gps_as_expected, px4_params_for
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import (
@@ -73,6 +79,7 @@ from sim2real.gazebo.run_scenario import (
 )
 from sim2real.gazebo.verify_trace import verify as verify_wind
 from sim2real.route_follow.world import (
+    BENCHMARK,
     RouteWorld,
     load_route_world,
     route_world_names,
@@ -88,6 +95,7 @@ CONTACT_RADIUS_M = 0.40  # the x500, as eval/configs/route_follow_*.yaml
 COMPLETE_TOL_M = 0.5  # eval/route_follow.py
 ACCEPTANCE_M = 0.5  # each waypoint's acceptance radius: a tunnel plan, not PX4's 2 m default
 DEFAULT_PROFILE = "route_vio"
+EXIT_M = 5.0  # a route out of a tunnel: scored apart this far either side of the exit
 METRICS = ("cross_track_p95_m", "cross_track_max_m", "track_p95_m", "min_clearance_m",
            "end_error_m", "time_s")
 # Gazebo's real-time factor, sampled beside the flight (``<run>/rtf_samples.txt``, lines of
@@ -131,6 +139,33 @@ def mission_json(rw: RouteWorld) -> dict[str, Any]:
             "end_hold_s": rw.end_hold_s, "planned_s": rw.walls.duration}
 
 
+def policy_window(events: dict[str, float], log_start_s: float) -> tuple[float, float] | None:
+    """A policy flight's window: from the target's start to the end of the hold on the last
+    waypoint, both noted on PX4's clock by ``policy_flight.py``; the log starts at
+    ``log_start_s`` on that clock. None for a flight that never started its route."""
+    if "route_start_boot_s" not in events or "route_end_boot_s" not in events:
+        return None
+    return (events["route_start_boot_s"] - log_start_s, events["route_end_boot_s"] - log_start_s)
+
+
+def write_policy(path: Path, onnx: Path, rw: RouteWorld) -> dict[str, Any]:
+    """Pack the policy and the route for ``policy_flight.py``; returns the settings it flies
+    with. The airframe the policy asks thrust of is its training env's."""
+    from envs.route_follow import RouteFollowConfig
+    from envs.sims.torch_quad import GRAVITY
+    from sim2real.px4.tools.export_policy_header import parse_mlp
+    from sim2real.route_follow.observe import pack
+
+    meta = json.loads(onnx.with_suffix(".json").read_text())
+    cfg = RouteFollowConfig.from_dict(meta["env_cfg"])
+    settings = {"history": meta["input"]["history"], "env_cfg": meta["env_cfg"],
+                "max_thrust_n": cfg.quad.max_thrust,
+                "hover_thrust_n": cfg.quad.mass * GRAVITY,
+                "thrust_cmd_range": list(cfg.actuation.thrust_cmd_range)}
+    pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from)
+    return settings
+
+
 def mission_window(modes: dict[str, Any] | None) -> tuple[float, float] | None:
     """From the switch into Mission mode to the commanded Land, from ``ulog_checks.modes``.
     PX4 drops to Hold when the mission completes, so the end hold on the last waypoint is
@@ -167,7 +202,15 @@ def score_route(t: np.ndarray, pos: np.ndarray, rw: RouteWorld, window: tuple[fl
     contact = bool(np.any(clear < contact_radius_m))
     end_error = float(dist_end[-1])
     completed = bool(mission_finished and end_error <= COMPLETE_TOL_M and not contact)
+    extra = {}
+    if w.open_from is not None:
+        past = (pp - w.exit) @ w.exit_x
+        near = (past >= -EXIT_M) & (past <= EXIT_M)
+        extra = {"tunnel_cross_track_p95_m": float(np.percentile(xt[past < 0], 95)),
+                 "exit_cross_track_max_m": float(xt[near].max()) if near.any() else math.nan,
+                 "exit_clearance_min_m": float(clear[near].min()) if near.any() else math.nan}
     return {
+        **extra,
         "window_s": [float(window[0]), float(window[1])],
         "cross_track_p95_m": float(np.percentile(xt, 95)),
         "cross_track_max_m": float(xt.max()),
@@ -187,8 +230,15 @@ def score_route(t: np.ndarray, pos: np.ndarray, rw: RouteWorld, window: tuple[fl
     }
 
 
+def controller_name(policy: Path | None, ranges: bool = True) -> str:
+    if policy is None:
+        return "stock PX4 Mission mode"
+    return f"policy {policy.stem}" + ("" if ranges else " without rangefinders")
+
+
 def docker_command(image: str, out: Path, rw: RouteWorld, name: str, env: dict[str, str],
-                   cpuset: str | None = None) -> list[str]:
+                   cpuset: str | None = None, flight: list[str] | None = None) -> list[str]:
+    """``flight``: the script that flies and its own options; default the Mission."""
     cmd = ["docker", "run", "--rm", "--name", name, *isolation_options(name, cpuset),
            "-v", f"{out}:/out", "-v", f"{REPO_ROOT}:/repo:ro",
            "-v", f"{out / 'world.sdf'}:{PX4_WORLDS}/{rw.world_name}.sdf:ro",
@@ -198,23 +248,28 @@ def docker_command(image: str, out: Path, rw: RouteWorld, name: str, env: dict[s
            "-e", "ESTIMATE_BRIDGE_PROFILE=/out/estimate_config.yaml"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
-    return cmd + [image, "with-sitl", "python3", "/repo/sim2real/route_follow/mission_flight.py",
-                  "--mission", "/out/mission.json", "--out", "/out/summary.json"]
+    script, *options = flight or ["mission_flight.py"]
+    return cmd + [image, "with-sitl", "python3", f"/repo/sim2real/route_follow/{script}",
+                  *options, "--mission", "/out/mission.json", "--out", "/out/summary.json"]
 
 
 def score_flight(out: Path, rw: RouteWorld, contact_radius_m: float) -> dict[str, Any]:
     """Read the flight's ulog: EKF health over the mission and the route metrics."""
-    from eval.ulog import read_ulog
+    from eval.ulog import load_topics, read_ulog
     from sim2real.estimate_bridge.ulog_checks import analyse
 
     summary = json.loads((out / "summary.json").read_text()) if (out / "summary.json"
                                                                  ).exists() else {}
     ekf = analyse(out / "flight.ulg", rw.takeoff_alt_m)
-    window = mission_window(ekf.get("modes"))
+    if (out / "policy.npz").exists():
+        window = policy_window(summary.get("events") or {},
+                               load_topics(out / "flight.ulg")[1] * 1e-6)
+    else:
+        window = mission_window(ekf.get("modes"))
     ekf_win = analyse(out / "flight.ulg", rw.takeoff_alt_m, window) if window else ekf
     (out / "ekf.json").write_text(json.dumps(ekf_win, indent=2) + "\n")
     if window is None:
-        raise ValueError("the log never shows Mission mode followed by another mode")
+        raise ValueError("the flight never started its route, or the log does not show its end")
     trace = read_ulog(out / "flight.ulg")
     metrics = score_route(trace.t, trace.pos, rw, window,
                           bool(summary.get("mission_finished")), contact_radius_m)
@@ -223,13 +278,13 @@ def score_flight(out: Path, rw: RouteWorld, contact_radius_m: float) -> dict[str
 
 
 def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: str,
-            runs_dir: Path, container: str, cpuset: str | None,
-            contact_radius_m: float) -> dict[str, Any]:
+            runs_dir: Path, container: str, cpuset: str | None, contact_radius_m: float,
+            policy: Path | None = None, ranges: bool = True) -> dict[str, Any]:
     """One flight: write its files, fly it in the image, verify and score it."""
     prof = load_profile(profile).with_seed(seed).with_anchor_altitude(rw.takeoff_alt_m)
-    if prof.gps is not None or prof.rangefinder is not None:
-        raise ValueError("route profiles fly GPS-free with no wall rangefinder")
-    px4_params = read_params(params_path)
+    if prof.rangefinder is not None:
+        raise ValueError("route profiles have no wall rangefinder")
+    px4_params = px4_params_for(prof, params_path)
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(runs_dir, f"{stamp}_sitl_route_{rw.name}_{prof.name}_{commit}")
@@ -244,9 +299,15 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
               "params_file": str(params_path), "commit": commit, "image": image,
               "world": rw.world_name, "spawn": rw.spawn_pose,
               "waypoints": rw.waypoints.tolist(), "speed_mps": rw.speed,
-              "contact_radius_m": contact_radius_m, "disturbance": params_summary(wind)}
+              "contact_radius_m": contact_radius_m, "disturbance": params_summary(wind),
+              "controller": controller_name(policy, ranges)}
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-    cmd = docker_command(image, out, rw, container, to_environment(px4_params), cpuset)
+    flight = None
+    if policy is not None:
+        write_policy(out / "policy.npz", policy, rw)
+        flight = ["policy_flight.py", "--policy", "/out/policy.npz", "--seed", str(seed),
+                  *([] if ranges else ["--no-ranges"])]
+    cmd = docker_command(image, out, rw, container, to_environment(px4_params), cpuset, flight)
     print("run folder:", out, flush=True)
     log = out / "runner.log"
     with open(log, "w") as f:
@@ -273,6 +334,7 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
             report["metrics"] = scored["metrics"]
             ekf = scored["ekf"]
             report["gps_free"] = bool(ekf["gps_free"])
+            report["gps_as_expected"] = gps_as_expected(prof, ekf)
             report["vision_fused"] = bool(ekf["vision_fused"])
             report["failsafe_fraction"] = (ekf.get("modes") or {}).get("failsafe_fraction")
             report["modes"] = (ekf.get("modes") or {}).get("sequence")
@@ -282,7 +344,7 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
         report["score_error"] = "no flight.ulg"
     m = report.get("metrics") or {}
     report["ok"] = bool(status == 0 and report["estimate_ok"] and report["wind_ok"]
-                        and report.get("gps_free") and report.get("vision_fused") and m)
+                        and report.get("gps_as_expected") and report.get("vision_fused") and m)
     (out / "route_summary.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -332,7 +394,8 @@ def fmt(x: Any, nd: int = 2) -> str:
 
 
 def table(batch: dict[str, Any]) -> str:
-    lines = [f"Stock PX4 Mission mode, `{batch['label']}` (`{batch['params']}`), profile "
+    who = batch.get("controller", controller_name(None))
+    lines = [f"{who[0].upper()}{who[1:]}, `{batch['label']}` (`{batch['params']}`), profile "
              f"`{batch['profile']}`, commit {batch['commit']}", "",
              "| route | seed | cross-track p95 m | worst m | min clearance m | done | crash "
              "| time / planned s | RTF mean / min |", "|---|---|---|---|---|---|---|---|---|"]
@@ -367,9 +430,11 @@ def log_line(r: dict[str, Any], batch: dict[str, Any], when: str) -> str:
               f"(target {fmt(r['planned_s'], 1)} s)"
               + (f", Gazebo RTF {fmt(r['rtf_mean'])} (min {fmt(r['rtf_min'])})"
                  if r.get("rtf_n") else ""))
+    who = batch.get("controller", controller_name(None))
     return (f"| {when} | {r['run']} | {batch['commit']} | sim2real/route_follow/run_mission "
-            f"{batch['label']} (stock PX4 Mission mode): {r['route']} seed {r['seed']}, "
-            f"{batch['profile']} estimate, `{batch['params']}`, GPS off | {batch['host']} "
+            f"{batch['label']} ({who}): {r['route']} seed {r['seed']}, "
+            f"{batch['profile']} estimate, `{batch['params']}`, GPS {batch.get('gps', 'off')} "
+            f"| {batch['host']} "
             f"| {status} | {result} | {{vs}} |")
 
 
@@ -452,7 +517,9 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
     batch: dict[str, Any] = {"label": args.label, "params": str(params_rel), "commit": commit,
                              "profile": args.profile, "routes": list(args.routes),
                              "seeds": list(args.seeds), "host": host_label(len(slots)),
-                             "jobs": len(slots), "rows": []}
+                             "jobs": len(slots), "rows": [],
+                             "controller": controller_name(args.policy, not args.no_ranges),
+                             "gps": "off" if load_profile(args.profile).gps is None else "on"}
     flights = [(name, seed) for name in args.routes for seed in args.seeds]
     order = {f: i for i, f in enumerate(flights)}
     free: queue.Queue[tuple[int, str | None]] = queue.Queue()
@@ -469,7 +536,8 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
         when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
         try:
             report = fly_one(rw, args.profile, seed, params, args.image, args.runs_dir,
-                             f"px4-route-{stamp}-{slot}", cpuset, args.contact_radius_m)
+                             f"px4-route-{stamp}-{slot}", cpuset, args.contact_radius_m,
+                             args.policy, not args.no_ranges)
         except Exception as exc:
             print(f"{name} seed {seed}: {type(exc).__name__}: {exc}", flush=True)
             return
@@ -507,9 +575,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rescore", type=Path, metavar="BATCH_DIR",
                     help="score a flown batch again from its ulogs and exit")
     ap.add_argument("--routes", nargs="+", default=None,
-                    help=f"route worlds (default: all of {route_world_names()})")
+                    help=f"route worlds, of {route_world_names()} (default: the benchmark's "
+                         f"four, {', '.join(BENCHMARK)})")
     ap.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
     ap.add_argument("--profile", default=DEFAULT_PROFILE, help="estimate profile name or path")
+    ap.add_argument("--policy", type=Path,
+                    help="fly this Route Follow policy (.onnx beside its .json), not the Mission")
+    ap.add_argument("--no-ranges", action="store_true",
+                    help="with --policy: fly it without its rangefinders")
     ap.add_argument("--no-scenario-seed", dest="scenario_seed_from_seed", action="store_false",
                     help="keep each route file's wind seed instead of the flight's seed")
     ap.add_argument("--image", default=DEFAULT_IMAGE)
@@ -536,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.label or not args.params:
         ap.error("--label and --params are required unless --rescore is given")
-    args.routes = args.routes or route_world_names()
+    args.routes = args.routes or list(BENCHMARK)
     worlds = [load_route_world(name) for name in args.routes]  # fail before any flight
     load_profile(args.profile)
     read_params(args.params)

@@ -1,0 +1,21 @@
+# In and back out: a corridor 3 m wide and 2.6 m tall, 25 m in, a turn on the spot, 25 m back,
+# past a side tunnel on either hand (docs/route-scenarios.md). It ends where it began, so how far
+# off it lands is how far the position drifted.
+name: there_and_back
+seed: 1
+kind: corridor
+width_m: 3.0
+height_m: 2.6
+waypoints:
+  - [0.0, 0.0, 1.3]
+  - [25.0, 0.0, 1.3]
+  - [0.0, 0.0, 1.3]
+branches:
+  - {segment: 0, at_m: 8.0, side: left, length_m: 5.0, scale: 0.8}
+  - {segment: 0, at_m: 17.0, side: right, length_m: 5.0, scale: 0.8}
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+disturbance:
+  gust_start: [32.0, 90.0]

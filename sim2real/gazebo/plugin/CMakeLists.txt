@@ -13,7 +13,7 @@ endif()
 find_package(gz-sim8 REQUIRED)
 find_package(gz-plugin2 REQUIRED COMPONENTS register)
 
-add_library(StructureHoldWind SHARED WindAdapter.cc)
+add_library(StructureHoldWind SHARED WindAdapter.cc RotorImbalance.cc)
 target_link_libraries(StructureHoldWind PRIVATE gz-sim8::gz-sim8 gz-plugin2::register)
 
 # No Gazebo dependency: the parity test builds this one with plain g++ as well.

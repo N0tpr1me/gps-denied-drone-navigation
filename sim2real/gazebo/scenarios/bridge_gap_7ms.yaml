@@ -1,0 +1,26 @@
+# Between two bridges side by side (docs/wind-by-place.md): a 60 s hold 1 m off the side of one
+# bridge, in the wake of the other one upwind. 7 m/s mean wind (16 mph, the speed at which a
+# drone in a US bridge study was "very unstable" there), up and down gusts as strong as the
+# level ones, and the upwind deck shedding vortices past the drone.
+name: bridge_gap_7ms
+seed: 1
+spawn: {x: -1.0, y: 0.0, z: 0.0, yaw_deg: 0.0}   # 1 m from the bridge's side (x = 0), nose toward it
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}
+# The upwind deck's wake, not a surface: level with the drone, no shelter of its own.
+surface2: {point: [0.0, 0.0, 2.5], normal_toward: [0.0, 0.0, 1.0], across: [1.0, 0.0, 0.0], solid: false}
+wind_heading_deg: 0.0
+disturbance:
+  mean_speed: 7.0
+  num_gusts: 2
+  gust_start: [40.0, 65.0]   # both inside the 60 s hover
+  gust_duration: [1.0, 2.0]
+  gust_speed: [2.0, 4.0]
+  turb_sigma: 1.5            # 21 % of the mean wind
+  turb_vertical_ratio: 1.0   # up and down as strong as sideways (half elsewhere)
+  turb_tau: 1.0
+  surface2_floor: 1.0
+  surface2_shed_amp: [0.3, 0.4]       # 2.1 to 2.8 m/s up and down
+  surface2_shed_width: [1.0, 2.0]     # a 1 to 2 m deep deck: 0.35 to 1 Hz
+  surface2_shed_strouhal: [0.1, 0.15]
+  surface2_wake_length: 4.0
+hover: {altitude: 2.5, hover_s: 60.0}

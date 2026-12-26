@@ -1,0 +1,15 @@
+# Out of a tunnel (docs/route-scenarios.md): route_vio, and an RTK receiver that has no sky in the
+# tunnel. From 1 m before the exit (x = 20 m, routes/tunnel_exit.yaml) it reports a fixed solution
+# 1.5 m to the right of the truth, as one that has just come back beside a rock face can. EKF2
+# wants ten good seconds before it fuses it (EKF2_REQ_GPS_H), so the step comes about 10 m out;
+# the drone that follows it moves left, with the side wind.
+name: route_exit
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {bias_walk_std_m_per_sqrt_s: 0.02, bias_max_m: 0.5}
+gps: {rate_hz: 10.0, fix: rtk_fixed, sky_from_x_m: 19.0}
+gps_faults:
+  - {kind: gps_jump, at_s: 0.0, duration_s: 0.0, offset_m: 1.5, direction: [0.0, -1.0, 0.0]}

@@ -32,6 +32,11 @@ A second surface (off unless ``sample_params`` places one; docs/bridge-holds.md)
 bridge deck overhead, adds its own shelter factor (the two multiply) and the vortices a deck
 sheds from its edges in a crosswind.
 
+Wind zones (``DisturbanceConfig.zones``, none by default; docs/wind-by-place.md) make the wind
+depend on where along the surface the drone is: past a building corner or in front of a gap the
+wall no longer shelters it, the wind is faster and part of it runs along the wall. Each zone is a
+stretch along the surface with soft edges.
+
 The force is drag on the air velocity relative to the drone:
 
     v_rel = air(t, pos) - velocity,   air = g(d) * wind(t) + near-wall flow
@@ -43,7 +48,7 @@ using it must not add its own translational drag. A simulator that already model
 
 Frames and units follow docs/conventions.md: world ENU, SI units, arrays ``(num_envs, ...)``.
 
-Not modelled yet: variation along the surface (every term depends on distance only), the
+Not modelled yet: variation along the surface other than the zones, variation up it, the
 yaw torque near the wall (the published case shows it changing sign, but one data point is
 not enough to fit it), and the near-wall flow of the second surface beyond its shelter and
 edge shedding. Ground, ceiling and wall effect on the rotors are in ``envs/ambient``. The
@@ -73,6 +78,26 @@ def _pair(value: Any, name: str) -> tuple[float, float]:
     if lo > hi:
         raise ValueError(f"{name}: range ({lo}, {hi}) has min > max")
     return lo, hi
+
+
+@dataclass(frozen=True)
+class WindZone:
+    """A stretch along the first surface where the wind is different. Positions are metres
+    along the surface from ``wall_point``, positive to the right of someone facing it; the
+    change comes in and goes out as a tanh ``edge_m`` wide."""
+
+    from_m: float
+    to_m: float
+    gain: float = 1.0  # times the free-stream wind, gusts and turbulence with it
+    open: float = 0.0  # how much of the surfaces' shelter is gone: 1 all of it
+    along: float = 0.0  # extra wind along the surface, times the free-stream speed, + right
+    edge_m: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not self.from_m < self.to_m or not self.edge_m > 0:
+            raise ValueError("a wind zone needs from_m < to_m and edge_m > 0")
+        if not self.gain >= 0 or not 0 <= self.open <= 1:
+            raise ValueError("a wind zone needs gain >= 0 and open in 0 to 1")
 
 
 @dataclass(frozen=True)
@@ -148,8 +173,16 @@ class DisturbanceConfig:
     # (the mean wind is horizontal otherwise) and sheltered like the rest of it. Off by
     # default and drawn last, so every config written before it flies the same air.
     mean_vertical: tuple[float, float] = (0.0, 0.0)
+    # Wind that changes along the surface: a list of WindZone keys. Fixed, nothing is drawn.
+    # Zones may not overlap (their middles; the soft edges may).
+    zones: Any = ()
 
     def __post_init__(self) -> None:
+        zones = tuple(sorted((z if isinstance(z, WindZone) else WindZone(**z)
+                              for z in self.zones or ()), key=lambda z: z.from_m))
+        if any(a.to_m > b.from_m for a, b in zip(zones, zones[1:], strict=False)):
+            raise ValueError("wind zones must not overlap")
+        object.__setattr__(self, "zones", zones)
         for f in fields(self):
             if f.type.startswith("tuple"):
                 object.__setattr__(self, f.name, _pair(getattr(self, f.name), f.name))
@@ -231,6 +264,14 @@ class DisturbanceParams:
     surface2_shed_omega: Any  # (N,) rad/s
     surface2_shed_phase: Any  # (N,) rad
     surface2_wake_length: Any  # (N,) m
+    # Wind zones along the first surface; Z is 0 without any.
+    zone_dir: Any  # (N, 3) unit, along the surface: to the right of someone facing it
+    zone_from: Any  # (N, Z) m along zone_dir from wall_point
+    zone_to: Any  # (N, Z) m
+    zone_edge: Any  # (N, Z) m
+    zone_gain: Any  # (N, Z)
+    zone_open: Any  # (N, Z)
+    zone_along: Any  # (N, Z)
 
     @property
     def num_envs(self) -> int:
@@ -309,6 +350,8 @@ def sample_params(
                        surface2_across)
     if cfg.mean_vertical != (0.0, 0.0):
         mean_wind[:, 2] = u(cfg.mean_vertical)
+    if cfg.zones and not has_wall:
+        raise ValueError("wind zones lie along a surface: place one")
 
     return DisturbanceParams(
         mean_wind=mean_wind,
@@ -327,7 +370,21 @@ def sample_params(
         wall_floor=wall_floor,
         **flow,
         **second,
+        **_zones(cfg, n, unit_normal),
     )
+
+
+def _zones(cfg: DisturbanceConfig, n: int, normal: np.ndarray) -> dict[str, np.ndarray]:
+    """The wind zones' fields, the same for every env."""
+    def column(name: str) -> np.ndarray:
+        return np.tile(np.array([getattr(z, name) for z in cfg.zones], dtype=float), (n, 1))
+
+    # Angle 0 of _surface_direction is normal x up. Facing the surface is -normal, whose
+    # right-hand side is (-normal) x up, the other way.
+    right = -_surface_direction(normal, np.zeros(n)) if cfg.zones else np.zeros((n, 3))
+    return dict(zone_dir=right, zone_from=column("from_m"), zone_to=column("to_m"),
+                zone_edge=column("edge_m"), zone_gain=column("gain"), zone_open=column("open"),
+                zone_along=column("along"))
 
 
 def _surface_direction(normal: np.ndarray, angle: np.ndarray) -> np.ndarray:
@@ -490,10 +547,23 @@ def _drag(xp: Any, v_rel: Any, k_lin: Any, k_quad: Any) -> Any:
     return (k_lin + k_quad * speed)[:, None] * v_rel
 
 
+def _zoned_air(xp: Any, p: DisturbanceParams, pos: Any, wind: Any, g: Any) -> Any:
+    """The sheltered wind with the zones' changes: ``g`` is the surfaces' shelter there."""
+    s = ((pos - p.wall_point) * p.zone_dir).sum(-1)[:, None]
+    inside = 0.5 * (xp.tanh((s - p.zone_from) / p.zone_edge)
+                    - xp.tanh((s - p.zone_to) / p.zone_edge))
+    g = g + (inside * p.zone_open).sum(-1) * (1.0 - g)
+    gain = 1.0 + (inside * (p.zone_gain - 1.0)).sum(-1)
+    along = (inside * p.zone_along).sum(-1) * xp.sqrt((wind * wind).sum(-1))
+    return (g * gain)[:, None] * wind + along[:, None] * p.zone_dir
+
+
 def _air(xp: Any, p: DisturbanceParams, t: Any, pos: Any) -> Any:
     wind = _wind(xp, p, t)
     g = _wall_shelter(xp, p, pos)
     air = (g * _surface2_shelter(xp, p, pos))[:, None] * wind
+    if p.zone_from.shape[-1]:
+        air = _zoned_air(xp, p, pos, wind, g * _surface2_shelter(xp, p, pos))
     # Near-wall flow. Every term is zero when the flow is off, and adding exact zeros leaves
     # the sheltered wind bit for bit as it was.
     d = _wall_distance(p, pos).clip(min=0.0)

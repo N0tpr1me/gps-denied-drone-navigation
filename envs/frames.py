@@ -65,6 +65,9 @@ def enu_flu_quat_to_ned_frd(q: np.ndarray) -> np.ndarray:
     return matrix_to_quat(_ENU_TO_NED @ quat_to_matrix(q) @ _FRD_TO_FLU)
 
 
+ned_frd_quat_to_enu_flu = enu_flu_quat_to_ned_frd  # both swaps are their own inverse
+
+
 # WGS84, the ellipsoid GPS receivers and Gazebo's spherical coordinates use.
 WGS84_A = 6378137.0  # semi-major axis, m
 WGS84_E2 = 6.69437999014e-3  # first eccentricity squared

@@ -5,11 +5,12 @@ import numpy as np
 import pytest
 
 from envs.disturbance import disturbance_force, wind_velocity
+from sim2real.estimate_bridge.run_estimate import second_surface
 from sim2real.gazebo.scenario import (
     SCENARIO_DIR,
     Scenario,
     load_scenario,
-    payload_environment,
+    model_environment,
     sample_scenario,
 )
 
@@ -110,10 +111,26 @@ def test_payload_copies_differ_only_in_name_and_payload(name):
     assert heavy.payload.mass_kg == pytest.approx(2.0643 * pct / 100, abs=1e-3)
     assert base.payload.mass_kg == 0.0
     assert replace(heavy, name=base.name, payload=base.payload) == base
-    assert payload_environment(base) == {}
-    env = payload_environment(heavy)
+    assert model_environment(base) == {}
+    env = model_environment(heavy)
     assert float(env["STRUCTURE_HOLD_PAYLOAD_KG"]) == heavy.payload.mass_kg
     assert float(env["STRUCTURE_HOLD_PAYLOAD_OFFSET_M"]) == 0.05
+
+
+@pytest.mark.parametrize("name", ["wall1m_wind_8ms_propweak", "wall1m_wind_8ms_propchip",
+                                  "wall1m_wind_8ms_propbad", "wall1m_wind_8ms_payloadside"])
+def test_damaged_drones_fly_the_benchmark_wind(name):
+    # docs/damaged-prop.md: only the drone differs from wall1m_wind_8ms.
+    base, hurt = load_scenario("wall1m_wind_8ms"), load_scenario(name)
+    assert replace(hurt, name=base.name, payload=base.payload, prop=None) == base
+    env = model_environment(hurt)
+    if hurt.prop is None:
+        assert float(env["STRUCTURE_HOLD_PAYLOAD_RIGHT_M"]) == hurt.payload.offset_right_m > 0
+    else:
+        assert env["STRUCTURE_HOLD_PROP_ROTOR"] == "0"
+        assert float(env["STRUCTURE_HOLD_PROP_THRUST_LOSS"]) == hurt.prop.thrust_loss
+    with pytest.raises(ValueError, match="rotor"):
+        Scenario.from_dict({"name": "x", "prop": {"rotor": 4}})
 
 
 def test_payload_rejects_negative_mass():
@@ -144,6 +161,14 @@ def test_bridge_scenarios_load_in_their_worlds(name):
         assert p.surface2_shed_amp[0] > 0
     else:
         assert not p.has_surface2[0] and p.shed_amp[0] > 0  # the pier's wake
+
+
+def test_a_wake_is_not_a_surface_to_touch():
+    # The next bridge's wake is placed level with the drone; scored as a surface, every
+    # flight through it counted as a contact.
+    assert second_surface(load_scenario("deck_open_8ms_flow")) is not None
+    wake = load_scenario("bridge_gap_7ms")
+    assert sample_scenario(wake).has_surface2[0] and second_surface(wake) is None
 
 
 def test_deck_shedding_follows_the_wind_across_the_deck():
