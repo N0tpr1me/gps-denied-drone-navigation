@@ -1,0 +1,46 @@
+# The rendered hold flights whose Basalt error is replayed in Gazebo (docs/vio-render.md "Flown in
+# Gazebo"): vio_render_wall.yaml's flight and camera, in clear air and in the three kinds of heavy
+# dust that hurt Basalt most. One seed per run, then all of them into one track file:
+#   python -m training.launch --config eval/configs/vio_render_flown.yaml --device cpu \
+#       --set "params.seeds=[1]"
+#   python -m eval.vio_render.tracks runs/<seed 1 run> ... --out-name basalt_dust \
+#       --conditions clear dust_heavy dust_cloud dark_dust
+name: vio_render_flown
+entrypoint: eval.vio_render.render
+seed: 1
+expected_hours: 0.5  # one seed x 4 conditions: ~8 min on 4 free cores, ~30 beside Gazebo flights
+gpus: 1
+params:
+  renderer: raster
+  seeds: [1]
+  workers: auto
+  keep_images: false
+  scene: {kind: wall, width_m: 10.0, height_m: 5.0, floor_z_m: -2.0, contrast: 0.6}
+  rig: {width: 640, height: 480, hfov_deg: 90.0, baseline_m: 0.08, pitch_deg: 10.0}
+  # A 1.5 m hold in 4 m/s blowing into the wall with gusts and turbulence: 3 s on the floor
+  # (Basalt starts there), 6 s take-off and approach, 70 s of hold (60 s drift windows).
+  flight: {hold_dist_m: 1.5, wind_mps: [4.0, 0.0], ground_s: 3.0, approach_s: 6.0,
+           hold_s: 70.0}
+  camera: {}
+  # Dust by visible grains per m^3 plus the haze of its fine part; light as a share of a lit hall.
+  conditions:
+    - {name: clear}
+    - {name: dust_heavy, dust_per_m3: 2000.0, haze_visibility_m: 8.0}
+    # Heavy dust arriving 21 s into the hold (kicked up, blown in) over 5 s: the VIO has
+    # started and settled in clear air, as it would before a hold.
+    - {name: dust_cloud, dust_per_m3: 2000.0, haze_visibility_m: 8.0, dust_start_s: 30.0,
+       dust_ramp_s: 5.0}
+    - {name: dark_dust, light_level: 0.02, dust_per_m3: 800.0, haze_visibility_m: 15.0}
+  basalt: {run: true, image: dronenav-basalt}
+  # As the EuRoC fits (docs/vio-fit.md), with the take-off left out.
+  fit: {skip_start_s: 10.0, hover_speed_max_mps: 0.3, walk_match_s: 20.0,
+        cap_horizon_s: 60.0}
+smoke:
+  seeds: [1]
+  flight: {hold_dist_m: 1.5, wind_mps: [4.0, 0.0], ground_s: 3.0, approach_s: 6.0,
+           hold_s: 15.0}
+  conditions:
+    - {name: clear}
+    - {name: fog_8m, fog_visibility_m: 8.0}
+    - {name: dark_dust, light_level: 0.02, dust_per_m3: 800.0, haze_visibility_m: 15.0}
+  fit: {skip_start_s: 10.0, walk_match_s: 5.0, cap_horizon_s: 10.0}
