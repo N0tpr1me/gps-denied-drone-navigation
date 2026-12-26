@@ -222,14 +222,70 @@ None void. Marks 1, 2 and 4 are met: seed 6, which had followed the VIO for 3 km
   they show that the corrected hand-over breaks nothing. That it works is shown by the forced gap
   in PX4 SIH and the unit test (`docs/combined-faults.md`).
 
-**Still open: the retreat in dust.** The wall guard moves the hold point back on two short
-readings that agree, and in dust two short returns agree often enough (above). Replayed on these
-flights, asking for a third reading cuts the retreat in steady dust from 0.39 to 0.10 m, and
-changes nothing in clear air; a surface that really comes nearer is then answered one reading
-(0.05 s) later. On the two touches above it cuts the jump from 0.48 to 0.09 m and from 0.46 m to
-nothing (replayed, not flown). The two-reading gate is a Decided row (2026-11-02), so this waits for a decision.
+**The retreat in dust: a third reading.** The wall guard moved the hold point back on two short
+readings that agree, and in dust two short returns agree often enough (above). Zain chose on
+2026-12-26 that it waits for a third (`docs/decisions.md`, `WallGuard.hpp`): the policy's input and
+Structure Hover on the rangefinder still use the second. A surface that really comes nearer is
+answered one reading (0.05 s) later. Replayed on the flights above, before flying: the jump on the
+two touches goes from 0.48 to 0.09 m and from 0.46 m to nothing, the mean retreat over a hold from
+0.06 to 0.02 m in the dust cloud and from 0.39 to 0.04 m in the dark on the four starts without a
+runaway or a floor offset, and clear air is unchanged.
 
-Whatever is decided: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
+Pass marks for the flights with it, written before the first (v24 with its rangefinder, 4 m/s,
+8 seeds a batch, 64 flights; "before" is the same batch on the module without it):
+
+1. `field_dust_silence`, 16 flights: 0 touched (props touch at 0.40 m), every trip hands back to
+   Structure Hover.
+2. The Basalt dust cloud and dust in the dark: 0 touched, mean retreat of the hold point smaller
+   than before (0.06 and 0.48 m) and the wall distance no further off (0.27 and 0.42 m).
+3. Where the guard must act, one reading later: the 1.5 m GPS jump (`field_gps_jump`) and the
+   racking pass that starts in front of an empty slot (`rack_pass_from_gap`), 0 touched, closest
+   no more than 0.05 m nearer than before (0.91 and 0.89 m).
+4. Glass (`glass_at_engage`) and the healthy benchmark hold: 0 touched, p95 no more than a tenth
+   over before (0.157 and 0.178 m).
+
+| Test (v24, 8 seeds unless said) | Two readings | Three readings |
+| --- | --- | --- |
+| `field_dust_silence`, 16 flights | **2 touched** (0.390 and 0.397 m) | **0 touched**, closest 0.45 m; 16 of 16 to Structure Hover; up to 5.7 m along the wall |
+| Dust cloud (Basalt) | 0 touched, closest 0.67 m; retreat 0.06 m; wall distance 0.27 m off | 0 touched, closest 0.68 m; retreat 0.02 m; wall distance 0.32 m off |
+| Dust in the dark (Basalt) | 0 touched, closest 0.84 m; retreat 0.48 m; wall distance 0.42 m off | 0 touched, closest 0.86 m; retreat 0.24 m; wall distance 0.41 m off |
+| 1.5 m GPS jump | 0 touched, closest 0.91 m | 0 touched, closest 0.91 m |
+| Racking pass from an empty slot | 0 touched, closest 0.89 m | 0 touched, closest 0.82 m |
+| Glass | p95 0.193 m, closest 0.88 m | p95 0.175 m, closest 0.88 m |
+| Healthy hold | p95 0.178 m | p95 0.176 m, closest 0.89 m |
+
+None void. Marks 1 and 4 are met (the 0.157 m of mark 4 is glass without the height, 0.151 m now;
+the table has both with it). The closest 0.45 m is the drone coasting blind after the camera
+died, before the hand-over (F61 in the safety manual), not the guard: when the camera came back on
+that seed the hold point moved 0.07 m, where it had jumped 0.48 m. Two misses, neither from the
+third reading:
+
+- **Mark 3**, by 0.02 m: the worst racking flight came to 0.82 m, 0.07 m nearer than before. The guard
+  did not move the hold point on any racking flight, before or after.
+- **Mark 2**: less retreat, but the wall distance in the dust cloud was 0.05 m further off. Replayed
+  from the logs, the policy's own range input did that, and it does the same with either rule: a
+  return a little short (0.69 m after 0.91) passes its 0.25 m gate as motion, and the wall behind it
+  then counts as a new surface 0.4 m farther away. The drone goes out to it. The input ended on a
+  wrong distance on 6 of the 16 dust flights before and 10 of 16 after, up to 0.8 m, and the drone
+  ended where the replay puts the input, within 0.15 m on all but two.
+
+To separate the two, both dust batches were flown again side by side, with and without the third
+reading. Written before those flights: the rule passes if, over all 16 flights a build, 0 touch, the
+retreat is smaller with it, and the wall distance, less what the replayed range input explains, is no
+further off with it than without.
+
+| 16 flights a build, side by side | Two readings | Three readings |
+| --- | --- | --- |
+| Touched, closest | 0, 0.67 m | 0, 0.68 m |
+| Mean retreat of the hold point, dust cloud / dark | 0.07 / 0.49 m | 0.02 / 0.24 m |
+| Wall distance off, dust cloud / dark | 0.34 / 0.52 m | 0.31 / 0.40 m |
+| Flights whose range input ended on a wrong distance | 9 | 9 |
+
+It passes, and needs no allowance for the range input: with the third reading the drone kept its
+distance better in both. The difference in the first round was chance. The range input's own mistake
+is a separate one, corrected next.
+
+In any case: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
 in dust.
 
 ## Next

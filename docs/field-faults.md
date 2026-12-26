@@ -566,6 +566,7 @@ What this says, in plain words:
 - The range hover (`SH_HB_RANGE`, now on by default) over seeds 5 to 8 and longer silences.
 - `field_degrade` over more seeds and a harsher setting (longer losses, a faster walk, a
   denser cloud with agreeing short returns) to find where the module's own trips take over
-  and whether the guard's two-reading gate needs a longer window.
+  and whether the guard's gate needs a longer window than the three readings in a row it has
+  since 2026-12-26 (two before; `docs/vio-render.md`, "The retreat in dust").
 - The GPS faults over the other winds and more seeds, and the same faults with a jump along
   the wall (`direction` [0, 1, 0]), which no guard catches.

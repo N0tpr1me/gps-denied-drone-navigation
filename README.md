@@ -42,7 +42,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | Nine estimate faults (VIO reset, restart, silence, freeze, drift, dust and fog, GPS jump, RTK float, GPS loss) | touched the wall in **0 of 72** flights | 18 of 72 | `docs/fault-rates.md` |
 | Under a bridge deck and beside a pier, 8 m/s wind | **0.19 m** | 0.33 to 0.34 m | `docs/bridge-holds.md` |
 | Wind of 10 to 14 m/s (outside the 8 m/s limit in the safety manual) | **0.20 to 0.28 m**, 0 crashes | 0.34 to 0.35 m | `docs/hold-datasheet.md` |
-| The same faults during a 5 m pass, and two faults at once (nine tests) | touched the wall in **0 of 72** flights; the hardest of the nine (dust, then no camera) flown 16 times more since: 2 light touches | 22 of 72 | `docs/combined-faults.md` |
+| The same faults during a 5 m pass, and two faults at once (nine tests) | touched the wall in **0 of 72** flights; the hardest of the nine (dust, then no camera) flown 16 times more on the module of today: no touch (2 light ones before its last fix) | 22 of 72 | `docs/combined-faults.md` |
 | A whole inspection job: take off, three 5 m rows with stops for photos, land | landed **8 of 8**, no touch | landed 6 of 8, 2 hit the wall | `docs/whole-job.md` |
 | Warehouse racking, front of posts, beams and gaps | **0.21 m**, never too close in 24 flights | 0.33 m | `docs/racking.md` |
 | Between two bridges, 7 m/s with strong up and down gusts | **0.18 m**, 0 crashes | 0.35 m | `docs/wind-by-place.md` |
@@ -54,11 +54,10 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 
 Known limits, all simulation too: when the position estimate is gone, or runs away in heavy dust,
 the rangefinder keeps the drone off the wall but nothing measures how it moves along the wall. It
-slid up to 1.4 m after the camera froze or cut out (4.5 m in dust) and 22 to 65 m in 25 s after a
+slid up to 1.4 m after the camera froze or cut out (5.7 m in dust) and 22 to 65 m in 25 s after a
 runaway, so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). In dust,
-short rangefinder readings walk the hold point 0.1 to 0.6 m further out, and when a lost camera came
-back in dust they threw the drone back and it swung into a light touch of the wall (2 of 16 flights,
-one dust pattern; `docs/vio-render.md`). And
+short rangefinder readings can still put the drone up to 0.8 m further out than asked, on the side
+away from the wall (`docs/vio-render.md`). And
 PX4's own Return on radio loss or low battery climbs into whatever is overhead, with or without our
 module, when home is more than about 2 m away, so set it to land in place
 (`docs/failsafes-near-a-wall.md`).

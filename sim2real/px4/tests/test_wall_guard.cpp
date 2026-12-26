@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace structure_hold;
 
@@ -525,8 +526,8 @@ int main()
 	}
 
 	// The guard's own spike gate (dust, fog: short returns off the particles). A lone short
-	// reading is held back and moves nothing; a short reading the next one agrees with is a
-	// real step and moves the point; a repeat of the same reading is decided once; long
+	// reading is held back and moves nothing; a short reading the next one agrees with is
+	// used, and moves the point at the third; a repeat of the same reading is decided once; long
 	// outliers are held back too; the gate is off by default.
 	{
 		WallGuardLimits l{};
@@ -557,10 +558,17 @@ int main()
 		r.timestamp_us = NOW - 5000;
 		o = g.apply(r, NOW, origin, n_north, bx_north, hold);
 		CHECK(!o.range_ok && o.spike && near(hold[0], 0.f));
-		r = range(0.42f);  // ...and acted on when the next reading agrees
+		r = range(0.41f);  // ...used when the next reading agrees...
+		r.timestamp_us = NOW - 3000;
+		o = g.apply(r, NOW, origin, n_north, bx_north, hold);
+		CHECK(o.range_ok && !o.confirmed && near(o.shift_m, 0.f) && near(g.backOffSpeed(o), 0.f));
+		o = g.apply(r, NOW, origin, n_north, bx_north, hold);  // (the same reading is not a third)
+		CHECK(!o.confirmed && near(hold[0], 0.f));
+		r = range(0.42f);  // ...and acted on at the third
 		r.timestamp_us = NOW - 1000;
 		o = g.apply(r, NOW, origin, n_north, bx_north, hold);
-		CHECK(o.range_ok && near(o.shift_m, 0.28f) && near(hold[0], -0.28f));
+		CHECK(o.range_ok && o.confirmed && near(o.shift_m, 0.28f) && near(hold[0], -0.28f));
+		CHECK(near(g.backOffSpeed(o), 0.5f));
 
 		r = range(6.0f);  // a long outlier: held back as well
 		r.timestamp_us = NOW - 500;
@@ -584,6 +592,53 @@ int main()
 		CHECK(o.range_ok && near(o.shift_m, 0.55f));
 	}
 
+	// Three readings in a row before the guard acts on a step (dust, 2026-12-26). The readings of
+	// a Gazebo flight at 20 Hz (field_dust_silence, seed 3): the wall 0.79 m away and two short
+	// returns with a lost one between them. On two readings the hold point jumped 0.48 m back
+	// and PX4 swung the drone out and in again to 0.39 m from the wall.
+	{
+		WallGuardLimits l{};
+		l.min_standoff_m = 0.7f;
+		l.spike_gate_m = 0.25f;
+		WallGuard g{};
+		g.setLimits(l);
+		float hold[3] = {0.f, 0.f, -2.5f};
+		float pos[3] = {0.f, 0.f, -2.5f};
+		uint64_t t = 1000000;
+		const auto read = [&](float range_m) {
+			t += 60000;
+			RangeSample r = range(range_m);
+			r.timestamp_us = t;
+			return g.apply(r, t, pos, n_north, bx_north, hold);
+		};
+
+		for (const float d : {0.83f, 0.79f, 0.87f, 0.75f, 0.24f, 0.22f, 0.86f, 0.78f, 0.79f, 0.76f, 0.77f}) {
+			const WallGuardOutput o = read(d);
+			CHECK(near(o.shift_m, 0.f) && near(g.backOffSpeed(o), 0.f));
+		}
+
+		CHECK(near(hold[0], 0.f) && near(g.totalShift(), 0.f));
+
+		// In a row: a reading of the wall between short ones starts the count again.
+		for (const float d : {0.24f, 0.22f, 0.78f, 0.23f, 0.24f, 0.78f, 0.77f}) { CHECK(near(read(d).shift_m, 0.f)); }
+
+		CHECK(near(hold[0], 0.f));
+
+		// A wall already read three times keeps its standing through a lone short return, and
+		// an estimate that jumps away from it (the hold point now 0.3 m further ahead) is
+		// answered at the first reading.
+		read(0.78f);
+		read(0.2f);
+		pos[0] = -0.3f;
+		const WallGuardOutput jump = read(0.79f);
+		CHECK(jump.confirmed && near(jump.shift_m, 0.21f) && near(hold[0], -0.21f));
+
+		// A real surface that comes closer: the third reading, 0.12 s after the first.
+		CHECK(near(read(0.5f).shift_m, 0.f));
+		CHECK(near(read(0.5f).shift_m, 0.f));
+		CHECK(near(read(0.5f).shift_m, 0.29f));
+	}
+
 	// Back-off on the vehicle's own measured distance (Structure Hover and Land): nothing
 	// outside the standoff, gain x shortfall inside it, capped; nothing without a usable
 	// reading or with the guard off.
@@ -591,6 +646,7 @@ int main()
 		WallGuard g = guard(0.7f);
 		WallGuardOutput o{};
 		o.range_ok = true;
+		o.confirmed = true;
 		o.wall_m = 0.9f;
 		CHECK(near(g.backOffSpeed(o), 0.f));
 		o.wall_m = 0.7f;

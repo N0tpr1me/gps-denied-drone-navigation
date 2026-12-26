@@ -95,8 +95,9 @@ first flown on the fixed one). "Furthest" is off the line on a pass and from the
 **"Dust, then camera silent" has been flown 24 more times since (2026-12-26), and not all went
 well.** 2 of 8 fell into a gap of the rangefinder at the hand-over and went round the end of the
 wall, corrected below; with that, 16 more: 2 light touches (0.39 m), from the wall guard moving
-the hold point on two short dust returns, which is not corrected yet (`docs/vio-render.md`, "Still
-open"). Both were one seed: the dust's pattern belongs to the seed, so 8 seeds are 8 dust clouds.
+the hold point on two short dust returns. The guard now waits for a third (decided 2026-12-26), and
+16 flights with that had no touch, closest 0.45 m (`docs/vio-render.md`, "The retreat in dust"). Both
+touches were one seed: the dust's pattern belongs to the seed, so 8 seeds are 8 dust clouds.
 
 Against the marks: 1 and 2 are met. 3 is met, at 1.38 m from the line at worst (a frozen camera), where the module as
 released slid 36 to 56 m. 4 is met: 4.9 to 5.1 m of the pass through the drift and 4.8 to 5.3 m through the dust.
