@@ -95,6 +95,8 @@ class RunawayFix:
         self.counter[m] = c[m]
         self.counter_seen[m] = True
         m &= np.isfinite(vel).all(1) & (self.imu_t > 0)
+        # A repeat of the last sample time, or one out of order: left out, the window stays.
+        m &= ~((self.fix_t > 0) & (t <= self.fix_t) & (self.fix_t - t < SLOT_US))
         self._restart(m & (self.fix_t > 0) & ((t <= self.fix_t) | (t - self.fix_t >= FIX_GAP_US)))
         self.fix_t[m] = t[m]
         self._close(m & (self.slot_n > 0) & (t - self.slot_t >= SLOT_US))  # starts the next

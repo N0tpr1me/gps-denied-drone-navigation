@@ -237,6 +237,10 @@ public:
 			return;
 		}
 
+		if (_fix_t > 0 && t_us <= _fix_t && _fix_t - t_us < SLOT_US) {
+			return;  // a repeat of the last sample time, or one out of order: left out, the window stays
+		}
+
 		if (_fix_t > 0 && (t_us <= _fix_t || t_us - _fix_t >= FIX_GAP_US)) {
 			restart();  // the VIO was lost, or a clock step
 		}
