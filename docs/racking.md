@@ -97,7 +97,8 @@ its distance error is 0.45 m, where it is 0.07 to 0.08 m on the same pass along 
 
 Against the marks: 1 is met. 2 is met on the passes and missed by a centimetre on one hold
 (0.594 m on seed 1, whose position estimate jumped; tuned PX4 came to 0.52 m on seed 3). 3 is met.
-4 @@MOCK@@
+4 is open: the mock half (`eval/configs/racking.yaml`) runs once the machine is free of Gazebo
+flights, and its numbers come with the next pull request.
 
 An uneven face stays outside the envelope (`docs/safety-manual.md` section 2): these are eight
 seeds of one drawn rack with a perfect thin beam. A real sensor's beam is wider and sees the edge
