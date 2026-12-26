@@ -431,7 +431,8 @@ over runs; stock Land 0.15 m). Gazebo judges the landing.
 
 `--range-faults` (with `--wall`) streams 6 s of broken ranges before the wall jump (0 cm,
 5 cm, beyond the maximum, 65535 cm, a 50 cm reading flagged invalid); the vehicle must not
-back off. `--moving-engage` pushes the vehicle sideways in Position mode (about 2 m/s in
+back off. `--range-gap-s 0.4` (with `--wall`) stops the readings just before the trip, as dust does: the
+handback must still go to Structure Hover. `--moving-engage` pushes the vehicle sideways in Position mode (about 2 m/s in
 SIH) and engages while it moves, the re-engage mid-gust case; it must stop and hold with no
 trip. `--keep-out` simulates a 360 deg lidar (`OBSTACLE_DISTANCE`, 72 bins, body frame)
 that sees one pole to the right of the hold point, sets the keep-out to 1 m through PX4's

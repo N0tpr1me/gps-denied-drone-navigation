@@ -317,6 +317,7 @@ private:
 	// Forward rangefinder and the floor it puts under the hold point (WallGuard.hpp):
 	// the newest forward-facing distance_sensor sample from any instance.
 	structure_hold::RangeSample _range{};
+	structure_hold::WallSeen _wall_seen{};  // a wall in front just now: where a trip hands back to
 	structure_hold::WallGuard _wall_guard{};
 	structure_hold::WallGuardOutput _wall_out{};
 	structure_hold::RangeReference _range_ref{};  // the wall-range input's reference

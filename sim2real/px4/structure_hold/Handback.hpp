@@ -81,10 +81,39 @@ struct HandbackPlan {
 	int next(int step) const { return step < lastStep() ? step + 1 : lastStep(); }
 };
 
+constexpr uint64_t WALL_SEEN_US = 500000;  // as long as Structure Hover itself flies without a reading
+
+/**
+ * Whether the forward rangefinder has seen a wall just now. The plan is made once, at the
+ * instant of the trip, and dust leaves gaps of 0.2 to 0.3 s in the readings: a trip that lands
+ * in one is still next to a measured wall. If the sensor is really gone, Structure Hover hands
+ * on by itself (range_lost).
+ */
+class WallSeen
+{
+public:
+	/** One reading, and whether it is usable and sees a wall near enough. */
+	void update(uint64_t sample_us, bool wall)
+	{
+		if (wall) {
+			_seen_us = sample_us;
+		}
+	}
+
+	bool recently(uint64_t now_us) const
+	{
+		return _seen_us > 0 && now_us >= _seen_us && now_us - _seen_us <= WALL_SEEN_US;
+	}
+
+private:
+	uint64_t _seen_us{0};
+};
+
 /**
  * The plan for one trip. ``latched`` is false for an entry refusal (nothing was flying, so
  * no guarded first target); ``wall_measured`` is the module's check that Structure Hover
- * is registered, the guard is on and a usable forward range sees the wall within 5 m;
+ * is registered, the guard is on and a usable forward range sees the wall within 5 m, now or
+ * in the last half second (WallSeen);
  * ``range_hover`` is SH_HB_RANGE (Structure Hover may fly on the range alone).
  */
 inline HandbackPlan planHandback(HandbackFrom from, bool latched, bool xy_valid, bool wall_measured,
