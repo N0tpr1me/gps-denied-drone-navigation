@@ -31,7 +31,8 @@ python -m eval.long_hold runs/<tuned batch>/batch.json runs/<module batch>/batch
 ## Result: eight 10-minute flights each
 
 **This section is v24 as it was before the wall guard gave the hold point back.** That was fixed the
-same day: v24 now holds 0.47 m over ten minutes, not 0.67 ("The guard gives the point back", below).
+same day: it then held 0.47 m over ten minutes, not 0.67, and with the module of 2026-12-25 0.38 m
+("The guard gives the point back" and the last section, below).
 
 Flown 2026-12-24 in the cloud (`experiments/LOG.md`), scored on the true position against the
 fixed hold point. v24 flew with its forward rangefinder; tuned PX4 is `px4_tuned_v2.params`.
@@ -163,3 +164,29 @@ v24 before this change; the same 8 seeds again with it:
 and 0.186 m at calm, 4 and 8 m/s (8 seeds each, 0 crashes, closest 0.89 m; v24's release flights 0.179,
 0.181 and 0.185 m, tuned PX4 0.33 m), the nine field faults touched nothing in 72 flights
 (`docs/fault-rates.md`), and a glass wall holds 0.18 m as before (`docs/wall-range.md`).
+
+## Again on the module of 2026-12-25
+
+The second group of simulations changed the module (`docs/combined-faults.md`, "What the fixes cost
+on a healthy flight"): the rangefinder's target no longer moves back with the wall guard. The same eight
+flights again, four at a time, no flight over 2 % IMU loss:
+
+| Over the whole hold, 8 seeds | Tuned PX4 | v24, module of 2026-12-24 | v24, module of 2026-12-25 |
+| --- | --- | --- | --- |
+| p95 error, mean (worst seed) | 0.52 m (0.63) | 0.47 m (0.65) | **0.38 m** (0.52) |
+| p95 of the distance to the wall alone, mean (worst) | 0.33 m (0.44) | 0.17 m (0.40) | **0.04 m** (0.05) |
+| Closest to the wall | 0.32 m | 0.90 m | 0.89 m |
+
+| p95 per seed, m | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v24, module of 2026-12-25 | 0.46 | 0.25 | 0.31 | 0.41 | 0.37 | 0.52 | 0.32 | 0.42 |
+
+- **v24 is now 26 % tighter than tuned PX4 over ten minutes.** It keeps its distance to the wall to
+  within 5 cm on every seed, all the way through the camera's jumps. The guard still steps the
+  hold point back on a jump, but the rangefinder's target stays where the drone engaged, and v24
+  follows that. This is what the flights with the guard off had shown (0.37 m on seeds 1 to 4,
+  0.36 m now, with the guard on).
+- **All that is left is height and the creep along the wall**, about 0.2 m each by the end, which nothing
+  on board measures.
+- No flight is flagged as crashed any more: a hold the module was still flying when the runner ended
+  it now counts as a full one, even when the machine's clock made it a few seconds short.

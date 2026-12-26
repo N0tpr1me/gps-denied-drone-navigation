@@ -194,4 +194,4 @@ Nothing that these flights can see. The fixed module on the flights that had bee
 | 5 m pass, 4 m/s | 0.080 m | 0.074 m | 0.53 m |
 | 5 m pass, 8 m/s | 0.071 m | 0.065 m | 0.35 m |
 | Beam through glass part of the time, 4 m/s, p95 | 0.177 m | 0.194 m | not flown |
-| 10-minute hold, 4 m/s, p95 | @@LONG@@ |
+| 10-minute hold, 4 m/s, p95 | 0.47 m | **0.38 m** | 0.52 m |

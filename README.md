@@ -38,7 +38,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | Test | v24 | Tuned PX4 | Details |
 | --- | --- | --- | --- |
 | 60 s hold 1 m from a wall, calm to 8 m/s wind (the benchmark) | **0.18 m**, 0 crashes | 0.33 m | `docs/baseline.md` |
-| 10-minute hold, 4 m/s wind | **0.47 m**, never closer to the wall than 0.90 m | 0.52 m, came as close as 0.32 m | `docs/long-holds.md` |
+| 10-minute hold, 4 m/s wind | **0.38 m**, never closer to the wall than 0.89 m | 0.52 m, came as close as 0.32 m | `docs/long-holds.md` |
 | Nine estimate faults (VIO reset, restart, silence, freeze, drift, dust and fog, GPS jump, RTK float, GPS loss) | touched the wall in **0 of 72** flights | 18 of 72 | `docs/fault-rates.md` |
 | Under a bridge deck and beside a pier, 8 m/s wind | **0.19 m** | 0.33 to 0.34 m | `docs/bridge-holds.md` |
 | Wind of 10 to 14 m/s (outside the 8 m/s limit in the safety manual) | **0.20 to 0.28 m**, 0 crashes | 0.34 to 0.35 m | `docs/hold-datasheet.md` |
