@@ -197,6 +197,11 @@ at the engage, so here it could not see it, and these flights show what is behin
 3. Dust, then the camera link dies (`field_dust_silence`): 0 of 8 touched.
 4. The healthy benchmark hold: no runaway trip, p95 no more than a tenth over 0.18 m.
 
+Mark 3 was missed on that build (2 of 8 went round the end of the wall), for a reason of its own,
+corrected since. Pass marks for the flights with both corrections, written before the first: marks
+1 and 2 again, and on `field_dust_silence`, 16 flights this time, 0 touched and every trip hands
+back to Structure Hover. The benchmark hold has no trip in it and is not flown again.
+
 **What to do about it** (neither is built; each needs a decision row and a new safety manual
 version):
 
