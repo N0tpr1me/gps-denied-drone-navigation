@@ -310,6 +310,27 @@ Pass marks, written before the first flight (v24 with its rangefinder, 8 seeds a
    0.206 m).
 4. The healthy hold: p95 no more than a tenth over 0.176 m.
 
+| Test (v24, 8 seeds) | Before (third reading only) | Range input corrected too |
+| --- | --- | --- |
+| Dust cloud | closest 0.68 m; wall distance 0.32 m off | 0 touched, closest 0.67 m; **0.16 m off** (tuned PX4 0.43) |
+| Dust in the dark | closest 0.86 m; wall distance 0.40 m off | 0 touched, closest 0.60 m; **0.24 m off** (tuned PX4 0.06 on the four sound starts, v24 0.20 there) |
+| Dust, then the camera link dies | 0 of 16 touched, closest 0.45 m | 0 of 8 touched, closest 0.48 m, all to Structure Hover |
+| Racking pass | p95 0.249 m, closest 0.76 m | p95 0.173 m, closest 0.89 m |
+| Racking pass from an empty slot | p95 0.171 m, closest 0.82 m | p95 0.170 m, closest 0.83 m |
+| Beam on a box's edge | p95 0.206 m, closest 0.59 m | p95 0.186 m, closest 0.79 m |
+| Glass | p95 0.175 m, closest 0.88 m | p95 0.175 m, closest 0.89 m |
+| Healthy hold (tuned PX4 0.33 m) | p95 0.176 m, closest 0.89 m | p95 0.181 m, closest 0.89 m |
+
+None void, 0 of 64 touched. Marks 2, 3 and 4 are met, and mark 1 but for one flight. The input ended on a wrong distance on 4 of the 16 dust flights; on the same readings
+the old rule gives 11. **Part of mark 1 is missed:** seed 8 in the dark came to 0.60 m, where it had
+stayed at 0.86. Its VIO had run off on the floor before take-off and was 4.5 m wrong in the air (the
+pre-arm check would not have let it arm), so only the range input held the distance, swaying about
+0.3 m either way. It now sways about the 1.0 m asked for; before, a wrong step had put it about
+1.3 m out, which hid the sway.
+
+What is left in dust: seed 3's step of 0.2 m toward the wall, held off by the guard's 0.7 m, and a
+step outward of 0.4 to 0.6 m on 2 of 16 flights.
+
 In any case: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
 in dust.
 
