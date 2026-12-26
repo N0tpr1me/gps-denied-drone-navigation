@@ -188,6 +188,15 @@ at the engage, so here it could not see it, and these flights show what is behin
   3.0 m from the wall; tuned PX4 touched on one (0.11 m, seed 8 in the dark, after a fall),
   closest 0.58 m on the rest.
 
+**The runaway check corrected, flown again.** Pass marks, written before the first flight
+(v24 with its rangefinder, 4 m/s, 8 seeds a batch):
+
+1. Heavy dust, the same recordings: all five runaways trip `estimate_runaway` within 2 s of the
+   replay's start, none ends in Position mode, 0 of 8 touch and none comes under 0.5 m.
+2. The scripted runaway (`field_runaway`): caught on 8 of 8, 0 touched, none under 0.5 m.
+3. Dust, then the camera link dies (`field_dust_silence`): 0 of 8 touched.
+4. The healthy benchmark hold: no runaway trip, p95 no more than a tenth over 0.18 m.
+
 **What to do about it** (neither is built; each needs a decision row and a new safety manual
 version):
 
