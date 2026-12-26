@@ -32,7 +32,13 @@
  * Spike gate (spike_gate_m, 0 off): a new reading whose perpendicular distance differs from
  * the last accepted one by more than the gate is not used until the next reading agrees
  * with it, so a real step passes at its second reading and a lone short return does not
- * move the point. Without it, short returns off dust, fog or spray in front of the sensor
+ * move the point. And the guard acts on a step, by a shift or a back-off speed, only once
+ * three readings in a row agree (``confirmed``): in dust two short returns agree often enough
+ * to walk the hold point away, and once threw it back so far that PX4 swung the drone into the
+ * wall (docs/vio-render.md). The input and the range hover still use the second reading. A
+ * distance once confirmed stays so until a step replaces it, so an estimate that jumps is
+ * answered at the next reading; a surface that really comes closer, one reading later than
+ * before (0.05 s at 20 Hz). Without the gate, short returns off dust, fog or spray in front of the sensor
  * read as a close wall and the ratchet marched the hold point a metre back in 20 s of
  * simulated dust (docs/field-faults.md, degrade). Each reading (its timestamp) is decided
  * once; the gate belongs to the sensor, so it carries across engages. It is the same rule
@@ -99,6 +105,7 @@ struct RangeSample {
 struct WallGuardOutput {
 	bool range_ok{false};      // a usable sample this tick
 	bool spike{false};         // a usable sample the gate is holding back (range_ok false)
+	bool confirmed{false};     // range_ok, and read often enough in a row for the guard to act on
 	float wall_m{-1.f};        // perpendicular distance vehicle -> wall, -1 without a sample
 	float clearance_m{-1.f};   // hold point -> wall along n, -1 without a sample
 	float shift_m{0.f};        // hold point moved back this tick
@@ -155,11 +162,18 @@ public:
 			_gate_ok = first || near_accepted || near_pending;
 
 			if (_gate_ok) {
+				// The first reading ever is taken for the wall; a step starts at its second.
+				_in_a_row = first ? CONFIRM_READINGS : near_accepted ? _in_a_row + 1 : 2;
+
+				if (_in_a_row > CONFIRM_READINGS) { _in_a_row = CONFIRM_READINGS; }
+
 				_accepted_m = wall_m;
 				_have_accepted = true;
 				_have_pending = false;
 
 			} else {
+				if (_in_a_row < CONFIRM_READINGS) { _in_a_row = 0; }  // not in a row any more
+
 				_pending_m = wall_m;
 				_have_pending = true;
 			}
@@ -196,11 +210,12 @@ public:
 		}
 
 		out.range_ok = true;
+		out.confirmed = !(_limits.spike_gate_m > 0.f) || _in_a_row >= CONFIRM_READINGS;
 		out.standoff_m = enabled() ? _limits.min_standoff_m : 0.f;
 		const float ahead = (hold_ned[0] - pos_ned[0]) * normal_ned[0] + (hold_ned[1] - pos_ned[1]) * normal_ned[1];
 		out.clearance_m = out.wall_m - ahead;
 
-		if (enabled() && out.clearance_m < _limits.min_standoff_m) {
+		if (enabled() && out.confirmed && out.clearance_m < _limits.min_standoff_m) {
 			float shift = _limits.min_standoff_m - out.clearance_m;
 
 			if (_limits.max_total_shift_m > 0.f) {
@@ -281,11 +296,11 @@ public:
 	 * distance counts too: inside the minimum standoff it gets a velocity feed-forward away
 	 * from the wall, back_off_gain per m of shortfall up to max_back_off_mps, measured on
 	 * the range and so immune to the estimate's errors. Returns that speed (m/s, away from
-	 * the wall, 0 without a usable sample or outside the standoff).
+	 * the wall, 0 without a confirmed reading or outside the standoff).
 	 */
 	float backOffSpeed(const WallGuardOutput &out) const
 	{
-		if (!enabled() || !out.range_ok) {
+		if (!enabled() || !out.range_ok || !out.confirmed) {
 			return 0.f;
 		}
 
@@ -302,6 +317,7 @@ public:
 private:
 	static constexpr float SAME_SURFACE_M = 0.05f;  // a remembered surface comes back exactly
 	static constexpr float MAX_TICK_S = 0.05f;      // a late tick is not a big step
+	static constexpr int CONFIRM_READINGS = 3;      // agreeing in a row before the guard acts
 
 	WallGuardLimits _limits{};
 	float _total_shift_m{0.f};
@@ -314,6 +330,7 @@ private:
 	bool _have_accepted{false};
 	float _pending_m{0.f};
 	bool _have_pending{false};
+	int _in_a_row{0};              // readings in a row at the accepted distance, up to CONFIRM_READINGS
 };
 
 /**
