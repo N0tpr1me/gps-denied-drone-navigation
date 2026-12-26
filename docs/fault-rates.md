@@ -171,7 +171,7 @@ the next. The GPS jump did not get better either: there v24 backs away by itself
 move the point, so there is nothing to give back.
 
 **Flown a third time on 2026-12-25 with the module's range fixes** (`docs/combined-faults.md`,
-"Mistakes found"; image from `744d52f`, the same faults, seeds and wind; flights that lost more than 2 % of
+"What the first flights found: five mistakes"; image from `744d52f`, the same faults, seeds and wind; flights that lost more than 2 % of
 the IMU samples flown again, `docs/metrics.md`). "Before" is the table above:
 
 | Fault | FMEA | Touched the wall | Closest, worst (median) | Largest move, worst (median) | Trip | p95 of the hold, mean, before / now |
