@@ -56,8 +56,8 @@ Known limits, all simulation too: when the position estimate is gone, or runs aw
 the rangefinder keeps the drone off the wall but nothing measures how it moves along the wall. It
 slid up to 1.4 m after the camera froze or cut out (5.7 m in dust) and 22 to 65 m in 25 s after a
 runaway, so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). In dust,
-short rangefinder readings can still put the drone up to 0.8 m further out than asked, on the side
-away from the wall (`docs/vio-render.md`). And
+short rangefinder readings can still put the drone up to 0.6 m further out than asked, on the side
+away from the wall (2 of 16 flights; `docs/vio-render.md`). And
 PX4's own Return on radio loss or low battery climbs into whatever is overhead, with or without our
 module, when home is more than about 2 m away, so set it to land in place
 (`docs/failsafes-near-a-wall.md`).
