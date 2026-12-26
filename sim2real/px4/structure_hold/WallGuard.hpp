@@ -413,6 +413,9 @@ private:
  * distance is followed with it (``_track_m``), and once two readings in a row are more than
  * RANGE_SLIP_M from what the speed explains, the beam moved over the surface and not the vehicle:
  * a surface change, as above. The speed is EKF2's, which a position jump of the VIO leaves alone.
+ * A reading within the gate of the distance followed is motion too, whatever the last reading
+ * was: in dust a return a little short (0.69 m after 0.91) passes the gate, and the wall behind it
+ * was then a new surface 0.4 m farther away, which v24 flew out to (docs/vio-render.md).
  *
  * Uneven surfaces (warehouse racking: boxes pushed in differently, empty bays). One change of
  * surface can be told from motion; a row of them adds a small error each, and v24 strayed up to
