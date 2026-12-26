@@ -355,7 +355,7 @@ reference. Both made v24 stay too far away; the second also pulled it in.
      explains, the beam moved over the surface and not the vehicle, and the step goes into the
      surface offset (`RANGE_SLIP_M`, `RangeReference::slide`). A jump of the VIO's position leaves
      the speed alone, so jumps are still followed on the rangefinder as before. Since 2026-12-26
-     (Proposed) the distance followed with that speed also decides what is a step: a reading within
+     the distance followed with that speed also decides what is a step: a reading within
      the gate of it is motion, even when the last reading was a slightly short return off dust.
      Before, the wall behind such a return counted as a new surface 0.4 m farther away
      (`docs/vio-render.md`, "The range input in dust").
