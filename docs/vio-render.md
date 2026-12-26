@@ -244,6 +244,13 @@ Pass marks for the flights with it, written before the first (v24 with its range
 4. Glass (`glass_at_engage`) and the healthy benchmark hold: 0 touched, p95 no more than a tenth
    over before (0.157 and 0.178 m).
 
+Mark 2 came out in part: 0 touched and less retreat, but the wall distance in the dust cloud was
+0.32 m off against 0.27 m. Replayed, the policy's own range input did that (below), not the guard.
+To check, both batches are flown again side by side, with and without the third reading. Written
+before those flights: the rule passes if, over all 16 flights a build, 0 touch, the retreat is
+smaller with it, and the wall distance, less what the replayed range input explains, is no further
+off with it than without.
+
 In any case: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
 in dust.
 
