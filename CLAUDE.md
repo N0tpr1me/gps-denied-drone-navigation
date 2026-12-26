@@ -359,7 +359,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   should be run through `sim2real/px4/version_check.sh` on v1.16.2 and the newest v1.18 tag
   too; after editing `structure_hold_params.c`, regenerate the YAML
   (`python -m sim2real.px4.tools.params_yaml`). The final v1.18.0 was
-  checked on 2026-12-24 with v24.
+  checked on 2026-12-24 with v24, and the module of 2026-12-26 on all three releases.
 - Keep runs under 1 h (split with `params.resume`), and use `--smoke` first. A release's
   `policy.pt` is gone with its run folder; continue a release with `params.init_actor_onnx`
   (actor from the ONNX, fresh critic warmed up first; `training/train_ppo.py`).
