@@ -179,3 +179,19 @@ that goes through glass, so it was not used. The hover knows the distance it kee
 agrees with that within the gate is now the wall, whatever the last one was. A longer one still
 is not. The same flights showed that the new brake along the wall must stay off once a camera has
 run away; that is in `docs/field-faults.md`.
+
+### What the fixes cost on a healthy flight
+
+Nothing that these flights can see. The fixed module on the flights that had been scored before
+(8 seeds each, no crash in any, the module of 2026-12-24 in the middle column):
+
+| Flight | Before | Fixed module | Tuned PX4 |
+| --- | --- | --- | --- |
+| 60 s hold, calm, p95 | 0.181 m | 0.176 m | 0.33 m |
+| 60 s hold, 4 m/s | 0.180 m | 0.187 m | 0.33 m |
+| 60 s hold, 8 m/s | 0.186 m | 0.187 m | 0.33 m |
+| 5 m pass, calm, error in the distance to the wall, p95 | @@PC@@ |
+| 5 m pass, 4 m/s | @@P4@@ |
+| 5 m pass, 8 m/s | @@P8@@ |
+| Beam through glass part of the time, 4 m/s, p95 | 0.177 m | 0.194 m | not flown |
+| 10-minute hold, 4 m/s, p95 | @@LONG@@ |

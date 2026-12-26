@@ -77,7 +77,7 @@ led to (`docs/wall-range.md` "A whole job, and racking"). Eight seeds per row, t
 | | **v24, fixed module** | 0 of 8 | 0.76 m | **0.45 m** | 0.25 m |
 | | tuned PX4 | 0 of 8 | 0.94 m | 0.54 m | 0.24 m |
 | `rack_pass_from_gap` | v24, module as released | 0 of 8 | 0.56 m | 1.61 m | 1.36 m |
-| | **v24, fixed module** | 0 of 8 | 0.89 m | **0.47 m** | **0.20 m** |
+| | **v24, fixed module** | 0 of 8 | 0.89 m | **0.46 m** | **0.19 m** |
 | | tuned PX4 | 0 of 8 | 0.96 m | 0.57 m | 0.28 m |
 | `rack_hold_edge` | **v24, fixed module** | 0 of 8 | 0.59 m | | **0.21 m** |
 | | tuned PX4 | 0 of 8 | 0.52 m | | 0.33 m |
