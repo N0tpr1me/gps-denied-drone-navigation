@@ -267,7 +267,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   hold point of all three modes that far from obstacles other than the structure; not
   avoidance. `structurehold.px4board` also drops the Septentrio GNSS driver so the fmu-v6x
   build still fits; with v24 it also drops three unused EKF2 options and is at 99.44 %
-  then, 99.58 % (about 8 KB spare) on 2026-12-25: the next feature needs room made first.
+  then, 99.61 % (about 7.5 KB spare) on 2026-12-26: the next feature needs room made first.
   GPS on (2026-11-02, decided; `docs/field-faults.md` "GPS on"): the envelope allows a GPS or
   RTK receiver fused beside the VIO, with the forward rangefinder required (`SH_WALL_REQ` 1):
   on a 1.5 m GPS jump tuned PX4 hit the wall on 3 of 3 seeds, v22's wall guard held 0.70 m;

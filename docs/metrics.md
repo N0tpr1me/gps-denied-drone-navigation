@@ -118,4 +118,6 @@ those flights was 0.86 to 1.05, so it does not show this.
 `eval.ulog.imu_lost`, the first 30 s left out) and names every flight that lost more than 2 %.
 Such a flight is void, for both controllers and whatever its result, and is flown again. Good
 flights lose 0.1 to 1 %. For accuracy numbers keep well under 1 %: about three flights at once on
-the four-core cloud container.
+the four-core cloud container, and nothing beside them. A firmware build with one job at the lowest
+priority the system has (`chrt -i 0`), beside four flights that lost 0.3 to 1 % without it, cost
+them 2 to 9 % (2026-12-26).
