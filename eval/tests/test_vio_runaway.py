@@ -11,9 +11,9 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def stream(seconds=20.0, runaway_at=None, accel=0.0, noise=0.2, bias=0.05, seed=0,
-           reset_at=None, gap=None):
+           reset_at=None, gap=None, repeat_at=None):
     """IMU at 100 Hz and fixes at 50 Hz from a vehicle swinging in gusts, as (kind, t_us,
-    xyz, counter) tuples."""
+    xyz, counter) tuples. ``repeat_at`` sends that fix twice with one sample time."""
     rng = np.random.default_rng(seed)
     out = []
     for k in range(int(seconds * 100)):
@@ -29,6 +29,8 @@ def stream(seconds=20.0, runaway_at=None, accel=0.0, noise=0.2, bias=0.05, seed=
                 err[1] = accel * (t - runaway_at)
             counter = 1 if reset_at is not None and t >= reset_at else 0
             out.append(("f", t_us, vel + err + noise * rng.standard_normal(3), counter))
+            if repeat_at is not None and abs(t - repeat_at) < 1e-6:
+                out.append(out[-1])
     return out
 
 
@@ -73,6 +75,7 @@ def replay_cpp(tmp_path_factory):
     {"runaway_at": 6.0, "accel": 0.5},
     {"runaway_at": 6.0, "accel": 3.0, "reset_at": 12.0},  # caught, then the VIO restarts
     {"runaway_at": 4.0, "accel": 1.0, "gap": (8.0, 9.0)},  # a dropout restarts the window
+    {"runaway_at": 6.0, "accel": 3.0, "repeat_at": 6.1},  # two messages, one sample time
 ])
 def test_python_check_matches_the_module(replay_cpp, case):
     samples = stream(**case)
@@ -90,6 +93,13 @@ def test_healthy_vio_never_trips_and_a_runaway_does():
     t_trip = first * 0.02
     assert 6.0 + 1.6 < t_trip < 6.0 + 3.0  # 0.8 m/s over the 3 s window, plus two 0.25 s slots
     assert res[-1][1]  # latched
+
+
+def test_a_repeated_sample_time_does_not_blind_the_check():
+    def trip_s(**kw):
+        res = replay_python(stream(runaway_at=6.0, accel=8.0, noise=0.05, **kw), 0.8)
+        return next(i for i, (_, r) in enumerate(res) if r) * 0.02
+    assert trip_s(repeat_at=6.1) < trip_s() + 0.05 < 7.0
 
 
 def test_restart_counter_and_limit_zero():

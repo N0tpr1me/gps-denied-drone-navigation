@@ -319,6 +319,36 @@ static void testRunawayFix()
 		CHECK(!f.runaway());
 	}
 
+	// Two fixes with one sample time (a burst of messages), or one a little out of order, just
+	// as the VIO runs away: the window stays, so the runaway still trips within the second
+	// (Gazebo, dust seed 6: it was wiped, and the drone followed the VIO; docs/vio-render.md).
+	for (const uint64_t late_us : {0ULL, 40'000ULL}) {
+		RunawayFix f;
+		f.setLimit(0.8f);
+		flyRunaway(f, 5.f, [](float) { return 0.f; }, 0.05f);  // last fix at 5.98 s
+		CHECK(!f.runaway());
+
+		for (int k = 0; k < 70; k++) {
+			const uint64_t t_us = 6'000'000 + 10'000ULL * k;
+			f.inertial(t_us, 0.f, 0.f, 0.f);
+
+			if (k % 2 == 0) { f.fix(t_us, 8.f, 0.f, 0.f, 0); }
+
+			if (k == 0) { f.fix(t_us - late_us, 8.f, 0.f, 0.f, 0); }
+		}
+
+		CHECK(f.runaway());
+	}
+
+	// A clock that steps back by a slot or more still starts the window over.
+	{
+		RunawayFix f;
+		f.setLimit(0.8f);
+		flyRunaway(f, 5.f, [](float) { return 0.f; });
+		f.fix(5'000'000, 8.f, 0.f, 0.f, 0);
+		CHECK(!f.runaway() && f.disagreement() <= 0.f);
+	}
+
 	// No velocity from the VIO (NaN), or a gap: nothing is compared across it.
 	{
 		RunawayFix f;

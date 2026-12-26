@@ -130,6 +130,22 @@ int main()
 		CHECK(p.target(250) == T::Land);
 	}
 
+	// "Next to a measured wall" outlasts the gaps dust leaves in a rangefinder (up to 0.3 s on
+	// recorded flights): a trip that lands in one must not send the drone to Altitude mode
+	// (field_dust_silence, 2026-12-26: 14 m along the wall). A dead sensor does not count.
+	{
+		WallSeen seen;
+		CHECK(!seen.recently(1000000));               // nothing seen yet
+		seen.update(1000000, true);
+		CHECK(seen.recently(1000000));
+		CHECK(seen.recently(1240000));                // the gap of that flight
+		seen.update(1300000, false);                  // a bad reading does not wipe the good one
+		CHECK(seen.recently(1450000));
+		CHECK(seen.recently(1000000 + WALL_SEEN_US));
+		CHECK(!seen.recently(1000001 + WALL_SEEN_US));
+		CHECK(!seen.recently(900000));                // a clock behind the reading
+	}
+
 	// Names end up in the log; StockLand and Land are the same PX4 mode.
 	CHECK(std::strcmp(handbackTargetName(T::StructureHover), "Structure Hover") == 0);
 	CHECK(std::strcmp(handbackTargetName(T::StockLand), handbackTargetName(T::Land)) == 0);

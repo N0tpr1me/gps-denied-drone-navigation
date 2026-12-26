@@ -646,8 +646,7 @@ void StructureHold::endHandback(const char *why)
 
 bool StructureHold::guardedHandbackAvailable(const hrt_abstime now) const
 {
-	return _hover_mode_id != -1 && _wall_guard.enabled() && rangeFresh(now)
-	       && _range.distance_m < HOVER_WALL_RANGE_M;
+	return _hover_mode_id != -1 && _wall_guard.enabled() && _wall_seen.recently(now);
 }
 
 void StructureHold::requestHandbackMode()
@@ -857,6 +856,8 @@ void StructureHold::updateRange()
 			_range.min_distance_m = ds.min_distance;
 			_range.max_distance_m = ds.max_distance;
 			_range.signal_quality = ds.signal_quality;
+			_wall_seen.update(ds.timestamp, _wall_guard.usable(_range, ds.timestamp)
+					  && _range.distance_m < HOVER_WALL_RANGE_M);
 		}
 
 		++instance;

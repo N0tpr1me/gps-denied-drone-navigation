@@ -296,6 +296,7 @@ class Vehicle:
         self.ranges: list[float] = []  # every range sent, for the wall checks
         self.stick_y = 0                # MANUAL_CONTROL y (roll), -1000..1000
         self.range_faults = False       # send RANGE_FAULTS instead of the wall's range
+        self.range_mute_until = 0.0     # no range at all until then (--range-gap-s)
         # --prearm: a scripted VIO over MAVLink ODOMETRY at 30 Hz. None: none sent; else its
         # acceleration along its own x axis (0 with vio_speed 0: a still VIO).
         self.vio_accel: float | None = None
@@ -347,7 +348,7 @@ class Vehicle:
         """Forward rangefinder at 20 Hz against the virtual wall, when there is one."""
         if self.wall is None or math.isnan(self.tel.yaw):
             return
-        if time.monotonic() - self._last_range < 0.05:
+        if time.monotonic() - self._last_range < 0.05 or time.monotonic() < self.range_mute_until:
             return
         self._last_range = time.monotonic()
         boot_ms = int(time.monotonic() * 1000) & 0xFFFFFFFF
@@ -575,6 +576,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--range-faults-s", type=float, default=6.0)
     p.add_argument("--range-fault-tol", type=float, default=0.3,
                    help="max back-off from the wall during the faults, m")
+    p.add_argument("--range-gap-s", type=float, default=0.0,
+                   help="with --wall: no range for this long around the trip; the handback "
+                        "still goes to Structure Hover (0.4: past the 0.2 s age limit, "
+                        "inside the 0.5 s of WallSeen)")
     p.add_argument("--pilot-warning", action="store_true",
                    help="lower SH_WD_POS_ERR before the trip and expect the near-limit warning")
     p.add_argument("--moving-engage", action="store_true",
@@ -786,6 +791,12 @@ def fly(args: argparse.Namespace) -> dict:
     v.pump(2.0)
     if args.pilot_warning:
         pilot_warning_step(v, result)
+    if args.range_gap_s > 0:
+        # Dust: the readings stop just before the trip and come back just after it. The set
+        # takes up to 0.1 s to reach the module, which is left inside the gap.
+        v.param_type("SH_TEST_FAULT")
+        v.range_mute_until = time.monotonic() + args.range_gap_s
+        v.pump(max(args.range_gap_s - 0.1, 0.0))
     v.set_param("SH_TEST_FAULT", 1)
     t_trip = time.monotonic()
     # Which stock mode PX4 ends up in is commander's call once the module has asked
@@ -1281,7 +1292,8 @@ def check_ulog(path: Path, result: dict) -> None:
     from pyulog import ULog
 
     checks = result["checks"]
-    ulog = ULog(str(path), ["structure_hold_status", "vehicle_rates_setpoint", "vehicle_status"])
+    ulog = ULog(str(path), ["structure_hold_status", "vehicle_rates_setpoint", "vehicle_status",
+                            "distance_sensor"])
     by_name = {d.name: d for d in ulog.data_list}
     status = by_name.get("structure_hold_status")
     checks["status_topic_logged"] = status is not None
@@ -1349,6 +1361,11 @@ def check_ulog(path: Path, result: dict) -> None:
         if left:
             latency = (left[0] - t_trip) / 1e6
             result["ulog"]["handback_latency_s"] = round(latency, 3)
+        ranges = by_name.get("distance_sensor")
+        if ranges is not None:
+            # how old the last forward reading was at the trip (--range-gap-s)
+            ages = [(t_trip - t) / 1e6 for t in ranges.data["timestamp"] if t <= t_trip]
+            result["ulog"]["range_age_at_trip_s"] = round(min(ages), 3) if ages else None
             checks["handback_within_tolerance"] = bool(latency <= result.get("handback_tol_s", 1.0))
 
 

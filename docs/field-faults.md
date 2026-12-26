@@ -330,8 +330,18 @@ Position mode included, and while still on the ground.
   m/s^2 wrong when the VIO was cut, the IMU's velocity said the drone moved one way while it moved the
   other, and the brake fed the error. The brake now stays off after a runaway (`InertialVelocity`),
   and the hover flies the lean of before, as above. Eight seeds of that:
-  0 of 8 touched, closest 0.53 m, 24 to 41 m along the wall in 25 s (the two of November: 22 and
-  32 m). It is still a coast that the pilot has to stop.
+  0 of 8 touched, closest 0.53 m, 29 to 57 m along the wall in 25 s (the two of November: 22 and
+  32 m; until 2026-12-26 this line said 24 to 41 m, which is the first 20 s). It is still a coast
+  that the pilot has to stop.
+- *One repeated time stamp blinded it (2026-12-26).* A VIO message with the same sample time as
+  the one before, or a little older, counted as a restarted clock and wiped the 3 s window. On a
+  recorded Basalt runaway that happened as the VIO ran off, and the drone followed it 3 km
+  (`docs/vio-render.md`). Such a message is now left out; only a clock that steps back 0.25 s or
+  more starts the window again. Replayed over the 32 recorded flights: that runaway trips after
+  1.2 s instead of 4.3 s, the other four as before, and none of the other 27 trips (largest
+  disagreement 0.78 m/s, in dust in the dark, against the limit of 0.8). Flown: 26 runaways, 26
+  caught, 0 touched, closest 0.57 m; `field_runaway` now slides 22 to 65 m in 25 s, no better and no
+  worse than before.
 - *No false trips seen.* The same image flew the `degrade` dust (seeds 1, 2) and nominal
   holds (`vio_at_engage`, seeds 1 and 6) without a trip; replayed over the whole flight
   (`python -m eval.vio_runaway replay <ulog>`), the largest disagreement was 0.50 m/s in the
