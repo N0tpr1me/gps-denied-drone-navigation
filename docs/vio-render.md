@@ -321,8 +321,10 @@ Pass marks, written before the first flight (v24 with its rangefinder, 8 seeds a
 | Glass | p95 0.175 m, closest 0.88 m | p95 0.175 m, closest 0.89 m |
 | Healthy hold (tuned PX4 0.33 m) | p95 0.176 m, closest 0.89 m | p95 0.181 m, closest 0.89 m |
 
-None void, 0 of 64 touched. Marks 2, 3 and 4 are met, and mark 1 but for one flight. The input ended on a wrong distance on 4 of the 16 dust flights; on the same readings
-the old rule gives 11. **Part of mark 1 is missed:** seed 8 in the dark came to 0.60 m, where it had
+None void, 0 of 64 touched. The racking pass and the box's edge "before" are the module of
+2026-12-25, not flown with the third reading. Marks 2, 3 and 4 are met, and mark 1 but for one
+flight. The input ended on a wrong distance on 4 of the 16 dust flights; on the same readings the old
+rule gives 11. **Part of mark 1 is missed:** seed 8 in the dark came to 0.60 m, where it had
 stayed at 0.86. Its VIO had run off on the floor before take-off and was 4.5 m wrong in the air (the
 pre-arm check would not have let it arm), so only the range input held the distance, swaying about
 0.3 m either way. It now sways about the 1.0 m asked for; before, a wrong step had put it about
