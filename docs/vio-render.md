@@ -169,7 +169,8 @@ this dust never has. v24 mostly stays near 1 m all the same, on its range input,
 out too (seed 7, 1.3 m at the end). The same steps are in the dust cloud (0.1 to 0.4 m on 7 of
 8). On heavy dust seed 1 most of the retreat was right when it happened, the camera error had
 reached 0.97 m, but the error faded and the drone stayed 1 m too far out. It is always the safe
-side, and it is known (safety manual F37); it costs accuracy in dust, not clearance.
+side while the camera works, and it is known (safety manual F37); there it costs accuracy in
+dust, not clearance. Just after a lost camera comes back it can cost clearance too (below).
 
 **When the VIO had already run off on the floor** (7 of 8 heavy dust starts, 4 of 8 in the
 dark), the module would not have armed: `SH_WD_GND_V` looks for exactly this. The replay starts
@@ -178,10 +179,11 @@ at the engage, so here it could not see it, and these flights show what is behin
 - Five of them ran away for good, at metres per second. v24: four tripped `estimate_runaway`
   0.8 to 1.2 s in, the VIO came out of EKF2 and Structure Hover held 0.83 to 1.26 m from the
   wall while the drone slid 2 to 17 m along it. **On the fifth (seed 6) the drone flew off,**
-  3 km in the minute. The estimate was 2 m off the hold point after 1.8 s, before the runaway
-  check was sure, so the trip was `position_error`; Structure Hover, which still believed the
-  estimate, tripped the same way 0.2 s later, and Position mode followed the VIO. The runaway
-  check did see it, 4.3 s in, but the module takes the VIO out of EKF2 only while it flies.
+  3 km in the minute, on a mistake in the check: two VIO messages arrived with the same sample
+  time just as the VIO ran off, the check took that for a restarted clock and threw its 3 s of
+  history away, and was blind until 4.3 s. By then the estimate was 2 m off the hold point, the
+  trip was `position_error`, and Position mode followed the VIO. Corrected, and flown again
+  below. 14 of the 32 v24 flights had one such pair of messages; only here did it matter.
 - Tuned PX4 on the same five: two were on the ground 7 to 8 m from the wall within 3 s, two
   struck the ground and went on, 32 and 440 m away by the end, one flew off 3 km.
 - The other six had an offset or a slow walk: v24 0 of 6 touched, closest 0.84 m, up to
@@ -202,16 +204,32 @@ corrected since. Pass marks for the flights with both corrections, written befor
 1 and 2 again, and on `field_dust_silence`, 16 flights this time, 0 touched and every trip hands
 back to Structure Hover. The benchmark hold has no trip in it and is not flown again.
 
-**What to do about it** (neither is built; each needs a decision row and a new safety manual
-version):
+| Test | Runaway check corrected (32 flights) | Hand-over corrected too (32 flights) |
+| --- | --- | --- |
+| Heavy dust, the five runaways | all `estimate_runaway`, 0.5 to 1.3 s in; 0 of 8 touched, closest 0.80 m | all `estimate_runaway`, 0.8 to 1.1 s in; 0 of 8 touched, closest 0.82 m; up to 26 m along the wall |
+| `field_runaway` | 8 of 8 caught, 0 touched, closest 0.57 m | 8 of 8 caught, 0 touched, closest 0.61 m; 22 to 65 m along the wall in 25 s |
+| `field_dust_silence` | **2 of 8** went to Altitude mode and round the end of the wall | 16 of 16 to Structure Hover, 14 clear (closest 0.59 m), **2 touched**, 0.390 and 0.397 m (props touch at 0.40 m) |
+| Healthy hold, 4 m/s | p95 0.178 m (0.187 m before), 0 of 8 touched, no trip | not flown |
 
-1. A `position_error` trip while the VIO's velocity already disagrees with the IMU's should
-   count as a runaway: take the VIO out of EKF2 and skip Position mode.
-2. In dust the wall guard could ask for more agreement before it moves the point (three
-   readings, or a camera error that explains the step), and give the point back on the share
-   of good readings rather than on an unbroken run.
+None void. Marks 1, 2 and 4 are met: seed 6, which had followed the VIO for 3 km, now trips after
+0.9 to 1.0 s and stays 0.89 m from the wall. Mark 3 is **missed again**, for another reason:
 
-Until then: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
+- The two touches are one dust pattern flown twice (seed 3). The camera came back, the hover
+  went from the rangefinder to the position estimate, and just then two short returns in a row
+  (0.24 and 0.22 m, with the wall at 0.79 m) passed the wall guard's two-reading gate. The hold
+  point jumped 0.48 m back, PX4 swung the drone out to 2.0 m, back in to 0.39 m, and settled.
+- In these 16 flights no gap of the rangefinder fell on a trip (the oldest reading was 0.19 s), so
+  they show that the corrected hand-over breaks nothing. That it works is shown by the forced gap
+  in PX4 SIH and the unit test (`docs/combined-faults.md`).
+
+**Still open: the retreat in dust.** The wall guard moves the hold point back on two short
+readings that agree, and in dust two short returns agree often enough (above). Replayed on these
+flights, asking for a third reading cuts the retreat in steady dust from 0.39 to 0.10 m, and
+changes nothing in clear air; a surface that really comes nearer is then answered one reading
+(0.05 s) later. On the two touches above it cuts the jump from 0.48 to 0.09 m and from 0.46 m to
+nothing (replayed, not flown). The two-reading gate is a Decided row (2026-11-02), so this waits for a decision.
+
+Whatever is decided: do not take off with the pre-arm check off, and keep the pilot's hand on the stick
 in dust.
 
 ## Next

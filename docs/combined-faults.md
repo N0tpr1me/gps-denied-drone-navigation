@@ -92,6 +92,12 @@ of 32 with two faults at once. The module as released touched once in 64 (`dust_
 first flown on the fixed one). "Furthest" is off the line on a pass and from the hold point otherwise, over the
 20 or 35 s after the fault.
 
+**"Dust, then camera silent" has been flown 24 more times since (2026-12-26), and not all went
+well.** 2 of 8 fell into a gap of the rangefinder at the hand-over and went round the end of the
+wall, corrected below; with that, 16 more: 2 light touches (0.39 m), from the wall guard moving
+the hold point on two short dust returns, which is not corrected yet (`docs/vio-render.md`, "Still
+open"). Both were one seed: the dust's pattern belongs to the seed, so 8 seeds are 8 dust clouds.
+
 Against the marks: 1 and 2 are met. 3 is met, at 1.38 m from the line at worst (a frozen camera), where the module as
 released slid 36 to 56 m. 4 is met: 4.9 to 5.1 m of the pass through the drift and 4.8 to 5.3 m through the dust.
 
@@ -109,7 +115,7 @@ How much this says: none in 72 rules out only rates above about 5 % over the nin
 Flights that lost more than 2 % of the IMU samples to a busy machine were flown again, ours and tuned PX4's alike and
 whatever their result (`docs/metrics.md`).
 
-### What the first flights found: five mistakes
+### What the flights found: six mistakes
 
 When the position estimate is gone and a wall is ahead, the module hands back to Structure Hover,
 which keeps the distance to the wall on the rangefinder alone (`SH_HB_RANGE`). Nothing measures
@@ -179,6 +185,18 @@ that goes through glass, so it was not used. The hover knows the distance it kee
 agrees with that within the gate is now the wall, whatever the last one was. A longer one still
 is not. The same flights showed that the new brake along the wall must stay off once a camera has
 run away; that is in `docs/field-faults.md`.
+
+**It missed the wall when dust hid it at the hand-over (2026-12-26).** Found flying
+`field_dust_silence` once more, on 2 of 8 flights, after 47 without it. Where a trip hands the
+drone is decided once, at the trip, and "next to a measured wall" meant a good reading no older
+than 0.2 s. Dust leaves gaps of up to 0.3 s, and on seeds 1 and 8 one falls within 0.3 s of the
+trip: this time the last reading was 0.20 and 0.22 s old, the module saw no wall, and with the
+position gone too it handed the drone to Altitude mode. The wind took it 14 and 22 m along the
+wall and round its end. A good reading in the last 0.5 s now counts (`WallSeen` in `Handback.hpp`),
+as long as the hover itself flies without one; if the rangefinder is really dead, the hover hands
+on by itself after that. `sitl_test.py --range-gap-s 0.4` stops the readings on purpose at a trip:
+the module before goes to Position mode, this one to Structure Hover, last reading 0.3 s old on
+both. Flown again: `docs/vio-render.md`, "The runaway check corrected, flown again".
 
 ### What the fixes cost on a healthy flight
 
