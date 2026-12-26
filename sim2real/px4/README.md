@@ -202,8 +202,8 @@ What it does today:
   Land, where Position mode would only fly the same frozen estimate without the wall guard;
   with `SH_HB_RANGE` 1 Structure Hover counts a frozen fix as no estimate and holds the wall
   distance on the rangefinder until the fix moves again.
-- **Blind and too close** (`BlindClose` in `Watchdog.hpp`, trip 11 `blind_close`; Proposed,
-  `docs/decisions.md` 2026-12-25). A silent camera leaves EKF2 on the IMU, and it calls its position
+- **Blind and too close** (`BlindClose` in `Watchdog.hpp`, trip 11 `blind_close`; decided
+  2026-12-26, `docs/decisions.md`). A silent camera leaves EKF2 on the IMU, and it calls its position
   valid for another 4.5 s; with the speed already wrong from dust the policy then flew into the wall
   (`docs/combined-faults.md`). No fix for 1 s and three readings in a row more than 0.1 m inside
   `SH_WALL_MIN` trip Structure Hold at once, when Structure Hover can take over on the rangefinder.
