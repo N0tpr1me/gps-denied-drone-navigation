@@ -24,8 +24,23 @@ def test_layout_and_beams_are_the_envs() -> None:
     np.testing.assert_array_equal(observe.RANGE_DIRS, np.array(RANGE_DIRS))
 
 
-def test_observation_matches_the_training_env() -> None:
-    env = RouteFollowEnv(RouteFollowConfig.from_dict(META["env_cfg"]), num_envs=6, seed=3)
+@pytest.mark.parametrize("over", [
+    {}, {"route": {**META["env_cfg"]["route"], "sharp_turn_prob": 1.0}, "push": {"enabled": True}},
+], ids=["v2", "sharp turns and push"])
+def test_observation_matches_the_training_env(over: dict) -> None:
+    env = RouteFollowEnv(RouteFollowConfig.from_dict({**META["env_cfg"], **over}), num_envs=6,
+                         seed=3)
+    # Each drone somewhere else along its route, one of them while the route turns on the spot.
+    stop = env.geo.dwell.argmax(-1)
+    motion = env.geo.dwell.gather(1, stop[:, None])[:, 0]
+    if over:
+        at = torch.linspace(0.0, 25.0, 501)
+        turned = torch.stack([env.geo.target_at(t.expand(6))[3] for t in at])
+        env.episode_time[:3] = at[(turned > 0).float().argmax(0)][:3]
+        env.episode_step[:] = (env.episode_time / env.dt).long()
+        env.place_on_target()
+        assert (motion > 0).any()
+    swung = 0
     rng = torch.Generator().manual_seed(0)
     checked = 0
     for step in range(400):
@@ -43,17 +58,18 @@ def test_observation_matches_the_training_env() -> None:
                 env.estimate_pos[i].numpy(), env.estimate_vel[i].numpy(),
                 env.state.quat[i].numpy(), gyro[i].numpy(), env.last_action[i].numpy(),
                 bool(env.estimate_stale[i]), float(env.estimate_age[i]), val[i].numpy(),
-                ok[i].numpy())
+                ok[i].numpy(), env.push[i].numpy() if over else None)
+            swung += 0 < float(env.geo.target_at(env.episode_time)[3][i]) < 1
             np.testing.assert_allclose(mine, obs[i].numpy(), atol=2e-4)
             checked += 1
-    assert checked == 60
+    assert checked == 60 and (swung > 0) == bool(over)
 
 
 def walls_of(env: RouteFollowEnv, i: int) -> RouteWalls:
     """Env ``i``'s current route as the NumPy walls (its geometry's own tensors)."""
     g = env.geo
     w = RouteWalls.__new__(RouteWalls)
-    for name in ("waypoints", "seg_len", "seg_x", "cum", "corner_speed"):
+    for name in ("waypoints", "seg_len", "seg_x", "cum", "corner_speed", "dwell"):
         setattr(w, name, getattr(g, name)[i].double().numpy())
     w.speed, w.accel = float(g.speed[i]), float(g.accel[i])
     return w
