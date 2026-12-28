@@ -81,6 +81,17 @@ class RouteGen:
     branches: int = 0
     branch_prob: float = 1.0
     branch_len_m: tuple[float, float] = (2.0, 6.0)
+    # A sharp turn (docs/route-turns-exits.md) at one joint, with sharp_turn_prob: a half turn,
+    # straight back along the same passage, for half_turn_frac of them, else a turn of
+    # sharp_turn_deg to either side. Past 100 degrees the target stops and turns on the spot.
+    sharp_turn_prob: float = 0.0
+    half_turn_frac: float = 0.5
+    sharp_turn_deg: tuple[float, float] = (90.0, 150.0)
+    # With open_prob the route leaves the rock at one of its joints and goes on in the open,
+    # in the wind of RouteFollowConfig.open_air; wind_inside of that wind gets into the tunnel
+    # and the rest arrives over about a metre at the exit (docs/wind-by-place.md).
+    open_prob: float = 0.0
+    wind_inside: float = 0.1
     speed_mps: tuple[float, float] = (0.5, 1.5)  # the target's cruise speed
     accel_mps2: float = 0.5  # the target's acceleration and braking
     # The target's speed at a 90 degree (or sharper) corner, as a fraction of cruise; it
@@ -98,9 +109,12 @@ class RouteGen:
             raise ValueError("min_segment_m must be positive")
         if self.segment_weight[0] <= 0:
             raise ValueError("segment_weight must be positive")
-        for name in ("tunnel_prob", "arch_prob", "pinch_prob", "branch_prob"):
+        for name in ("tunnel_prob", "arch_prob", "pinch_prob", "branch_prob",
+                     "sharp_turn_prob", "half_turn_frac", "open_prob", "wind_inside"):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1]")
+        if not (0.0 <= self.sharp_turn_deg[0] and self.sharp_turn_deg[1] <= 180.0):
+            raise ValueError("sharp_turn_deg must lie in [0, 180]")
         if self.branches < 0 or self.branch_len_m[0] <= 0:
             raise ValueError("branches must be >= 0 and branch_len_m positive")
         if not (0.0 < self.pinch_frac[0] and self.pinch_frac[1] <= 1.0):
@@ -224,6 +238,37 @@ def tunnel_air() -> DisturbanceConfig:
                              turb_sigma=(0.0, 0.5))
 
 
+def open_air() -> DisturbanceConfig:
+    """The wind past a tunnel's exit (``RouteGen.open_prob``): from any side, up to what the
+    tuned PX4 holds, with an open field's gusts."""
+    return DisturbanceConfig(mean_speed=(0.0, 10.0), gust_start=(2.0, 40.0),
+                             gust_speed=(0.0, 4.0), turb_sigma=(0.0, 1.5))
+
+
+@dataclass(frozen=True)
+class PushInput:
+    """How hard the air pushes, as an input (docs/route-turns-exits.md). Seen from the body, a
+    quadrotor's thrust has no sideways part, so what its accelerometer reads across the thrust
+    axis is the push of the air over the mass. Low-passed over ``tau_s`` and turned into the
+    route frame it tells the policy which way to lean, from a sensor that knows nothing of the
+    position estimate. Two inputs (along the route, to its left), m/s^2; off by default."""
+
+    enabled: bool = False
+    tau_s: float = 0.4
+    bias_std: float = 0.1  # m/s^2 per body axis, per episode: what EKF2's bias estimate leaves
+    noise_std: float = 0.5  # m/s^2 per sample, before the low pass: vibration
+
+    def __post_init__(self) -> None:
+        if self.tau_s <= 0 or self.bias_std < 0 or self.noise_std < 0:
+            raise ValueError("push needs tau_s > 0, bias_std >= 0 and noise_std >= 0")
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> PushInput:
+        d = dict(d or {})
+        _check_keys(cls, d, "push")
+        return cls(**d)
+
+
 @dataclass(frozen=True)
 class RouteFollowConfig:
     """The task. ``airframe`` names a vehicle in ``envs/structure_hold/airframes.py``, merged
@@ -246,11 +291,13 @@ class RouteFollowConfig:
     vision_offset_down_m: float = 0.0
     route: RouteGen = field(default_factory=RouteGen)
     ranges: RouteRanges = field(default_factory=RouteRanges)
+    push: PushInput = field(default_factory=PushInput)
     reward: RouteRewardWeights = field(default_factory=RouteRewardWeights)
     quad: QuadParams = field(default_factory=QuadParams)
     rate_pid: RatePidGains = field(default_factory=RatePidGains)
     actuation: Actuation = field(default_factory=Actuation)
     disturbance: DisturbanceConfig = field(default_factory=tunnel_air)
+    open_air: DisturbanceConfig = field(default_factory=open_air)  # with route.open_prob
     estimate: EstimateCorruptionConfig = field(default_factory=tunnel_estimate)
     fusion: FusionConfig = field(default_factory=FusionConfig)
     # Things on the floor under the downward rangefinder (envs/estimate/floor.py; its slope
@@ -267,6 +314,11 @@ class RouteFollowConfig:
                              "not floor.slope_deg")
         object.__setattr__(self, "rate_lag_s", _pair(self.rate_lag_s, "rate_lag_s"))
         object.__setattr__(self, "preview_m", _pair(self.preview_m, "preview_m"))
+        shape = lambda a: (a.num_gusts, a.turb_components, len(a.zones))  # noqa: E731
+        if self.route.open_prob > 0 and shape(self.open_air) != shape(self.disturbance):
+            raise ValueError("open_air needs disturbance's num_gusts, turb_components and zones")
+        if self.route.open_prob > 0 and self.disturbance.zones:
+            raise ValueError("route.open_prob makes the wind zones itself")
         if self.dt <= 0 or self.episode_length_s < self.dt:
             raise ValueError("dt must be positive and episode_length_s at least one step")
         if self.episode_length_s <= self.route.end_hold_s + 1.0:
@@ -296,6 +348,7 @@ class RouteFollowConfig:
         nested = {
             "route": RouteGen.from_dict,
             "ranges": RouteRanges.from_dict,
+            "push": PushInput.from_dict,
             "reward": RouteRewardWeights.from_dict,
             "quad": QuadParams.from_dict,
             "rate_pid": RatePidGains.from_dict,
@@ -307,6 +360,9 @@ class RouteFollowConfig:
         for key, build in nested.items():
             if key in d:
                 d[key] = build(d[key])
+        if "open_air" in d:
+            base = {f.name: getattr(open_air(), f.name) for f in fields(DisturbanceConfig)}
+            d["open_air"] = DisturbanceConfig.from_dict({**base, **(d["open_air"] or {})})
         # The tunnel defaults, with the mapping's own values on top.
         if "disturbance" in d:
             base = {f.name: getattr(defaults["disturbance"], f.name)

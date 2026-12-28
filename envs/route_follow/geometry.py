@@ -17,14 +17,21 @@ narrowed segment scales its piece's cross-section; a side branch is one more pie
 arched box or capsule, as the route's) from a centreline point out at right angles. Every
 piece is a union member, so the clearance stays a lower bound.
 
+Out in the open (``routes.py`` ``open_from``) there are no more pieces: past the flat face the
+tunnel ends in, the free air is everything above the ground, which is the tunnel's floor
+carried on.
+
 **Target.** The point at arc length ``s`` along the centreline, ``s`` following the route's
 speed plan in time (``routes.py``: from rest, through each corner at its corner speed, to
-rest on the last waypoint).
+rest on the last waypoint, and at rest on a joint while the route turns on the spot there).
 
 **Route frame.** x points from the target to the target ``lookahead`` metres further on
 (the chord, so the frame turns smoothly through a corner instead of jumping at the joint;
 on the last ``lookahead`` metres it keeps the chord of that stretch), y is horizontal and
-to the left, z completes it (up, tilted with a climb).
+to the left, z completes it (up, tilted with a climb). A **leg** is the route between two
+stops: the chord and the preview never look past the leg's end, and while the target rests at
+a turn on the spot the frame swings from this leg's direction to the next one's
+(``frame_at``). Without a sharp turn the whole route is one leg.
 """
 
 from __future__ import annotations
@@ -33,7 +40,7 @@ import math
 
 import torch
 
-from envs.route_follow.routes import Routes
+from envs.route_follow.routes import RETRACE_COS, Routes
 
 _Z = (0.0, 0.0, 1.0)
 
@@ -56,6 +63,19 @@ def frame_from_x(x: torch.Tensor) -> torch.Tensor:
     return torch.stack([x, y, z], dim=-1)
 
 
+def swing(x0: torch.Tensor, x1: torch.Tensor, frac: torch.Tensor) -> torch.Tensor:
+    """Direction ``frac`` (N,) of the way from unit ``x0`` to ``x1`` (N, 3): the heading turned
+    the short way round (to the left for a half turn), the slope blended."""
+    h0, h1 = torch.atan2(x0[:, 1], x0[:, 0]), torch.atan2(x1[:, 1], x1[:, 0])
+    turn = torch.remainder(h1 - h0, 2 * math.pi)
+    turn = torch.where(turn > math.pi + 1e-3, turn - 2 * math.pi, turn)
+    h = h0 + frac * turn
+    e0, e1 = torch.asin(x0[:, 2].clamp(-1.0, 1.0)), torch.asin(x1[:, 2].clamp(-1.0, 1.0))
+    e = e0 + frac * (e1 - e0)
+    return torch.stack([torch.cos(e) * torch.cos(h), torch.cos(e) * torch.sin(h),
+                        torch.sin(e)], -1)
+
+
 class RouteGeometry:
     def __init__(self, num_envs: int, segments: int, device: torch.device | str = "cpu",
                  dtype: torch.dtype = torch.float32, branches: int = 0):
@@ -73,6 +93,10 @@ class RouteGeometry:
         self.half_width, self.half_height, self.radius = z(n), z(n), z(n)
         self.speed, self.accel = z(n), z(n)
         self.corner_speed = z(n, s + 1)
+        self.dwell = z(n, s + 1)  # rest at each waypoint for a turn on the spot, s
+        self.along = torch.ones(n, s, dtype=dtype, device=device)  # see draft_along
+        self.open_from = torch.zeros(n, dtype=torch.long, device=device)  # 0: never opens
+        self.exit, self.exit_x, self.ground_z = z(n, 3), z(n, 3), z(n)
         self.seg_x[..., 0] = 1.0
         self.seg_y[..., 1] = 1.0
         self.seg_z[..., 2] = 1.0
@@ -117,6 +141,11 @@ class RouteGeometry:
         self.speed[env_ids] = t(routes.speed)
         self.accel[env_ids] = t(routes.accel)
         self.corner_speed[env_ids] = t(routes.corner_speed)
+        self.dwell[env_ids] = t(routes.dwell)
+        back = (x[:, 1:] * x[:, :-1]).sum(-1) < RETRACE_COS
+        self.along[env_ids] = torch.cat([torch.ones_like(length[:, :1]),
+                                         torch.where(back, -1.0, 1.0).to(length)],
+                                        -1).cumprod(-1)
         self.arched[env_ids] = torch.as_tensor(routes.arched, device=self.device)
         s, nb = self.segments, routes.branch_len.shape[1]
         if nb > self.branches:
@@ -143,6 +172,15 @@ class RouteGeometry:
         self.piece_scale[env_ids] = torch.cat([t(routes.seg_scale), bscale], 1)
         on = torch.ones(k, s + self.branches, dtype=torch.bool, device=self.device)
         on[:, s:] = blen > 0
+        opens = torch.as_tensor(routes.open_from, dtype=torch.long, device=self.device)
+        self.open_from[env_ids] = opens
+        inside = torch.arange(s, device=self.device)[None, :] < opens[:, None]
+        on[:, :s] = inside | (opens == 0)[:, None]
+        rows, last = torch.arange(k, device=self.device), (opens - 1).clamp(min=0)
+        self.exit[env_ids] = wp[rows, opens]
+        self.exit_x[env_ids] = x[rows, last]
+        half = torch.where(self.tunnel[env_ids], self.radius[env_ids], self.half_height[env_ids])
+        self.ground_z[env_ids] = wp[rows, opens, 2] - half * t(routes.seg_scale)[rows, last]
         self.piece_on[env_ids] = on
 
     @property
@@ -179,10 +217,23 @@ class RouteGeometry:
         k = self._segment_of(s.clamp(min=0.0))
         return self.seg_x.gather(1, k[:, None, None].expand(-1, 1, 3))[:, 0]
 
+    def draft_along(self, s: torch.Tensor) -> torch.Tensor:
+        """The direction a draft follows through the passage at arc length ``s`` (N,), (N, 3):
+        the segment's, except on a stretch flown back the way it came, where the air has not
+        turned round with the drone."""
+        k = self._segment_of(s.clamp(min=0.0))
+        return self.segment_x_at(s) * self.along.gather(1, k[:, None])
+
     def target(self, t: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """The target's arc length and speed at time ``t`` (N,) since the route started: per
         segment, from its entry corner speed up toward cruise and down to its exit corner
-        speed (``routes.segment_times``, same formula), then at rest on the last waypoint."""
+        speed (``routes.segment_times``, same formula) and its rest there, then at rest on the
+        last waypoint."""
+        return self.target_at(t)[:2]
+
+    def target_at(self, t: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        """``target``'s arc length and speed, then the segment the target is on (N,) and how
+        much of the turn on the spot at that segment's end is done, 0 to 1 (N,)."""
         length, u = self.seg_len, self.corner_speed
         u0, u1 = u[:, :-1], u[:, 1:]
         v, a = self.speed[:, None], self.accel[:, None]
@@ -193,15 +244,19 @@ class RouteGeometry:
         d1 = (vp * vp - u0 * u0) / (2 * a)
         d2 = (vp * vp - u1 * u1) / (2 * a)
         tc = (length - d1 - d2).clamp(min=0.0) / vp
-        dur = t1 + tc + (vp - u1) / a
+        move = t1 + tc + (vp - u1) / a
+        dur = move + self.dwell[:, 1:]
         tcum = torch.cat([torch.zeros_like(dur[:, :1]), dur.cumsum(-1)], -1)
         k = torch.searchsorted(tcum[:, 1:-1].contiguous(), t[:, None].contiguous(),
                                right=True)
         g = lambda x: x.gather(1, k)[:, 0]  # noqa: E731
         tau = (t - g(tcum)).clamp(min=0.0)
         a1, u0k, u1k, vpk = a[:, 0], g(u0), g(u1), g(vp)
-        t1k, tck, durk, lk, d1k = g(t1), g(tc), g(dur), g(length), g(d1)
-        back = (durk - tau).clamp(min=0.0)
+        t1k, tck, movek, lk, d1k = g(t1), g(tc), g(move), g(length), g(d1)
+        back = (movek - tau).clamp(min=0.0)
+        rest = g(self.dwell[:, 1:])
+        turned = torch.where(rest > 0, (tau - movek) / rest.clamp(min=1e-9),
+                             torch.zeros_like(rest)).clamp(0.0, 1.0)
         s_local = torch.where(
             tau < t1k, u0k * tau + 0.5 * a1 * tau * tau,
             torch.where(tau < t1k + tck, d1k + vpk * (tau - t1k),
@@ -210,14 +265,41 @@ class RouteGeometry:
                             torch.where(tau < t1k + tck, vpk, u1k + a1 * back))
         s = (g(self.cum[:, :-1]) + s_local.clamp(min=0.0)).minimum(self.length)
         done = t >= tcum[:, -1]
-        return torch.where(done, self.length, s), torch.where(done, torch.zeros_like(speed),
-                                                              speed)
+        return (torch.where(done, self.length, s),
+                torch.where(done, torch.zeros_like(speed), speed), k[:, 0], turned)
 
-    def route_frame(self, s: torch.Tensor, lookahead: float) -> torch.Tensor:
-        """Route frame (N, 3, 3) at arc length ``s`` (module docstring)."""
-        length = self.length
-        s0 = torch.minimum(s, (length - lookahead).clamp(min=0.0))
-        chord = self.point_at(torch.minimum(s0 + lookahead, length)) - self.point_at(s0)
+    def leg(self, k: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Arc lengths (N,), (N,) where the leg segment ``k`` (N,) belongs to starts and ends:
+        the nearest stops before and after it (module docstring)."""
+        stop = self.dwell > 0
+        stop[:, 0] = stop[:, -1] = True
+        i = torch.arange(self.segments + 1, device=self.device)[None, :]
+        before = torch.where(stop & (i <= k[:, None]), self.cum, torch.zeros_like(self.cum))
+        after = torch.where(stop & (i > k[:, None]), self.cum, self.length[:, None])
+        return before.max(-1).values, after.min(-1).values
+
+    def frame_at(self, s: torch.Tensor, k: torch.Tensor, turned: torch.Tensor,
+                 lookahead: float) -> tuple[torch.Tensor, torch.Tensor]:
+        """Route frame (N, 3, 3) for the target at ``s`` on segment ``k`` with ``turned`` of
+        the turn at its end done (``target_at``), and the arc length (N,) this leg ends at."""
+        lo, hi = self.leg(k)
+        frame = self.route_frame(s, lookahead, lo, hi)
+        if bool((turned > 0).any()):
+            k1 = (k + 1).clamp(max=self.segments - 1)
+            _, hi1 = self.leg(k1)
+            after = self.route_frame(hi, lookahead, hi, hi1)
+            swung = frame_from_x(swing(frame[:, :, 0], after[:, :, 0], turned))
+            frame = torch.where((turned > 0)[:, None, None], swung, frame)
+        return frame, hi
+
+    def route_frame(self, s: torch.Tensor, lookahead: float, lo: torch.Tensor | None = None,
+                    hi: torch.Tensor | None = None) -> torch.Tensor:
+        """Route frame (N, 3, 3) at arc length ``s`` (module docstring) on the leg from ``lo``
+        to ``hi`` (default: the whole route)."""
+        hi = self.length if hi is None else hi
+        lo = torch.zeros_like(hi) if lo is None else lo
+        s0 = torch.minimum(s, torch.maximum(hi - lookahead, lo))
+        chord = self.point_at(torch.minimum(s0 + lookahead, hi)) - self.point_at(s0)
         short = chord.norm(dim=-1, keepdim=True) < 1e-4
         chord = torch.where(short, self.segment_x_at(s), chord)
         return frame_from_x(chord)
@@ -254,6 +336,11 @@ class RouteGeometry:
         per_piece = torch.where(self.piece_on[:, None], per_piece,
                                 torch.full_like(per_piece, -math.inf))
         out = per_piece.max(dim=-1).values
+        opens = self.open_from > 0
+        if bool(opens.any()):
+            outside = torch.minimum(((p - self.exit[:, None]) * self.exit_x[:, None]).sum(-1),
+                                    p[..., 2] - self.ground_z[:, None])
+            out = torch.where(opens[:, None], torch.maximum(out, outside), out)
         return out[:, 0] if squeeze else out
 
     def distance_to_route(self, pos: torch.Tensor) -> torch.Tensor:

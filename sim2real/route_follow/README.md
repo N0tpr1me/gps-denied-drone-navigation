@@ -11,7 +11,7 @@ is the classical baseline a Route Follow policy has to beat before it becomes a 
 | `routes/*.yaml` | The benchmark routes: `tunnel_bend` (3 m tube, S-bend), `corridor_ramp` (3 x 2.6 m corridor, two 90 degree turns, a 5 degree ramp), `pipe_narrow` (1.8 m pipe, 0.5 m/s), `drift_arched` (arched mine drift with a stretch narrowed to 70 %) |
 | `world.py` | Loads a route file into the mock's own `Routes` (same speed plan) and writes its Gazebo world from `sim2real/gazebo/worlds/wall_slab.sdf` (same physics, systems, wind plugin) |
 | `walls.py` | The mock's route geometry (`envs/route_follow/geometry.py`) for one route in NumPy: clearance, beams, cross-track, the moving target; pinned to the torch version by `tests/test_walls.py` |
-| `policy_flight.py`, `observe.py` | Runs in the SITL image: a route policy flown in Offboard (body rates and thrust, 83 Hz), its inputs rebuilt in NumPy and pinned to the training env by a test. `run_mission --policy <onnx>`, `--no-ranges`; a test link, not the product (`docs/route-scenarios.md`) |
+| `policy_flight.py`, `observe.py` | Runs in the SITL image: a route policy flown in Offboard (body rates and thrust, 83 Hz), its inputs rebuilt in NumPy and pinned to the training env by a test (the push of the air, for a policy that has it, from the accelerometer in MAVLink's `HIGHRES_IMU`). `run_mission --policy <onnx>`, `--no-ranges`; a test link, not the product (`docs/route-scenarios.md`) |
 | `mission_flight.py` | Runs in the SITL image: uploads the mission (MAVSDK), takes off from the tunnel floor, flies it, holds, lands |
 | `run_mission.py` | Host runner: builds each flight's world, mission, wind and estimate files, flies it in Docker (`--jobs` for several at once), scores the ulog, writes the batch table and LOG.md lines |
 
@@ -53,6 +53,8 @@ Design points, each explained in its module docstring:
 - **A benchmark batch flies one flight at a time, in seed halves.** Each half stays under
   an hour; `--pool BATCH_DIR ... --out DIR` merges them into one batch, and `--replace` lets
   a re-flight (a later batch) take the place of a flight of the same route and seed.
+- **At most two policy flights at once on 4 cores** (two runners with `--jobs 1` each): with four, PX4 lost 7 to
+  10 % of its IMU samples while Gazebo still looked fast, which voids the flight (`docs/metrics.md`).
 - **The real-time factor is part of the result.** Start `sim2real/docker/rtf_sampler.sh`
   beside a batch: it writes `rtf_samples.txt` into each flight's folder, and the tables show
   each flight's mean and worst sample and flag any under 0.9 (Gazebo's start-up samples are

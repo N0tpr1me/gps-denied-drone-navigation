@@ -18,6 +18,8 @@ As a run entrypoint (``python -m training.launch --config eval/configs/route_fol
 it scores the yardsticks, and a policy when ``params.policy`` names one (or several policies
 when ``params.policies`` maps names to ``policy.onnx`` files), on each condition in
 ``params.sets`` (corridors, tunnels and the other worlds, with and without rangefinders).
+``params.yardsticks`` false leaves the yardsticks out, for more policies on routes they have
+already been scored on (the seed fixes the routes).
 """
 
 from __future__ import annotations
@@ -116,14 +118,14 @@ YARDSTICKS: dict[str, Callable[[RouteFollowEnv], Any]] = {
 def compare(cfg: RouteFollowConfig,
             policy: Callable[[RouteFollowEnv], Any] | dict[str, Callable] | None, *,
             num_envs: int, episodes: int, seed: int, device: str = "cpu",
-            sim: str = "torch") -> dict[str, dict[str, Any]]:
+            sim: str = "torch", yardsticks: bool = True) -> dict[str, dict[str, Any]]:
     """Headline per controller (``policy`` first when given, or each of a name -> maker
     mapping of policies, then the yardsticks)."""
     if policy is None:
         policy = {}
     elif not isinstance(policy, dict):
         policy = {"policy": policy}
-    makers = policy | YARDSTICKS
+    makers = policy | (YARDSTICKS if yardsticks else {})
     out = {}
     for name, make in makers.items():
         env = RouteFollowEnv(cfg, num_envs, seed=seed, device=device, sim=sim)
@@ -171,7 +173,7 @@ def run(cfg: dict[str, Any], device: str, writer: RunWriter) -> dict[str, Any]:
         env_cfg = RouteFollowConfig.from_dict(merge(p.get("env") or {}, s.get("env")))
         res = compare(env_cfg, policy, num_envs=int(p["num_envs"]),
                       episodes=int(p.get("episodes", 1)), seed=seed + i, device=device,
-                      sim=str(p.get("sim", "torch")))
+                      sim=str(p.get("sim", "torch")), yardsticks=bool(p.get("yardsticks", True)))
         for ctl, h in res.items():
             writer.metric(i, set=s["name"], controller=ctl, **h)
             for key in HEADLINE_KEYS:

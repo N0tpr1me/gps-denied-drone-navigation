@@ -22,6 +22,16 @@ segment is too short to reach cruise); ``plan_speeds`` lowers corner speeds that
 reached or braked from within a segment. ``segment_times`` gives each segment's duration
 (the torch version of the same formula is ``RouteGeometry.target``).
 
+**Turns on the spot.** Past ``STOP_TURN_DEG`` a corner is not flown through: the target stops
+on the joint, rests there while the route frame turns to the new direction at
+``TURN_RATE_DPS`` (``turn_dwell``), and sets off again. A route that doubles back is then an
+end and a new start, and what the policy sees never flips from one step to the next
+(``docs/route-turns-exits.md``).
+
+**Out into the open.** With ``open_prob`` a route leaves its tunnel or corridor at a joint
+(``open_from``): the rock ends in a flat face there and past it is open air over the ground,
+where ``RouteFollowConfig.open_air`` blows.
+
 **Length.** The route is scaled so that the whole plan takes ``episode_length_s -
 end_hold_s``: every episode ends with the target stopped on the last waypoint for about
 ``end_hold_s`` (capped at ``max_length_m``, after which it holds longer).
@@ -35,6 +45,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from envs.route_follow.config import RouteGen
+
+STOP_TURN_DEG = 100.0  # a sharper turn than this is made at rest
+TURN_RATE_DPS = 45.0  # how fast the route frame turns there
+RETRACE_COS = -0.95  # a joint this sharp runs back along the same passage
 
 
 @dataclass
@@ -55,6 +69,7 @@ class Routes:
     branch_dir: np.ndarray | None = None  # (N, B, 3) unit, horizontal
     branch_len: np.ndarray | None = None  # (N, B) m, 0 where there is no branch
     branch_scale: np.ndarray | None = None  # (N, B) cross-section scale (its segment's)
+    open_from: np.ndarray | None = None  # (N,) int: the waypoint where the rock ends, 0 never
 
     def __post_init__(self) -> None:
         n, s = self.waypoints.shape[0], self.waypoints.shape[1] - 1
@@ -65,6 +80,8 @@ class Routes:
         if self.branch_len is None:
             self.branch_start, self.branch_dir = np.zeros((n, 0, 3)), np.zeros((n, 0, 3))
             self.branch_len, self.branch_scale = np.zeros((n, 0)), np.ones((n, 0))
+        if self.open_from is None:
+            self.open_from = np.zeros(n, dtype=np.int64)
 
     @property
     def seg_len(self) -> np.ndarray:
@@ -77,17 +94,38 @@ class Routes:
     @property
     def duration(self) -> np.ndarray:
         """Time the target takes from the first waypoint to rest on the last, (N,)."""
-        return segment_times(self.seg_len, self.corner_speed, self.speed, self.accel).sum(-1)
+        return (segment_times(self.seg_len, self.corner_speed, self.speed, self.accel).sum(-1)
+                + self.dwell.sum(-1))
+
+    @property
+    def dwell(self) -> np.ndarray:
+        """Time the target rests on each waypoint for a turn on the spot, (N, S + 1) s."""
+        return turn_dwell(self.waypoints)
+
+
+def turn_angles(waypoints: np.ndarray) -> np.ndarray:
+    """The turn at each inner joint, (N, S - 1) rad in [0, pi]."""
+    d = np.diff(waypoints, axis=1)
+    d = d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-9)
+    return np.arccos(np.clip((d[:, 1:] * d[:, :-1]).sum(-1), -1.0, 1.0))
+
+
+def turn_dwell(waypoints: np.ndarray) -> np.ndarray:
+    """Rest at each waypoint, (N, S + 1) s: the turn over the turning rate at a joint sharper
+    than ``STOP_TURN_DEG``, 0 elsewhere (module docstring)."""
+    turn = np.degrees(turn_angles(waypoints))
+    inner = np.where(turn > STOP_TURN_DEG, turn / TURN_RATE_DPS, 0.0)
+    zero = np.zeros((waypoints.shape[0], 1))
+    return np.concatenate([zero, inner, zero], axis=1)
 
 
 def corner_speeds(waypoints: np.ndarray, speed: np.ndarray, min_frac: float) -> np.ndarray:
     """Speed wanted at each waypoint, (N, S + 1): zero at the ends, lowered with the turn
-    at each joint (module docstring)."""
-    d = np.diff(waypoints, axis=1)
-    d = d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-9)
-    cos = np.clip((d[:, 1:] * d[:, :-1]).sum(-1), -1.0, 1.0)
-    turn = np.minimum(np.arccos(cos), 0.5 * math.pi) / (0.5 * math.pi)
+    at each joint, and zero where the turn is made at rest (module docstring)."""
+    angle = turn_angles(waypoints)
+    turn = np.minimum(angle, 0.5 * math.pi) / (0.5 * math.pi)
     inner = speed[:, None] * (1.0 - (1.0 - min_frac) * turn)
+    inner = np.where(np.degrees(angle) > STOP_TURN_DEG, 0.0, inner)
     zero = np.zeros((waypoints.shape[0], 1))
     return np.concatenate([zero, inner, zero], axis=1)
 
@@ -147,6 +185,17 @@ def sample_routes(cfg: RouteGen, n: int, episode_length_s: float,
     turns = np.where(new_piece, turns, 0.0)  # the first segment heads along +x
     for k in range(1, s):
         climb[:, k] = np.where(new_piece[:, k], climb[:, k], climb[:, k - 1])
+    # The sharp turns' and the open routes' draws, only when switched on. A generator of their
+    # own (seeded by one draw) keeps every other draw where it was.
+    extra = (np.random.default_rng(rng.integers(2**63))
+             if cfg.sharp_turn_prob > 0 or cfg.open_prob > 0 else None)
+    open_from = np.zeros(n, dtype=np.int64)
+    if extra is not None and cfg.open_prob > 0 and s > 1:
+        opens = extra.random(n) < cfg.open_prob
+        open_from = np.where(opens, extra.integers(1, s, size=n), 0)
+        turns, climb = _out_into_the_open(turns, climb, open_from)
+    if extra is not None and cfg.sharp_turn_prob > 0 and s > 1:
+        turns, climb = _sharpen(cfg, turns, climb, new_piece, open_from == 0, extra)
     heading = np.cumsum(turns, axis=1)
     unit = np.stack([np.cos(climb) * np.cos(heading), np.cos(climb) * np.sin(heading),
                      np.sin(climb)], -1)
@@ -178,7 +227,7 @@ def sample_routes(cfg: RouteGen, n: int, episode_length_s: float,
         wp = np.concatenate([start, start + np.cumsum(step, axis=1)], axis=1)
         r = _finish(wp, tunnel, half_width, half_height, radius, speed, accel,
                     cfg.corner_speed_min_frac)
-        r.arched, r.seg_scale = arched, seg_scale
+        r.arched, r.seg_scale, r.open_from = arched, seg_scale, open_from
         if b > 0:
             rows = np.arange(n)[:, None]
             d = (wp[:, 1:] - wp[:, :-1])[rows, b_seg]  # (n, b, 3) the branch's segment
@@ -186,7 +235,9 @@ def sample_routes(cfg: RouteGen, n: int, episode_length_s: float,
             left /= np.maximum(np.linalg.norm(left, axis=-1, keepdims=True), 1e-9)
             r.branch_start = wp[rows, b_seg] + b_at[..., None] * d
             r.branch_dir = b_side[..., None] * left
-            r.branch_len = b_len
+            # No side passages in the open.
+            r.branch_len = np.where((open_from[:, None] > 0) & (b_seg >= open_from[:, None]),
+                                    0.0, b_len)
             r.branch_scale = seg_scale[rows, b_seg]
         return r
 
@@ -200,6 +251,39 @@ def sample_routes(cfg: RouteGen, n: int, episode_length_s: float,
         length = length * scale
         routes = build(length)
     return routes
+
+
+def _out_into_the_open(turns: np.ndarray, climb: np.ndarray, open_from: np.ndarray
+                       ) -> tuple[np.ndarray, np.ndarray]:
+    """Turns and slopes of the routes that leave the rock at joint ``open_from`` (0: they do
+    not): gentler turns, so that nothing curls back through the rock's face, a level last
+    stretch inside, and no descent outside, where the ground is."""
+    k = np.arange(turns.shape[1])[None, :]
+    j = open_from[:, None]
+    opens = j > 0
+    turns = np.where(opens, turns * np.where(k >= j, 0.3, 0.5), turns)
+    climb = np.where(opens & (k == j - 1), 0.0, climb)
+    return turns, np.where(opens & (k >= j), np.abs(climb), climb)
+
+
+def _sharpen(cfg: RouteGen, turns: np.ndarray, climb: np.ndarray, new_piece: np.ndarray,
+             allowed: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """One joint of some routes turned sharply: a half turn, back along the same passage (slope
+    included), with ``half_turn_frac``, else a draw from ``sharp_turn_deg`` to either side."""
+    n, s = turns.shape
+    sharp = allowed & (rng.random(n) < cfg.sharp_turn_prob)
+    half = rng.random(n) < cfg.half_turn_frac
+    angle = np.radians(rng.uniform(*cfg.sharp_turn_deg, size=n))
+    angle = np.where(half, math.pi, np.where(rng.random(n) < 0.5, -angle, angle))
+    # At a joint that turns anyway; a route too short for one gets it in the middle.
+    score = np.where(new_piece, rng.random((n, s)), -1.0)
+    joint = np.where(new_piece.any(axis=1), score.argmax(axis=1), s // 2)
+    rows = np.flatnonzero(sharp)
+    turns, climb = turns.copy(), climb.copy()
+    turns[rows, joint[rows]] = angle[rows]
+    back = np.flatnonzero(sharp & half)
+    climb[back, joint[back]] = -climb[back, joint[back] - 1]
+    return turns, climb
 
 
 def _one(x: float) -> np.ndarray:

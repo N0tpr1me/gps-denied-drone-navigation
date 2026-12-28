@@ -7,7 +7,7 @@ from __future__ import annotations
 import torch
 from tensordict import TensorDict
 
-from envs.route_follow.env import NUM_OBS, RouteFollowEnv
+from envs.route_follow.env import RouteFollowEnv
 from envs.sims.torch_quad import GRAVITY
 from training.ppo_env import ObsHistory
 
@@ -24,7 +24,7 @@ class RouteFollowVecEnv:
         self.num_actions = env.num_actions
         self.max_episode_length = env.max_episode_length
         self.device = env.device
-        self.history = ObsHistory(env.num_envs, NUM_OBS, history, env.device)
+        self.history = ObsHistory(env.num_envs, env.num_obs, history, env.device)
         self.num_policy_obs = self.history.size
         self.num_privileged_obs = PRIVILEGED_OBS
         self._weight = env.cfg.quad.mass * GRAVITY

@@ -182,7 +182,26 @@ def make_runner(p: dict[str, Any], seed: int, device: str, log_dir: Path, writer
     return runner, vec, env_cfg, train_cfg
 
 
-def init_actor_from_onnx(runner: Any, path: Path, history: int) -> None:
+def warm_up_critic(runner: Any, iterations: int, learning_rate: float,
+                   init_at_random_ep_len: bool) -> None:
+    """Train the fresh critic for ``iterations`` with the actor frozen, before the first
+    policy update leans on its values."""
+    actor = runner.alg.get_policy()
+    for q in actor.parameters():
+        q.requires_grad_(False)
+    print(f"ppo: critic warm-up, {iterations} iterations with the actor frozen", flush=True)
+    runner.learn(iterations, init_at_random_ep_len=init_at_random_ep_len)
+    runner.current_learning_iteration += 1
+    for q in actor.parameters():
+        q.requires_grad_(True)
+    # The adaptive schedule raised the rate while the frozen actor's KL was zero.
+    runner.alg.learning_rate = learning_rate
+    for g in runner.alg.optimizer.param_groups:
+        g["lr"] = learning_rate
+
+
+def init_actor_from_onnx(runner: Any, path: Path, history: int,
+                         new_norm: tuple[float, float] | None = None) -> None:
     """Load a released policy's actor (``export_onnx``'s graph: normaliser Sub and Div, then
     the MLP's Gemm layers) into the runner's actor, and freeze the normaliser there.
 
@@ -191,7 +210,8 @@ def init_actor_from_onnx(runner: Any, path: Path, history: int) -> None:
     zero weights, so the actor starts out acting exactly as the release. Their normaliser:
     mean 0.5 and std 0.5 for the inputs in [0, 1] (engage time, range usable); the wall-range
     error takes the release's normaliser for the estimated x error, the quantity it measures
-    on the wall instead of on the estimate."""
+    on the wall instead of on the estimate. ``new_norm`` gives every new input this mean and
+    std instead (Route Follow's, whose layout is another)."""
     import onnx
     from onnx import numpy_helper
 
@@ -210,12 +230,14 @@ def init_actor_from_onnx(runner: Any, path: Path, history: int) -> None:
         names = {i: name for name, sl in OBS.items() for i in range(sl.start, sl.stop)}
 
         def pad(x: torch.Tensor, fill: str) -> torch.Tensor:
-            """``fill``: "zero" (weights) or "norm" (the normaliser's mean or std)."""
+            """``fill``: "zero" (weights), or "mean" or "std" (the normaliser's)."""
             x = x.reshape(x.shape[0], history, old_k)
             cols = []
             for j in range(old_k, new_k):
                 if fill == "zero":
                     cols.append(torch.zeros_like(x[..., 0]))
+                elif new_norm is not None:
+                    cols.append(torch.full_like(x[..., 0], new_norm[fill == "std"]))
                 elif names[j] == "wall_range":
                     cols.append(x[..., OBS["pos_err"].start])
                 else:
@@ -223,7 +245,7 @@ def init_actor_from_onnx(runner: Any, path: Path, history: int) -> None:
             extra = torch.stack(cols, dim=-1)
             return torch.cat([x, extra], dim=-1).reshape(x.shape[0], history * new_k)
         init["mlp.0.weight"] = pad(w0, "zero")
-        mean, std = pad(mean, "norm"), pad(std, "norm")
+        mean, std = pad(mean, "mean"), pad(std, "std")
     with torch.no_grad():
         for name, q in actor.mlp.named_parameters():
             q.copy_(init[f"mlp.{name}"])
@@ -305,18 +327,8 @@ def train(cfg: dict[str, Any], run_dir: Path, device: str, writer: RunWriter) ->
                 runner.alg.get_policy().distribution.std_param.fill_(float(p["resume_std"]))
         warm = int(p.get("critic_warmup") or 0)
         if warm > 0:
-            actor = runner.alg.get_policy()
-            for q in actor.parameters():
-                q.requires_grad_(False)
-            print(f"ppo: critic warm-up, {warm} iterations with the actor frozen", flush=True)
-            runner.learn(warm, init_at_random_ep_len=bool(p["init_at_random_ep_len"]))
-            runner.current_learning_iteration += 1
-            for q in actor.parameters():
-                q.requires_grad_(True)
-            # The adaptive schedule raised the rate while the frozen actor's KL was zero.
-            runner.alg.learning_rate = float(p["ppo"]["learning_rate"])
-            for g in runner.alg.optimizer.param_groups:
-                g["lr"] = runner.alg.learning_rate
+            warm_up_critic(runner, warm, float(p["ppo"]["learning_rate"]),
+                           bool(p["init_at_random_ep_len"]))
     p["_start_iteration"] = int(runner.current_learning_iteration)
     vec.set_start_iteration(p["_start_iteration"])  # the curriculum counts from here
 

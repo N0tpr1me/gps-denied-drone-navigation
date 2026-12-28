@@ -25,13 +25,20 @@ Observation (``NUM_OBS`` = 38):
 | 21:25 | previous action | - |
 | 25 | estimate stale flag | - |
 | 26 | estimate age, capped at 1 s | s |
-| 27 | distance left to the last waypoint / ``remaining_cap_m``, capped at 1 | - |
+| 27 | distance left to the next stop / ``remaining_cap_m``, capped at 1 | - |
 | 28:33 | rangefinders forward, left, right, up, down, clipped at ``ranges.obs_max_m`` | m |
 | 33:38 | rangefinder usable flags (0: absent, out of range or not yet sampled; reading 0) | - |
+| 38:40 | with ``cfg.push`` only: the air's push over the mass, along the route and left | m/s^2 |
+
+The next stop is the last waypoint, or a turn sharper than 100 degrees, which the target makes
+at rest while the frame swings round (``routes.py``); the preview points stop there too.
 
 Action (4, each in [-1, 1]): body rates as a fraction of ``max_rate_rad_s`` and thrust onto
 ``[0, quad.max_thrust]`` N, through the module's hover mapping when ``cfg.actuation`` says
 so, exactly as Structure Hold.
+
+Out of the tunnel (``route.open_prob``) the wind is ``cfg.open_air``'s, on a fixed heading, and
+comes in over about a metre at the exit; everywhere else it is the draft along the passage.
 
 Termination on the TRUE state: ``contact`` (any wall, floor or ceiling within
 ``contact_radius_m``), ``tilt``, ``lost`` (more than ``max_track_error_m`` from the target),
@@ -53,20 +60,21 @@ coming back grows as that surface comes closer. A barometer fused for height
 from __future__ import annotations
 
 import math
+from dataclasses import fields, replace
 from typing import Any
 
 import numpy as np
 import torch
 
 from envs.ambient import nearness, sag_gain, sample_ambient, surface_gain
-from envs.disturbance import sample_params
+from envs.disturbance import DisturbanceParams, sample_params
 from envs.disturbance import torch_adapter as wind
 from envs.estimate.ekf import TorchFusion
 from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor
 from envs.route_follow.config import RANGE_DIRS, RouteFollowConfig
 from envs.route_follow.geometry import RouteGeometry
-from envs.route_follow.routes import sample_routes
+from envs.route_follow.routes import Routes, sample_routes
 from envs.sims import QuadState, RatePid, make_sim
 from envs.sims.torch_quad import (
     GRAVITY,
@@ -92,8 +100,10 @@ OBS = {
     "range_ok": slice(33, 38),
 }
 NUM_OBS = 38
+PUSH = slice(38, 40)  # with cfg.push
 NUM_ACTIONS = 4
 NUM_RANGES = len(RANGE_DIRS)
+PORTAL_EDGE_M = 1.0  # over how much of a tunnel's exit the outside wind comes in
 TERM_REASONS = ("none", "contact", "tilt", "lost", "nonfinite", "timeout")
 
 
@@ -106,7 +116,7 @@ class RouteFollowEnv:
         self.num_envs = n = int(num_envs)
         self.device = dev = torch.device(device)
         self.dtype = dt = torch.float32
-        self.num_obs = NUM_OBS
+        self.num_obs = PUSH.stop if cfg.push.enabled else NUM_OBS
         self.num_actions = NUM_ACTIONS
         self.max_episode_length = cfg.max_episode_length
         self.dt = cfg.dt
@@ -149,7 +159,12 @@ class RouteFollowEnv:
         self.last_action = z(n, NUM_ACTIONS)
         self.rate_sp = z(n, 3)
         self.rate_lag_alpha = torch.ones(n, dtype=dt, device=dev)
-        self.obs_buf = z(n, NUM_OBS)
+        self.obs_buf = z(n, self.num_obs)
+        self.leg_end = z(n)  # the arc length of the next stop
+        # The push input: the low-passed sideways accelerometer reading, world frame, with its
+        # bias (body x, y) drawn per episode from a generator of its own.
+        self.push, self.push_bias = z(n, 3), z(n, 2)
+        self.push_gen = torch.Generator(device=dev).manual_seed(int(seed) * 7901 + 0x9A5)
         self.reward_buf = z(n)
         self.done_buf = torch.zeros(n, dtype=torch.bool, device=dev)
         self.time_out_buf = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -201,10 +216,11 @@ class RouteFollowEnv:
 
     def _update_target(self) -> None:
         geo, cfg = self.geo, self.cfg
-        self.target_s, self.target_speed = geo.target(self.episode_time)
+        self.target_s, self.target_speed, k, turned = geo.target_at(self.episode_time)
         self.target_pos = geo.point_at(self.target_s)
         self.target_vel = self.target_speed[:, None] * geo.segment_x_at(self.target_s)
-        self.frame = geo.route_frame(self.target_s, cfg.heading_lookahead_m)
+        self.frame, self.leg_end = geo.frame_at(self.target_s, k, turned,
+                                                cfg.heading_lookahead_m)
 
     # ------------------------------------------------------------ resets
 
@@ -232,7 +248,7 @@ class RouteFollowEnv:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
         if self.floor is not None:
             self.floor.reset(env_ids, self.sim.state.pos[env_ids])
-        new = wind.to_torch(sample_params(cfg.disturbance, k, rng), self.device, self.dtype)
+        new = wind.to_torch(self._draw_wind(routes, k), self.device, self.dtype)
         if self.wind is None or k == self.num_envs:
             self.wind = new
         else:
@@ -251,6 +267,10 @@ class RouteFollowEnv:
         self.estimate_stale[env_ids] = False
         self.estimate_age[env_ids] = 0.0
         self.wind_force[env_ids] = 0.0
+        self.push[env_ids] = 0.0
+        if cfg.push.enabled:
+            self.push_bias[env_ids] = cfg.push.bias_std * torch.randn(
+                k, 2, generator=self.push_gen, device=self.device, dtype=self.dtype)
         if cfg.ranges.active:
             self.range_present[env_ids] = torch.as_tensor(
                 self.range_rng.random((k, NUM_RANGES)) < cfg.ranges.present_prob,
@@ -270,8 +290,7 @@ class RouteFollowEnv:
         there. Used when the episode phase is randomised at the start of training."""
         self._update_target()
         ids = torch.arange(self.num_envs, device=self.device)
-        along = self.geo.segment_x_at(self.target_s)
-        yaw = torch.atan2(along[:, 1], along[:, 0])
+        yaw = torch.atan2(self.frame[:, 1, 0], self.frame[:, 0, 0])
         zeros = torch.zeros(self.num_envs, 3, dtype=self.dtype, device=self.device)
         self.sim.reset(ids, QuadState(pos=self.target_pos.clone(), quat=quat_from_yaw(yaw),
                                       vel=self.target_vel.clone(), ang_vel=zeros))
@@ -287,6 +306,7 @@ class RouteFollowEnv:
         self.estimate_age[:] = 0.0
         self.last_action[:] = 0.0
         self.rate_sp[:] = 0.0
+        self.push[:] = 0.0
         self.range_meas[:] = math.inf
         self.range_sampled[:] = False
         self._observe()
@@ -333,13 +353,41 @@ class RouteFollowEnv:
                           torch.zeros_like(self.range_meas))
         return val, ok
 
-    def _draft_force(self, state: QuadState) -> torch.Tensor:
-        """The wind force with the mean wind, gusts and turbulence turned so that the
-        disturbance model's +x lies along the target's segment (either way, per episode): a
-        draft that follows the tunnel."""
-        x = self.geo.segment_x_at(self.target_s)
-        x = x * self.draft_sign[:, None]
+    def _draw_wind(self, routes: Routes, k: int) -> DisturbanceParams:
+        """One episode's air for ``k`` envs: the draft (``cfg.disturbance``), and for the routes
+        that leave their tunnel ``cfg.open_air``, kept out of the rock by a wind zone that ends
+        at the exit (``sim2real/route_follow/world.py`` does the same in Gazebo)."""
+        draft = sample_params(self.cfg.disturbance, k, self.rng)
+        if self.cfg.route.open_prob == 0:
+            return draft
+        opens = routes.open_from > 0
+        air = sample_params(self.cfg.open_air, k, self.rng)
+        pick = {f.name: (getattr(air, f.name), getattr(draft, f.name)) for f in fields(draft)}
+        new = {name: np.where(opens.reshape(-1, *[1] * (a.ndim - 1)), a, d)
+               for name, (a, d) in pick.items()}
+        rows, j = np.arange(k), routes.open_from
+        way = routes.waypoints[rows, j] - routes.waypoints[rows, np.maximum(j - 1, 0)]
+        way = np.where(opens[:, None], way, [1.0, 0.0, 0.0])
+        one = np.ones((k, 1))
+        return replace(draft, **{
+            **new, "wall_point": routes.waypoints[rows, j],
+            "zone_dir": way / np.linalg.norm(way, axis=-1, keepdims=True),
+            "zone_from": -1.0e4 * one, "zone_to": 0.0 * one, "zone_edge": PORTAL_EDGE_M * one,
+            "zone_gain": np.where(opens[:, None], self.cfg.route.wind_inside, 1.0),
+            "zone_open": 0.0 * one, "zone_along": 0.0 * one})
+
+    def _draft_heading(self) -> torch.Tensor:
+        """The world heading (N,) of the disturbance model's +x: along the passage, either way
+        per episode (a draft follows the tunnel), or the world's own where the route comes out
+        into the open."""
+        x = self.geo.draft_along(self.target_s) * self.draft_sign[:, None]
         heading = torch.atan2(x[:, 1], x[:, 0])
+        return torch.where(self.geo.open_from > 0, torch.zeros_like(heading), heading)
+
+    def _draft_force(self, state: QuadState) -> torch.Tensor:
+        """The wind force with the mean wind, gusts and turbulence turned onto
+        ``_draft_heading``."""
+        heading = self._draft_heading()
         c, s = torch.cos(heading), torch.sin(heading)
 
         def rot(v: torch.Tensor, sign: float) -> torch.Tensor:
@@ -435,8 +483,7 @@ class RouteFollowEnv:
         """How far the barometer's reading has moved since the episode began because of the
         air moving past its port, (N,) m (``cfg.ambient.baro_wind_m_per_mps2``). The draft is
         turned along the route, which does not change its speed against the drone."""
-        x = self.geo.segment_x_at(self.target_s) * self.draft_sign[:, None]
-        heading = torch.atan2(x[:, 1], x[:, 0])
+        heading = self._draft_heading()
         c, s = torch.cos(heading), torch.sin(heading)
         v = state.vel
         local_vel = torch.stack([c * v[:, 0] + s * v[:, 1], -s * v[:, 0] + c * v[:, 1],
@@ -446,6 +493,18 @@ class RouteFollowEnv:
         self.baro_wind_ref = torch.where(self.episode_step == 1, err, self.baro_wind_ref)
         self.baro_wind_err = err - self.baro_wind_ref
         return self.baro_wind_err
+
+    def _sense_push(self, state: QuadState, force: torch.Tensor) -> None:
+        """One accelerometer sample across the thrust axis into the low-passed push."""
+        pc = self.cfg.push
+        mass = self.cfg.quad.mass * self.amb_mass
+        body = quat_rotate_inverse(state.quat, force / mass[:, None])
+        noise = pc.noise_std * torch.randn(self.num_envs, 2, generator=self.push_gen,
+                                           device=self.device, dtype=self.dtype)
+        body = torch.cat([body[:, :2] + self.push_bias + noise, torch.zeros_like(body[:, 2:])],
+                         -1)
+        a = 1.0 - math.exp(-self.dt / pc.tau_s)
+        self.push += a * (torch.nan_to_num(quat_rotate(state.quat, body)) - self.push)
 
     # ------------------------------------------------------------ stepping
 
@@ -490,6 +549,8 @@ class RouteFollowEnv:
             force = self.wind_force + self.ambient_force
         vel_before = self.sim.state.vel.clone()
         state = self.sim.step(thrust, torque, force)
+        if cfg.push.enabled:
+            self._sense_push(state, force)
         self.episode_step += 1
         self.episode_time += cfg.dt
         self._update_target()
@@ -595,6 +656,7 @@ class RouteFollowEnv:
         o[:, OBS["target_speed"]] = self.target_speed[:, None]
         ahead = self.target_s[:, None] + torch.tensor(cfg.preview_m, dtype=self.dtype,
                                                       device=self.device)
+        ahead = torch.minimum(ahead, self.leg_end[:, None])
         rel = self.geo.point_at(ahead) - self.target_pos[:, None, :]  # (N, 2, 3)
         o[:, OBS["preview"]] = torch.einsum("nij,nki->nkj", self.frame, rel).reshape(n, 6)
         down = torch.tensor([0.0, 0.0, -1.0], dtype=self.dtype, device=self.device)
@@ -606,9 +668,11 @@ class RouteFollowEnv:
         o[:, OBS["last_action"]] = self.last_action
         o[:, OBS["stale"]] = self.estimate_stale.to(self.dtype)[:, None]
         o[:, OBS["age"]] = self.estimate_age.clamp(max=1.0)[:, None]
-        o[:, OBS["remaining"]] = ((self.geo.length - self.target_s) / cfg.remaining_cap_m).clamp(
+        o[:, OBS["remaining"]] = ((self.leg_end - self.target_s) / cfg.remaining_cap_m).clamp(
             0.0, 1.0)[:, None]
         val, ok = self.range_input()
         o[:, OBS["ranges"]] = val
         o[:, OBS["range_ok"]] = ok.to(self.dtype)
+        if cfg.push.enabled:
+            o[:, PUSH] = self.to_route(self.push)[:, :2]
         torch.nan_to_num_(o)

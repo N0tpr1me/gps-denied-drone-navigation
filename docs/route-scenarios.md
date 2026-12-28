@@ -156,3 +156,6 @@ Training, before any new flight here: turns up to 180 degrees with a stop, wind 
 a tunnel's end to leave through, and something in the inputs that carries a steady push (v2 remembers
 3 steps, 0.04 s). None of it is started. Whatever comes out has to pass these seven routes against the same
 Mission flights.
+
+*Done on 2026-12-28: `docs/route-turns-exits.md`. v3 makes the half turn at rest, reads how hard the air pushes, and
+was flown on these seven routes.*

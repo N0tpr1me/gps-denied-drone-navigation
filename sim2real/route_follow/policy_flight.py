@@ -62,6 +62,7 @@ OFFBOARD_WAIT_S = 5.0
 STREAMS = {mavlink.MAVLINK_MSG_ID_ATTITUDE_QUATERNION: 200.0,
            mavlink.MAVLINK_MSG_ID_LOCAL_POSITION_NED: 100.0,
            mavlink.MAVLINK_MSG_ID_ATTITUDE_TARGET: 50.0,
+           mavlink.MAVLINK_MSG_ID_HIGHRES_IMU: 100.0,
            mavlink.MAVLINK_MSG_ID_HEARTBEAT: 20.0}
 
 
@@ -90,6 +91,9 @@ class RouteVehicle(Vehicle):
         self.ang_vel = np.zeros(3)
         self.thrust_cmd: list[float] = []  # PX4's own thrust setpoint
         self.last_vio = math.nan
+        self.acc = np.full(3, math.nan)  # body FLU, m/s^2, less EKF2's bias
+        self.push: observe.PushFilter | None = None
+        self.imu_s = math.nan
 
     def _handle(self, msg) -> None:
         super()._handle(msg)
@@ -100,6 +104,11 @@ class RouteVehicle(Vehicle):
         elif kind == "ATTITUDE_QUATERNION":
             self.quat = ned_frd_quat_to_enu_flu(np.array([msg.q1, msg.q2, msg.q3, msg.q4]))
             self.ang_vel = frd_to_flu(np.array([msg.rollspeed, msg.pitchspeed, msg.yawspeed]))
+        elif kind == "HIGHRES_IMU":
+            self.acc = frd_to_flu(np.array([msg.xacc, msg.yacc, msg.zacc]))
+            dt, self.imu_s = msg.time_usec * 1e-6 - self.imu_s, msg.time_usec * 1e-6
+            if self.push is not None and 0 < dt < 0.5:
+                self.push.update(self.acc, self.quat, dt)
         elif kind == "ATTITUDE_TARGET":
             self.thrust_cmd.append(float(msg.thrust))
         elif kind == "ODOMETRY" and msg.estimator_type == mavlink.MAV_ESTIMATOR_TYPE_VIO:
@@ -167,6 +176,9 @@ class Flyer:
         self.walls, net, self.meta = observe.unpack(policy_file)
         self.env = self.meta["env_cfg"]
         self.policy = observe.Policy(net, self.meta["history"])
+        push = self.env.get("push") or {}  # a policy older than the input has no such entry
+        if push.get("enabled"):
+            v.push = observe.PushFilter(push["tau_s"])
         self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges)
         self.range_period = 1.0 / self.env["ranges"]["rate_hz"]
         self.last_range = -math.inf
@@ -189,7 +201,8 @@ class Flyer:
         stale = gap > STALE_AFTER_S
         self.stale_ticks += stale
         obs = observe.observation(self.walls, self.env, t, self.v.pos, self.v.vel, self.v.quat,
-                                  self.v.ang_vel, self.action, stale, gap, *self.ranges)
+                                  self.v.ang_vel, self.action, stale, gap, *self.ranges,
+                                  push=None if self.v.push is None else self.v.push.world)
         self.action = self.policy(obs)
         self.v.send_rates(self.action[:3] * self.env["max_rate_rad_s"],
                           observe.thrust_command(float(self.action[3]), self.meta,
@@ -209,7 +222,13 @@ def fly(args: argparse.Namespace) -> dict:
     began = time.monotonic()
     v.m.wait_heartbeat(timeout=args.ready_timeout_s)
     for msg_id, hz in STREAMS.items():
-        v.command(mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
+        for left in (2, 1, 0):  # one lost packet here cost a whole flight (2026-12-28)
+            try:
+                v.command(mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
+                break
+            except TimeoutError:
+                if not left:
+                    raise
     v.wait_for(lambda: not math.isnan(v.tel.down), 60, "local position")
     v.set_param("MIS_TAKEOFF_ALT", m["takeoff_alt_m"])
     v.wait_for(lambda: v.command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 1)

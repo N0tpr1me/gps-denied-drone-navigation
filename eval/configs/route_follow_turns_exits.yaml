@@ -1,0 +1,51 @@
+# Sharp turns and tunnel exits into the wind (docs/route-turns-exits.md): the route policies and
+# the PD yardsticks on what v2 failed in Gazebo on 2026-12-25, then on the four sets every route
+# policy is scored on, so that a gain here is not paid for there. params.only runs some sets.
+#   python -m training.launch --config eval/configs/route_follow_turns_exits.yaml --device cpu
+name: route_follow_turns_exits
+entrypoint: eval.route_follow
+seed: 7700
+expected_hours: 0.5
+gpus: 1
+params:
+  num_envs: 256
+  episodes: 1
+  policies:
+    v2: training/policies/route_follow_v2.onnx
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 30.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}
+  sets:
+    - name: half_turn  # out and back down the same passage
+      env: {route: {sharp_turn_prob: 1.0, half_turn_frac: 1.0}}
+    - name: sharp_turn  # 90 to 150 degrees to either side
+      env: {route: {sharp_turn_prob: 1.0, half_turn_frac: 0.0}}
+    - name: exit_calm  # out of the tunnel, up to 4 m/s from any side
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: [0.0, 4.0]}}
+    - name: exit_8ms
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: 8.0, gust_speed: [2.0, 4.0]}}
+    - name: exit_10ms_no_ranges
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: 10.0, gust_speed: [2.0, 4.0]},
+            ranges: {present_prob: 0.0}}
+    - name: corridor
+      env: {route: {tunnel_prob: 0.0}, ranges: {present_prob: 0.0}}
+    - name: corridor_ranges
+      env: {route: {tunnel_prob: 0.0}}
+    - name: tunnel
+      env: {route: {tunnel_prob: 1.0}, ranges: {present_prob: 0.0}}
+    - name: tunnel_ranges
+      env: {route: {tunnel_prob: 1.0}}
+    - name: pipe_ranges
+      env: {route: {tunnel_prob: 1.0, tunnel_radius_m: [0.8, 1.1]}}
+smoke:
+  num_envs: 8
+  only: [half_turn, exit_8ms]
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 10.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}

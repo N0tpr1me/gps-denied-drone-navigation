@@ -13,6 +13,7 @@ World ENU, body FLU, quaternions (w, x, y, z), body to world, as everywhere in P
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +24,7 @@ from envs.frames import quat_to_matrix
 from sim2real.route_follow.walls import RouteWalls, left_of
 
 NUM_OBS = 38
+NUM_PUSH = 2  # more, for a policy trained with cfg.push
 NUM_RANGES = 5
 # The beams, body FLU: forward, left, right, up, down (envs/route_follow/config.py RANGE_DIRS).
 RANGE_DIRS = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
@@ -31,29 +33,60 @@ ROUTE_FIELDS = ("waypoints", "tunnel", "half_width", "half_height", "radius", "s
                 "branch_scale")
 
 
-def route_frame(walls: RouteWalls, s: float, lookahead: float) -> np.ndarray:
-    """(3, 3), columns x along the route, y left, z (``RouteGeometry.route_frame``)."""
-    s0 = min(s, max(walls.length - lookahead, 0.0))
-    chord = walls.point_at(min(s0 + lookahead, walls.length)) - walls.point_at(s0)
+def _route_x(walls: RouteWalls, s: float, lookahead: float, lo: float, hi: float) -> np.ndarray:
+    s0 = min(s, max(hi - lookahead, lo))
+    chord = walls.point_at(min(s0 + lookahead, hi)) - walls.point_at(s0)
     if np.linalg.norm(chord) < 1e-4:
         chord = walls.segment_x_at(s)
-    x = chord / np.linalg.norm(chord)
+    return chord / np.linalg.norm(chord)
+
+
+def route_frame(walls: RouteWalls, s: float, lookahead: float, k: int = 0, turned: float = 0.0
+                ) -> np.ndarray:
+    """(3, 3), columns x along the route, y left, z, for the target at ``s`` on segment ``k``
+    with ``turned`` of the turn on the spot at its end done (``RouteGeometry.frame_at``)."""
+    lo, hi = walls.leg(k)
+    x = _route_x(walls, s, lookahead, lo, hi)
+    if turned > 0:
+        x1 = _route_x(walls, hi, lookahead, *walls.leg(k + 1))
+        turn = (math.atan2(x1[1], x1[0]) - math.atan2(x[1], x[0])) % (2 * math.pi)
+        turn -= 2 * math.pi if turn > math.pi + 1e-3 else 0.0
+        h = math.atan2(x[1], x[0]) + turned * turn
+        e0, e1 = math.asin(np.clip(x[2], -1, 1)), math.asin(np.clip(x1[2], -1, 1))
+        e = e0 + turned * (e1 - e0)
+        x = np.array([math.cos(e) * math.cos(h), math.cos(e) * math.sin(h), math.sin(e)])
     y = left_of(x)
     return np.stack([x, y, np.cross(x, y)], axis=-1)
 
 
+class PushFilter:
+    """The push input (``envs/route_follow/config.py`` PushInput): the accelerometer's reading
+    across the thrust axis, turned to the world and low-passed."""
+
+    def __init__(self, tau_s: float) -> None:
+        self.tau_s, self.world = tau_s, np.zeros(3)
+
+    def update(self, acc_flu: np.ndarray, quat: np.ndarray, dt: float) -> np.ndarray:
+        across = np.array([acc_flu[0], acc_flu[1], 0.0])
+        self.world += (1.0 - math.exp(-dt / self.tau_s)) * (quat_to_matrix(quat) @ across
+                                                            - self.world)
+        return self.world
+
+
 def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarray,
                 vel: np.ndarray, quat: np.ndarray, ang_vel: np.ndarray, last_action: np.ndarray,
-                stale: bool, age: float, ranges: np.ndarray, range_ok: np.ndarray
-                ) -> np.ndarray:
+                stale: bool, age: float, ranges: np.ndarray, range_ok: np.ndarray,
+                push: np.ndarray | None = None) -> np.ndarray:
     """The 38 inputs (``RouteFollowEnv._observe``) ``t`` seconds into the route. ``pos`` and
-    ``vel`` are the estimate, ``quat`` and ``ang_vel`` (body rates) PX4's attitude and gyro."""
-    s, speed = (float(v) for v in walls.target(t))
+    ``vel`` are the estimate, ``quat`` and ``ang_vel`` (body rates) PX4's attitude and gyro;
+    ``push`` (world, ``PushFilter``) adds the two of a policy trained with it."""
+    s, speed, k, turned = (float(v) for v in walls.target_at(t))
     target = walls.point_at(s)
-    frame = route_frame(walls, s, env["heading_lookahead_m"])
+    frame = route_frame(walls, s, env["heading_lookahead_m"], int(k), turned)
+    stop = walls.leg(int(k))[1]
     rot = quat_to_matrix(quat)
     clip = env["obs_pos_clip_m"]
-    ahead = walls.point_at(s + np.asarray(env["preview_m"])) - target
+    ahead = walls.point_at(np.minimum(s + np.asarray(env["preview_m"]), stop)) - target
     val = np.where(range_ok, np.minimum(ranges, env["ranges"]["obs_max_m"]), 0.0)
     return np.nan_to_num(np.concatenate([
         np.clip((np.asarray(pos) - target) @ frame, -clip, clip),
@@ -65,9 +98,10 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
         np.asarray(ang_vel) / env["max_rate_rad_s"],
         last_action,
         [float(stale), min(age, 1.0) if stale else 0.0],
-        [float(np.clip((walls.length - s) / env["remaining_cap_m"], 0.0, 1.0))],
+        [float(np.clip((stop - s) / env["remaining_cap_m"], 0.0, 1.0))],
         val,
         np.asarray(range_ok, dtype=float),
+        [] if push is None else (np.asarray(push) @ frame)[:2],
     ])).astype(np.float32)
 
 
