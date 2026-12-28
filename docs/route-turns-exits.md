@@ -52,4 +52,35 @@ flights a busy machine spoiled.
    touches.
 
 Which of the three training seeds flies is settled in the mock first
-(`eval/configs/route_follow_turns_exits.yaml`).
+(`eval/configs/route_follow_turns_exits.yaml`): the fewest crashes over its ten sets.
+
+## In the mock
+
+256 routes a set, true position, the PD that follows the estimate as the yardstick. Cross-track p95,
+then the share of flights that crashed (a wall, or more than 3 m behind the target). v3 is the seed
+that flies; the two others are in `experiments/LOG.md`.
+
+| Set | v2 | v3 | PD |
+| --- | --- | --- | --- |
+| Half turns | 0.31 m, 2 % | 0.26 m, 2 % | 0.33 m, 5 % |
+| Turns of 90 to 150 degrees | 0.32 m, 5 % | 0.23 m, 2 % | 0.35 m, 7 % |
+| Out of the tunnel, up to 4 m/s | 0.40 m, 1 % | 0.20 m, 1 % | 0.28 m, 2 % |
+| Out of the tunnel, 8 m/s | 0.95 m, 34 % | 0.25 m, 1 % | 0.37 m, 2 % |
+| Out of the tunnel, 10 m/s, no rangefinders | 1.12 m, 45 % | 0.28 m, 0 % | 0.42 m, 2 % |
+| Corridors, no rangefinders | 0.23 m, 2 % | 0.26 m, 1 % | 0.31 m, 4 % |
+| Corridors | 0.21 m, 0 % | 0.21 m, 2 % | 0.32 m, 3 % |
+| Tunnels, no rangefinders | 0.22 m, 1 % | 0.24 m, 2 % | 0.32 m, 3 % |
+| Tunnels | 0.19 m, 0 % | 0.20 m, 1 % | 0.31 m, 5 % |
+| Narrow pipes (0.8 to 1.1 m radius) | 0.17 m, 4 % | 0.17 m, 7 % | 0.26 m, 23 % |
+
+The turn alone already rescues v2: on `there_and_back` in the mock it hit the wall at the turn in 58 of
+64 flights before the change and in none of 48 after it, without any retraining. The exits needed
+the new input and the training.
+
+**What it costs.** In narrow pipes v3 touched a wall in 18 of 256 flights and v2 in 10. Chance alone
+could do that, but the other two seeds touched in 23 and 31, so it is probably real. Why is not
+known. On the plain corridors and tunnels v3 is level with v2 or up to 11 % further off the line.
+
+**A second part did not help.** All three seeds trained for 500 more iterations with more narrow
+pipes (radius 0.8 to 1.6 m). They follow the line at most 5 % closer and crash more often (4.3 %
+of flights over the ten sets against 2.8 %), in the pipes no less than before. So the first part flies.
