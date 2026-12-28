@@ -120,10 +120,11 @@ drone) 31 Jul 2027.
 
 Fly an operator-given route (PX4 mission waypoints) through tunnels and corridors on the
 same position estimate, with optional 1D rangefinders to keep off the walls
-(`docs/route-follow.md`). Started 2026-11-01, simulation only. In our training simulator the
-first policy follows the route 22 to 38 % tighter than the PD yardsticks across corridor and
-tunnel routes. In Gazebo only the yardstick has flown so far: tuned PX4 in Mission mode stays
-within 0.32 to 0.39 m of the route and touches a wall in 4 of 32 flights. The policy is not
+(`docs/route-follow.md`). Started 2026-11-01, simulation only. On four benchmark routes in
+Gazebo the policy (v3) touched no wall in 32 flights, where tuned PX4 in Mission mode touched
+in 4, and stayed within 0.25 to 0.30 m of the route against 0.32 to 0.39 m. It also turns back in
+a corridor and flies out of a tunnel into an 8 m/s side wind (`docs/route-turns-exits.md`). In 300 m of
+tunnel both drift with the camera's position: 2 of 8 flights touched, against 7 of 8. The policy is not
 released and not a PX4 mode yet. Structure Hold stays the main product.
 
 ## Not in scope

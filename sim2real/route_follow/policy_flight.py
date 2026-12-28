@@ -222,7 +222,13 @@ def fly(args: argparse.Namespace) -> dict:
     began = time.monotonic()
     v.m.wait_heartbeat(timeout=args.ready_timeout_s)
     for msg_id, hz in STREAMS.items():
-        v.command(mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
+        for left in (2, 1, 0):  # one lost packet here cost a whole flight (2026-12-28)
+            try:
+                v.command(mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
+                break
+            except TimeoutError:
+                if not left:
+                    raise
     v.wait_for(lambda: not math.isnan(v.tel.down), 60, "local position")
     v.set_param("MIS_TAKEOFF_ALT", m["takeoff_alt_m"])
     v.wait_for(lambda: v.command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 1)
