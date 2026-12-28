@@ -27,7 +27,9 @@ observation history, exported as ONNX and compiled into the module as a header.
 **The target.** A point moves along the route's centreline (straight segments between the
 waypoints) at the route speed: it starts from rest, slows for each corner (a 90 degree
 corner at a fifth of the cruise speed, a straight joint at full speed, as PX4 Mission mode
-slows for a corner), and stops on the last waypoint. The policy is asked to stay on that moving point. A moving target, rather
+slows for a corner), and stops on the last waypoint. A turn sharper than 100 degrees, a route that
+doubles back included, is made at rest: the target stops on the joint while the route's direction
+swings round at 45 degrees a second (since 2026-12-28, `docs/route-turns-exits.md`). The policy is asked to stay on that moving point. A moving target, rather
 than "fly to the next waypoint", gives the policy one well-defined error to close at all
 times and is the same shape as PX4's own position controller tracking a trajectory setpoint,
 so the classical baseline is a fair copy of what PX4 does.
@@ -45,6 +47,7 @@ the left, z up, so the same policy works on any heading):
 | previous action, estimate stale flag and age | as Structure Hold |
 | distance left to the last waypoint, capped | knows when to stop |
 | up to five 1D rangefinders (forward, left, right, up, down), each with a usable flag | measures the walls directly, independent of the estimate |
+| how hard the air pushes, along the route and to its left (v3 on: the accelerometer across the thrust axis, smoothed over 0.4 s) | lean into a steady wind instead of drifting off the line first (`docs/route-turns-exits.md`) |
 
 The rangefinders are the point. In a tunnel the position estimate drifts (dark, repetitive,
 featureless walls are where visual odometry is worst), and a controller that only follows
@@ -116,7 +119,7 @@ scores every world on its own and a mix of all of them, and
 | Config (route, rangefinders, reward; airframes as Structure Hold) | `envs/route_follow/config.py` |
 | Random routes and the target's speed plan (NumPy) | `envs/route_follow/routes.py` |
 | Walls, target, route frame, rangefinder beams (sphere-traced) on tensors | `envs/route_follow/geometry.py` |
-| The env (38 inputs per step, table in its docstring) | `envs/route_follow/env.py` |
+| The env (38 inputs per step, 40 with the push of the air; table in its docstring) | `envs/route_follow/env.py` |
 | PD yardsticks (estimate only; with range centring) | `envs/route_follow/baseline.py` |
 | Scoring and the yardstick run | `eval/route_follow.py`, `eval/configs/route_follow_baseline.yaml` |
 | PPO training (smoke mode, exports `policy.onnx`) | `training/train_route_ppo.py`, `training/configs/route_follow_ppo.yaml` |
