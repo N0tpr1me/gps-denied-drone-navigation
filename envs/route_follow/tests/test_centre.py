@@ -145,6 +145,20 @@ def test_out_in_the_open_it_lets_go():
     assert p.fly(30.0, **nothing, down=math.inf)[1].abs() < 0.02
 
 
+def test_out_in_the_open_the_ground_comes_no_nearer_than_the_floor_did():
+    outside = {"left": math.inf, "right": math.inf, "up": math.inf}
+    p = Passage()
+    p.fly(5.0)
+    p.fly(2.0, **outside)
+    # The estimate steps 0.9 m up, and the drone that follows it is 0.9 m too low.
+    p.true, p.drift = p.true - torch.tensor([0.0, 0.0, 0.9]), torch.tensor([0.0, 0.0, 0.9])
+    assert 0.1 < float(p.fly(3.0, **outside)[2]) < 0.3
+    # The other way it only flies higher, and ground that falls away looks the same.
+    p = Passage()
+    p.fly(5.0)
+    assert p.fly(5.0, **outside, down=3.0).abs().max() < 0.02
+
+
 def test_the_env_feeds_it_and_the_policy_sees_it():
     base = {"airframe": "gz_x500_sitl", "episode_length_s": 12.0,
             "ranges": {"present_prob": 1.0}, "route": {"tunnel_prob": 1.0}}

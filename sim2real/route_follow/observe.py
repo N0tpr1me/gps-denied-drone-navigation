@@ -123,10 +123,14 @@ class CentreFilter:
             self.offset -= gain * min(max(err, -c.max_step_m), c.max_step_m) * across
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
         self._ahead(gain, pos, line, frame, left, turn, body, r, ok)
-        in_open = ok[4] and not (ok[1] or ok[2] or ok[3])
-        self.open_s = self.open_s + dt if in_open else 0.0
+        self.open_s = self.open_s + dt if ok[4] and not ok[3] else 0.0
         if self.open_s > c.open_after_s:
             self.offset *= math.exp(-dt / c.open_tau_s)
+            up, cos = frame[:, 2], float(body[:, 2] @ frame[:, 2])
+            if cos > c.min_cos and self.width[1] > 0:
+                ground = float((pos + self.offset - line) @ up) - r[4] * cos
+                low = ground + 0.5 * self.width[1] - c.ahead_slack_m
+                self.offset -= gain * min(max(low, 0.0), c.max_step_m) * up
 
     def _ahead(self, gain: float, pos: np.ndarray, line: np.ndarray, frame: np.ndarray,
                left: float, turn: float, body: np.ndarray, r: np.ndarray, ok: np.ndarray

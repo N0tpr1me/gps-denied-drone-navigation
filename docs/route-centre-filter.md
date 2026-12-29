@@ -42,7 +42,10 @@ the position estimate; only the slow part of its error, the drift, is taken out,
   the estimate along the route, never on more room than expected, because a crossing looks the same.
 - *Not fooled by* one stray reading (the middle one of three is used), the walls within a corner
   (nothing is read there), or a stretch that is wider or narrower (believed after 4 m and 1 m of
-  flight). Out in the open it lets its correction go over 10 s, since GPS takes over there.
+  flight).
+- *Out in the open* (no roof for a second) it lets its correction go over 10 s, since GPS takes over
+  there. The ground stays no nearer than the tunnel's floor was, less 0.2 m: up is the safe way out
+  with no roof to hit.
 
 What it assumes: the route runs down the middle of the passage, as the range inputs and the
 centring yardstick always assumed. A route drawn along one side must fly without it. It is not a map:
@@ -52,6 +55,13 @@ Two trial flights on seed 11, not scored, came before the scored ones. They show
 is already 0.3 m off when the route starts, in every flight, and that the first version of the filter
 took 4 m of flight to believe it. It now accepts up to 0.6 m at the first reading (`start_max_m`);
 more is taken for a side passage.
+
+The ground rule came later, after the first scored flight of `tunnel_exit`. There EKF2 stepped its
+height 0.97 m up when the GPS fix came back, the drone followed it down to 0.57 m above the ground,
+and a gust took it to 0.31 m, which counts as a contact. In v3's own eight exits the same step was
+-0.73 to +0.07 m, so that one is EKF2's and would have come without the filter too; but the filter has
+the floor in its beam and can keep the drone off it. The rule only acts with no roof overhead, so
+the flights of the other routes stand, and `tunnel_exit` was flown again from the first seed.
 
 Without rangefinders it does nothing, and v3 flies as before.
 

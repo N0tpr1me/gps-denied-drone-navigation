@@ -29,6 +29,8 @@ A wall ahead that is nearer than the next turn or the end allows moves the estim
 still beside the drone where the route should have opened moves it back. More room than expected
 moves nothing: a crossing looks the same.
 
+Out in the open the offset is let go, and the ground stays no nearer than the floor was.
+
 What it assumes is what the range inputs and the centring yardstick always assumed: the route
 runs down the middle. It keeps no map: one offset and the width of the passage here.
 
@@ -56,7 +58,7 @@ class CentreFilter:
         self.width = z(num_envs, 2)  # the passage across and up, m; 0: not measured yet
         self.new_width, self.new_for = z(num_envs, 2), z(num_envs, 2)  # a new one, seen for m
         self.last = z(num_envs, 2, 5) + math.inf  # the two readings before; inf: no return
-        self.open_s = z(num_envs)  # how long there have been no walls, s
+        self.open_s = z(num_envs)  # how long there has been no roof, s
 
     def reset(self, ids: torch.Tensor) -> None:
         for x in (self.offset, self.width, self.new_width, self.new_for, self.open_s):
@@ -118,12 +120,20 @@ class CentreFilter:
             self.new_width[:, i] = torch.where(seen, new, self.new_width[:, i])
             self.new_for[:, i] = torch.where(seen, belief, self.new_for[:, i])
         self._ahead(gain, pos, line, frame, left, turn, body, r, ok)
-        # Out in the open (the floor still there, no wall and no roof) a GPS fix takes over from
-        # the drift the offset stood for, so it is let go.
-        in_open = ok[:, 4] & ~(ok[:, 1] | ok[:, 2] | ok[:, 3])
-        self.open_s = torch.where(in_open, self.open_s + dt, torch.zeros_like(self.open_s))
+        # Out in the open (the floor still there and no roof) a GPS fix takes over from the drift
+        # the offset stood for, so it is let go. The ground stays no nearer than the passage's
+        # floor was: EKF2 steps its height by up to a metre when that fix comes, and with no roof
+        # to hit, up is the safe way out.
+        self.open_s = torch.where(ok[:, 4] & ~ok[:, 3], self.open_s + dt, 0.0)
+        in_open = self.open_s > c.open_after_s
         fade = math.exp(-dt / c.open_tau_s)
-        self.offset *= torch.where(self.open_s > c.open_after_s, fade, 1.0)[:, None]
+        self.offset *= torch.where(in_open, fade, 1.0)[:, None]
+        up = frame[:, :, 2]
+        cos = (body[:, :, 2] * up).sum(-1)
+        ground = ((pos + self.offset - line) * up).sum(-1) - r[:, 4] * cos
+        low = (ground + 0.5 * self.width[:, 1] - c.ahead_slack_m).clamp(0.0, c.max_step_m)
+        use = in_open & (cos > c.min_cos) & (self.width[:, 1] > 0)
+        self.offset -= torch.where(use, gain * low, torch.zeros_like(low))[:, None] * up
 
     def _ahead(self, gain: float, pos: torch.Tensor, line: torch.Tensor, frame: torch.Tensor,
                left: torch.Tensor, turn: torch.Tensor, body: torch.Tensor, r: torch.Tensor,

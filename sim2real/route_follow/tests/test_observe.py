@@ -84,10 +84,10 @@ def test_centre_filter_matches_the_training_env(route: dict) -> None:
     alive = np.ones(n, dtype=bool)
     dt = env.range_period_steps * env.dt
     theirs = env.centre.update
-    moved_along, apart = 0, []
+    moved_along, most, apart = 0, 0.0, []
 
     def both(*args) -> None:
-        nonlocal moved_along
+        nonlocal moved_along, most
         alive[env.episode_step.numpy() == 0] = False  # crashed: this is its next route
         pos, ok = env.estimate_pos.numpy(), env.range_input()[1].numpy()
         for i in np.flatnonzero(alive):
@@ -97,6 +97,7 @@ def test_centre_filter_matches_the_training_env(route: dict) -> None:
             f.update(dt, float(env.target_speed[i]) * dt, pos[i], *passage,
                      quat_to_matrix(env.state.quat[i].numpy()), env.range_meas[i].numpy(), ok[i])
             moved_along += abs((f.offset - before) @ passage[1][:, 0]) > 1e-6
+            most = max(most, np.abs(f.offset).max())
         theirs(*args)
         apart.extend(max(np.abs(mine[i].offset - env.centre.offset[i].numpy()).max(),
                          np.abs(mine[i].width - env.centre.width[i].numpy()).max())
@@ -111,7 +112,7 @@ def test_centre_filter_matches_the_training_env(route: dict) -> None:
     # one reading's worth of correction until the next readings close it.
     assert np.percentile(apart, 98) < 2e-3 and max(apart) < 0.05, (
         np.percentile(apart, [50, 98, 100]))
-    assert max(np.abs(f.offset).max() for f in mine) > 0.3  # there was drift to take out
+    assert most > 0.3  # there was drift to take out
 
 
 def walls_of(env: RouteFollowEnv, i: int) -> RouteWalls:

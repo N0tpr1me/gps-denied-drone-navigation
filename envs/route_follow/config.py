@@ -287,9 +287,9 @@ class CentreInput:
     corner_rad: tuple[float, float] = (0.785, 2.356)
     ahead_cos: float = 0.95  # the forward beam within about 18 degrees of the passage,
     ahead_frac: float = 0.6  # ending within this share of the half width from the line,
-    ahead_slack_m: float = 0.2  # more than this away from where the wall should be,
+    ahead_slack_m: float = 0.2  # more than this off where the wall (or the ground) should be,
     ahead_max_m: float = 2.5  # and less than this
-    open_after_s: float = 1.0  # no wall and no roof for this long: out of the tunnel,
+    open_after_s: float = 1.0  # no roof for this long: out of the tunnel,
     open_tau_s: float = 10.0  # and the correction is let go with this time constant
 
     def __post_init__(self) -> None:
