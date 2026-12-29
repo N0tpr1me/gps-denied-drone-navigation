@@ -1,0 +1,81 @@
+# The centre filter (envs/route_follow/centre.py, docs/route-centre-filter.md): v3 and v2 and the PD
+# yardsticks with the rangefinders keeping the estimate to the middle of the passage. The first ten
+# sets are route_follow_turns_exits.yaml's, on the same seeds; the rest are what the filter is for
+# (an estimate that drifts far) and what could fool it (side passages, dust). Without it:
+#   ... --set params.env.centre.enabled=false
+# params.only runs some sets. The filter does nothing in the sets without rangefinders.
+#   python -m training.launch --config eval/configs/route_follow_centre.yaml --device cpu
+name: route_follow_centre
+entrypoint: eval.route_follow
+seed: 7700
+expected_hours: 0.9
+gpus: 1
+params:
+  num_envs: 256
+  episodes: 1
+  policies:
+    v3: training/policies/route_follow_v3.onnx
+    v2: training/policies/route_follow_v2.onnx
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 30.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}
+    centre: {enabled: true}
+  sets:
+    - name: half_turn  # out and back down the same passage
+      env: {route: {sharp_turn_prob: 1.0, half_turn_frac: 1.0}}
+    - name: sharp_turn  # 90 to 150 degrees to either side
+      env: {route: {sharp_turn_prob: 1.0, half_turn_frac: 0.0}}
+    - name: exit_calm  # out of the tunnel, up to 4 m/s from any side
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: [0.0, 4.0]}}
+    - name: exit_8ms
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: 8.0, gust_speed: [2.0, 4.0]}}
+    - name: exit_10ms_no_ranges
+      env: {route: {open_prob: 1.0}, open_air: {mean_speed: 10.0, gust_speed: [2.0, 4.0]},
+            ranges: {present_prob: 0.0}}
+    - name: corridor
+      env: {route: {tunnel_prob: 0.0}, ranges: {present_prob: 0.0}}
+    - name: corridor_ranges
+      env: {route: {tunnel_prob: 0.0}}
+    - name: tunnel
+      env: {route: {tunnel_prob: 1.0}, ranges: {present_prob: 0.0}}
+    - name: tunnel_ranges
+      env: {route: {tunnel_prob: 1.0}}
+    - name: pipe_ranges
+      env: {route: {tunnel_prob: 1.0, tunnel_radius_m: [0.8, 1.1]}}
+    # The estimate as far off after 30 s as 0.4 % of the distance leaves it after 300 m.
+    - name: tunnel_drift
+      env: {route: {tunnel_prob: 1.0, turn_deg: [-15.0, 15.0]},
+            estimate: &drift {bias_walk_std_m_per_sqrt_s: 0.13, bias_max_m: 3.0}}
+    - name: corridor_drift
+      env: {route: {tunnel_prob: 0.0}, estimate: *drift}
+    - name: junction  # up to three side passages
+      env: {route: {branches: 3}, ranges: {outlier_prob: 0.01}}
+    - name: junction_drift
+      env: {route: {branches: 3}, ranges: {outlier_prob: 0.01}, estimate: *drift}
+    - name: mixed  # arches, narrowed stretches, side passages and steep ramps at once
+      env:
+        route: {arch_prob: 0.4, pinch_prob: 0.3, pinch_frac: [0.7, 0.9], branches: 2,
+                branch_prob: 0.5, climb_deg: [-20.0, 20.0], tunnel_radius_m: [0.9, 2.0]}
+        ranges: {outlier_prob: 0.01}
+    - name: dust  # one reading in five lost, one in ten short, and side passages
+      env: {route: {branches: 2, branch_prob: 0.5}, ranges: {dust_prob: 1.0}}
+    - name: tunnel_300m  # Gazebo's tunnel_long at full length, on its estimate
+      env:
+        episode_length_s: 215.0
+        route: {segments: 5, min_segment_m: 40.0, max_length_m: 320.0, tunnel_prob: 1.0,
+                tunnel_radius_m: [1.5, 1.5], turn_deg: [-15.0, 15.0], climb_deg: [0.0, 0.0],
+                speed_mps: [1.5, 1.5]}
+        estimate: {bias_walk_std_m_per_sqrt_s: 0.05, bias_max_m: 3.0}
+smoke:
+  num_envs: 8
+  only: [half_turn, tunnel_drift]
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 10.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}
+    centre: {enabled: true}

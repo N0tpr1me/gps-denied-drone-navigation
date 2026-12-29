@@ -2,7 +2,7 @@
 
 A position estimate drifts with the distance flown, and nothing in a tunnel puts it right again:
 after 300 m it is 1 to 2 m off, more than the room beside the drone, and a controller that
-follows it flies into the wall (docs/route-long-pipe.md). The rangefinders do know where the
+follows it flies into the wall (docs/route-centre-filter.md). The rangefinders do know where the
 middle is. This is the small classical filter between the two: it keeps a slow correction
 (``offset``, world frame) that is added to the estimate before the controller sees it, so quick
 motion still comes from the estimate and only the slow part, the drift, from the walls.
@@ -20,10 +20,17 @@ Both are one rule: the correction is the middle one of (left wall's error, right
 0). No threshold decides what a side passage is. A passage that really is wider or narrower now
 is believed once it has been so for ``wide_m`` or ``narrow_m`` of flight.
 
+The very first reading has no such history, so there it takes the passage to be as wide as the two
+readings say while they differ by no more than ``start_max_m`` allows, and twice the nearer wall
+otherwise.
+
+Along the route the side walls say nothing, but the route does not go through walls (``_ahead``).
+A wall ahead that is nearer than the next turn or the end allows moves the estimate on, and a wall
+still beside the drone where the route should have opened moves it back. More room than expected
+moves nothing: a crossing looks the same.
+
 What it assumes is what the range inputs and the centring yardstick always assumed: the route
-runs down the middle. It corrects across the line only; how far along the drone is stays the
-estimate's business, except that a turn makes along into across. It keeps no map: one offset and
-the width of the passage here.
+runs down the middle. It keeps no map: one offset and the width of the passage here.
 
 ``sim2real/route_follow/observe.py`` ``CentreFilter`` is the same filter in NumPy for one drone;
 ``sim2real/route_follow/tests/test_observe.py`` holds the two together.
