@@ -358,6 +358,46 @@ class RouteGeometry:
         k = dist.argmin(dim=-1, keepdim=True)
         return (self.cum[:, :-1].gather(1, k) + along.gather(1, k))[:, 0]
 
+    def passage_at(self, pos: torch.Tensor, s: torch.Tensor, window: float = 3.0
+                   ) -> tuple[torch.Tensor, ...]:
+        """Where the drone is on the route, for the centre filter: the centreline point nearest
+        ``pos`` (N, 3); the frame (N, 3, 3; columns along, left, up) of the segment it is on;
+        how wide half the passage can be with both walls still straight there (N,), as at a
+        joint that turns by an angle the walls meet tan(angle / 2) half widths away from it;
+        how far it is to the segment's end (N,); and the heading change there, left positive
+        (N,), pi where the route ends or turns back. Looks no further than ``window`` m of
+        route either side of arc length ``s`` (N,): another leg that happens to pass close by
+        is not meant."""
+        lo = (s[:, None] - window - self.cum[:, :-1]).clamp(min=0.0).minimum(self.seg_len)
+        hi = (s[:, None] + window - self.cum[:, :-1]).clamp(min=0.0).minimum(self.seg_len)
+        rel = pos[:, None, :] - self.waypoints[:, :-1, :]
+        along = torch.maximum(torch.minimum((rel * self.seg_x).sum(-1), hi), lo)
+        off = (rel - along[..., None] * self.seg_x).norm(dim=-1)
+        # Out and back along one passage, both legs are as near: the one the target is on, and
+        # the first while it turns round.
+        off = off + 1e-2 * (self.cum[:, :-1] + along - s[:, None]).abs() + 1e-3 * torch.arange(
+            self.segments, device=self.device)
+        out = (self.cum[:, 1:] < s[:, None] - window) | (self.cum[:, :-1] > s[:, None] + window)
+        k = torch.where(out, torch.full_like(off, math.inf), off).argmin(dim=-1)
+        rows = torch.arange(self.num_envs, device=self.device)
+        x, a = self.seg_x[rows, k], along[rows, k]
+        cos = (self.seg_x[:, 1:] * self.seg_x[:, :-1]).sum(-1).clamp(-1.0, 1.0)
+        tan = torch.sqrt((1.0 - cos) / (1.0 + cos).clamp(min=1e-6))
+        # A half turn goes back along the same passage: its walls run straight on to the end.
+        tan = torch.where(cos < -0.98, torch.zeros_like(tan), tan)
+        end = torch.zeros_like(tan[:, :1])
+        before, after = torch.cat([end, tan], 1)[rows, k], torch.cat([tan, end], 1)[rows, k]
+        far = torch.full_like(a, math.inf)
+        half = torch.minimum(
+            torch.where(before > 1e-6, a / before.clamp(min=1e-6), far),
+            torch.where(after > 1e-6, (self.seg_len[rows, k] - a) / after.clamp(min=1e-6), far))
+        x0, x1 = self.seg_x[:, :-1], self.seg_x[:, 1:]
+        turn = torch.atan2(x0[..., 0] * x1[..., 1] - x0[..., 1] * x1[..., 0],
+                           (x0[..., :2] * x1[..., :2]).sum(-1))
+        turn = torch.cat([turn, torch.full_like(turn[:, :1], math.pi)], 1)[rows, k]
+        return (self.waypoints[rows, k] + a[:, None] * x, frame_from_x(x), half,
+                self.seg_len[rows, k] - a, turn)
+
     def trace(self, origin: torch.Tensor, dirs: torch.Tensor, max_m: float,
               iters: int = 40, tol_m: float = 1e-3) -> torch.Tensor:
         """Distance along each beam from ``origin`` (N, 3) in directions ``dirs`` (N, R, 3,

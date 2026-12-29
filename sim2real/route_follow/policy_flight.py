@@ -51,7 +51,13 @@ from gz.transport13 import Node  # noqa: E402
 from pymavlink.dialects.v20 import common as mavlink  # noqa: E402
 from sitl_test import MAVLINK_URL, RtfSampler, Vehicle, mode_name  # noqa: E402
 
-from envs.frames import flu_to_frd, frd_to_flu, ned_frd_quat_to_enu_flu, ned_to_enu  # noqa: E402
+from envs.frames import (  # noqa: E402
+    flu_to_frd,
+    frd_to_flu,
+    ned_frd_quat_to_enu_flu,
+    ned_to_enu,
+    quat_to_matrix,
+)
 from sim2real.route_follow import observe  # noqa: E402
 
 MAIN_OFFBOARD = 6  # px4_custom_mode.h
@@ -180,6 +186,9 @@ class Flyer:
         if push.get("enabled"):
             v.push = observe.PushFilter(push["tau_s"])
         self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges)
+        centre = self.env.get("centre") or {}
+        self.centre = (observe.CentreFilter(centre) if centre.get("enabled") and ranges
+                       else None)
         self.range_period = 1.0 / self.env["ranges"]["rate_hz"]
         self.last_range = -math.inf
         self.ranges = (np.zeros(observe.NUM_RANGES), np.zeros(observe.NUM_RANGES, dtype=bool))
@@ -190,24 +199,32 @@ class Flyer:
         self.stale_ticks = 0
 
     def tick(self, t: float) -> float:
-        """One command ``t`` seconds into the route; returns the estimated distance from the
-        target (m)."""
+        """One command ``t`` seconds into the route; returns the distance from the target (m)
+        as the policy sees it."""
         now = time.monotonic()
         self.ticks.append(now)
         if now - self.last_range >= self.range_period - 1e-3:
+            since = min(now - self.last_range, 3 * self.range_period)
             self.last_range = now
             self.ranges = self.beams.sample(*self.truth.get())
+            if self.centre is not None:
+                s, speed = self.walls.target(t)
+                self.centre.update(
+                    since, float(speed) * since, self.v.pos,
+                    *self.walls.passage_at(self.v.pos + self.centre.offset, float(s)),
+                    quat_to_matrix(self.v.quat), *self.ranges)
+        pos = self.v.pos if self.centre is None else self.v.pos + self.centre.offset
         gap = self.v.fix_gap()
         stale = gap > STALE_AFTER_S
         self.stale_ticks += stale
-        obs = observe.observation(self.walls, self.env, t, self.v.pos, self.v.vel, self.v.quat,
+        obs = observe.observation(self.walls, self.env, t, pos, self.v.vel, self.v.quat,
                                   self.v.ang_vel, self.action, stale, gap, *self.ranges,
                                   push=None if self.v.push is None else self.v.push.world)
         self.action = self.policy(obs)
         self.v.send_rates(self.action[:3] * self.env["max_rate_rad_s"],
                           observe.thrust_command(float(self.action[3]), self.meta,
                                                  self.hover_cmd))
-        error = float(np.linalg.norm(self.v.pos - self.walls.point_at(self.walls.target_s(t))))
+        error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(t))))
         self.worst_error = max(self.worst_error, error)
         return error
 

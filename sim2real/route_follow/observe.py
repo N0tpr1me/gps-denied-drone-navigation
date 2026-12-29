@@ -73,13 +73,98 @@ class PushFilter:
         return self.world
 
 
+class CentreFilter:
+    """The estimate kept to the middle of the passage, and off the wall ahead, by the
+    rangefinders: ``envs/route_follow/centre.py`` for one drone, step for step. That file says
+    how it works and why."""
+
+    PAIRS = ((1, 2, 1), (3, 4, 2))
+
+    def __init__(self, cfg: dict[str, Any]) -> None:
+        self.cfg = SimpleNamespace(**cfg)
+        self.offset = np.zeros(3)  # added to the estimate, world, m
+        self.width, self.new_width, self.new_for = np.zeros(2), np.zeros(2), np.zeros(2)
+        self.last = np.full((2, NUM_RANGES), math.inf)
+        self.open_s = 0.0
+
+    def update(self, dt: float, moved: float, pos: np.ndarray, line: np.ndarray,
+               frame: np.ndarray, half: float, left: float, turn: float, body: np.ndarray,
+               r: np.ndarray, ok: np.ndarray) -> None:
+        c = self.cfg
+        gain = 1.0 - math.exp(-dt / c.tau_s)
+        last = np.vstack([self.last, np.where(ok, r, math.inf)])
+        self.last, r = last[1:], np.median(last, axis=0)
+        ok = np.isfinite(r)
+        straight = half > 0.5 * self.width[0]
+        for i, (plus, minus, ax) in enumerate(self.PAIRS):
+            across = frame[:, 1 + i]
+            cos = float(body[:, ax] @ across)
+            if not (ok[plus] and ok[minus] and abs(cos) > c.min_cos and straight):
+                continue
+            a, b = (r[plus], r[minus]) if cos > 0 else (r[minus], r[plus])
+            a, b = a * abs(cos), b * abs(cos)
+            y = float((pos + self.offset - line) @ across)
+            wall_a, wall_b = y + a, y - b
+            width = self.width[i] if self.width[i] > 0 else 2.0 * max(min(wall_a, -wall_b), 0.1)
+            now = a + b
+            again = abs(now - self.new_width[i]) <= c.same_m
+            belief = self.new_for[i] + (moved if again else -c.wide_m / c.narrow_m * moved)
+            new = now if belief < 0 else self.new_width[i]
+            belief = min(max(belief, 0.0), c.wide_m)
+            if abs(new - width) > c.same_m and belief >= (
+                    c.narrow_m if new < width else c.wide_m):
+                width = new
+            elif abs(now - width) <= c.same_m:
+                width += (now - width) * min(moved, 1.0)
+            err = sorted((wall_a - 0.5 * width, wall_b + 0.5 * width, 0.0))[1]
+            self.offset -= gain * min(max(err, -c.max_step_m), c.max_step_m) * across
+            self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
+        self._ahead(gain, pos, line, frame, left, turn, body, r, ok)
+        in_open = ok[4] and not (ok[1] or ok[2] or ok[3])
+        self.open_s = self.open_s + dt if in_open else 0.0
+        if self.open_s > c.open_after_s:
+            self.offset *= math.exp(-dt / c.open_tau_s)
+
+    def _ahead(self, gain: float, pos: np.ndarray, line: np.ndarray, frame: np.ndarray,
+               left: float, turn: float, body: np.ndarray, r: np.ndarray, ok: np.ndarray
+               ) -> None:
+        c = self.cfg
+        if not ((np.abs(self.new_width - self.width) <= c.same_m)
+                & (self.new_for >= c.narrow_m)).all():
+            return
+        hw, hh = 0.5 * np.maximum(self.width, 1e-3)
+        ang, side = abs(turn), float(np.sign(turn))
+        corner = c.corner_rad[0] < ang < c.corner_rad[1]
+        off = (pos + self.offset - line) @ frame
+        off[0] -= left
+        err = 0.0
+        if ok[0] and ang > c.corner_rad[0]:
+            beam = (body[:, 0] @ frame) * r[0]
+            hit = off + beam
+            rho2 = (hit[1] / hw) ** 2 + (hit[2] / hh) ** 2
+            if rho2 < c.ahead_frac ** 2 and beam[0] > c.ahead_cos * r[0]:
+                room = hw * math.sqrt(1.0 - rho2)
+                if corner:
+                    round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
+                    room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
+                err += min(hit[0] - room + c.ahead_slack_m, 0.0)
+        across = float(body[:, 1] @ frame[:, 1])
+        beside = r[1] if (turn > 0) == (across > 0) else r[2]
+        if corner and abs(across) > c.ahead_cos and abs(
+                beside * abs(across) + side * off[1] - hw) <= c.same_m:
+            err += max(off[0] + hw * math.tan(0.5 * ang) - c.ahead_slack_m, 0.0)
+        if abs(err) < c.ahead_max_m:
+            self.offset -= gain * min(max(err, -c.max_step_m), c.max_step_m) * frame[:, 0]
+
+
 def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarray,
                 vel: np.ndarray, quat: np.ndarray, ang_vel: np.ndarray, last_action: np.ndarray,
                 stale: bool, age: float, ranges: np.ndarray, range_ok: np.ndarray,
                 push: np.ndarray | None = None) -> np.ndarray:
     """The 38 inputs (``RouteFollowEnv._observe``) ``t`` seconds into the route. ``pos`` and
     ``vel`` are the estimate, ``quat`` and ``ang_vel`` (body rates) PX4's attitude and gyro;
-    ``push`` (world, ``PushFilter``) adds the two of a policy trained with it."""
+    ``push`` (world, ``PushFilter``) adds the two of a policy trained with it. With the centre
+    filter on, ``pos`` is the estimate plus its ``offset``."""
     s, speed, k, turned = (float(v) for v in walls.target_at(t))
     target = walls.point_at(s)
     frame = route_frame(walls, s, env["heading_lookahead_m"], int(k), turned)
