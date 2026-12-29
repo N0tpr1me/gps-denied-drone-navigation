@@ -183,6 +183,39 @@ class RouteWalls:
         k = dist.argmin(axis=-1)
         return self.cum[:-1][k] + np.take_along_axis(along, k[..., None], -1)[..., 0]
 
+    def passage_at(self, pos: np.ndarray, s: float, window: float = 3.0
+                   ) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+        """For one ``pos`` (3,) with the target at arc length ``s``: the centreline point
+        nearest it, the segment's frame (3, 3), how wide half the passage can be with straight
+        walls there, the way left to the segment's end and the heading change at that end
+        (``RouteGeometry.passage_at``, which explains each)."""
+        cum, length = self.cum, self.seg_len
+        lo = np.minimum(np.maximum(s - window - cum[:-1], 0.0), length)
+        hi = np.minimum(np.maximum(s + window - cum[:-1], 0.0), length)
+        rel = np.asarray(pos, dtype=float) - self.waypoints[:-1]
+        along = np.maximum(np.minimum((rel * self.seg_x).sum(-1), hi), lo)
+        off = np.linalg.norm(rel - along[:, None] * self.seg_x, axis=-1)
+        off = off + 1e-2 * np.abs(cum[:-1] + along - s) + 1e-3 * np.arange(len(off))
+        k = int(np.where((cum[1:] < s - window) | (cum[:-1] > s + window), math.inf, off).argmin())
+        x, a, n = self.seg_x[k], float(along[k]), float(length[k])
+
+        def tan_half(j: int) -> float:
+            if not 0 <= j < len(length) - 1:
+                return 0.0
+            cos = float(np.clip(self.seg_x[j + 1] @ self.seg_x[j], -1.0, 1.0))
+            return 0.0 if cos < -0.98 else math.sqrt((1.0 - cos) / max(1.0 + cos, 1e-6))
+
+        before, after = tan_half(k - 1), tan_half(k)
+        half = min(a / before if before > 1e-6 else math.inf,
+                   (n - a) / after if after > 1e-6 else math.inf)
+        turn = math.pi
+        if k < len(length) - 1:
+            x1 = self.seg_x[k + 1]
+            turn = math.atan2(x[0] * x1[1] - x[1] * x1[0], x[0] * x1[0] + x[1] * x1[1])
+        y = left_of(x)
+        return (self.waypoints[k] + a * x, np.stack([x, y, np.cross(x, y)], -1), half, n - a,
+                turn)
+
     def point_at(self, s: np.ndarray) -> np.ndarray:
         """Centreline point at arc length ``s`` (...,), clamped to the route."""
         s = np.clip(np.asarray(s, dtype=float), 0.0, self.length)

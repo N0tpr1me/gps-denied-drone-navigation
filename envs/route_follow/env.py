@@ -72,6 +72,7 @@ from envs.disturbance import torch_adapter as wind
 from envs.estimate.ekf import TorchFusion
 from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor
+from envs.route_follow.centre import CentreFilter
 from envs.route_follow.config import RANGE_DIRS, RouteFollowConfig
 from envs.route_follow.geometry import RouteGeometry
 from envs.route_follow.routes import Routes, sample_routes
@@ -165,6 +166,8 @@ class RouteFollowEnv:
         # bias (body x, y) drawn per episode from a generator of its own.
         self.push, self.push_bias = z(n, 3), z(n, 2)
         self.push_gen = torch.Generator(device=dev).manual_seed(int(seed) * 7901 + 0x9A5)
+        self.centre = (CentreFilter(cfg.centre, n, dev, dt)
+                       if cfg.centre.enabled and cfg.ranges.active else None)
         self.reward_buf = z(n)
         self.done_buf = torch.zeros(n, dtype=torch.bool, device=dev)
         self.time_out_buf = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -278,6 +281,8 @@ class RouteFollowEnv:
             if cfg.ranges.dust_prob > 0:  # drawn only when on, so other configs draw as before
                 self.range_dusty[env_ids] = torch.as_tensor(
                     self.range_rng.random(k) < cfg.ranges.dust_prob, device=self.device)
+        if self.centre is not None:
+            self.centre.reset(env_ids)
         self.range_meas[env_ids] = math.inf
         self.range_sampled[env_ids] = False
         if cfg.ambient.active:
@@ -307,6 +312,8 @@ class RouteFollowEnv:
         self.last_action[:] = 0.0
         self.rate_sp[:] = 0.0
         self.push[:] = 0.0
+        if self.centre is not None:
+            self.centre.reset(ids)
         self.range_meas[:] = math.inf
         self.range_sampled[:] = False
         self._observe()
@@ -342,6 +349,14 @@ class RouteFollowEnv:
                             torch.full_like(r, math.inf), r)
         self.range_meas = r
         self.range_sampled[:] = True
+        if self.centre is not None:
+            pos, dt = self.estimate_pos, self.range_period_steps * self.dt
+            passage = self.geo.passage_at(pos + self.centre.offset, self.target_s)
+            axes = torch.eye(3, dtype=self.dtype, device=self.device).repeat(self.num_envs, 1)
+            body = quat_rotate(self.sim.state.quat.repeat_interleave(3, 0), axes).reshape(
+                -1, 3, 3).transpose(1, 2)  # columns: the drone's axes in the world
+            self.centre.update(dt, self.target_speed * dt, pos, *passage, body, r,
+                               self.range_input()[1])
 
     def range_input(self) -> tuple[torch.Tensor, torch.Tensor]:
         """(readings clipped at ``obs_max_m``, usable) each (N, 5); readings 0 where not
@@ -650,7 +665,8 @@ class RouteFollowEnv:
     def _observe(self) -> None:
         cfg, state, n = self.cfg, self.sim.state, self.num_envs
         o = self.obs_buf
-        o[:, OBS["pos_err"]] = self.to_route(self.estimate_pos - self.target_pos).clamp(
+        pos = self.estimate_pos if self.centre is None else self.estimate_pos + self.centre.offset
+        o[:, OBS["pos_err"]] = self.to_route(pos - self.target_pos).clamp(
             -cfg.obs_pos_clip_m, cfg.obs_pos_clip_m)
         o[:, OBS["vel"]] = self.to_route(self.estimate_vel)
         o[:, OBS["target_speed"]] = self.target_speed[:, None]

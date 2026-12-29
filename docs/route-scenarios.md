@@ -158,4 +158,4 @@ a tunnel's end to leave through, and something in the inputs that carries a stea
 Mission flights.
 
 *Done on 2026-12-28: `docs/route-turns-exits.md`. v3 makes the half turn at rest, reads how hard the air pushes, and
-was flown on these seven routes.*
+was flown on these seven routes. The long tunnel is since 2026-12-29: `docs/route-centre-filter.md`, no contact in 8.*

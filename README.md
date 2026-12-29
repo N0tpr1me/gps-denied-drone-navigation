@@ -122,9 +122,11 @@ Fly an operator-given route (PX4 mission waypoints) through tunnels and corridor
 same position estimate, with optional 1D rangefinders to keep off the walls
 (`docs/route-follow.md`). Started 2026-11-01, simulation only. On four benchmark routes in
 Gazebo the policy (v3) touched no wall in 32 flights, where tuned PX4 in Mission mode touched
-in 4, and stayed within 0.25 to 0.30 m of the route against 0.32 to 0.39 m. It also turns back in
+in 4, and stayed within 0.12 to 0.16 m of the route against 0.32 to 0.39 m. It also turns back in
 a corridor and flies out of a tunnel into an 8 m/s side wind (`docs/route-turns-exits.md`). In 300 m of
-tunnel both drift with the camera's position: 2 of 8 flights touched, against 7 of 8. The policy is not
+tunnel the camera's position drifts by a metre or more: tuned PX4 follows it into the wall in 7 of 8
+flights, while the policy, with five rangefinders keeping that position to the middle of the tunnel,
+touched in none and stayed within 0.11 m of the line (`docs/route-centre-filter.md`). The policy is not
 released and not a PX4 mode yet. Structure Hold stays the main product.
 
 ## Not in scope

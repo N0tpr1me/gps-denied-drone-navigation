@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
+from envs.frames import quat_to_matrix  # noqa: E402
 from envs.route_follow import OBS, RouteFollowConfig, RouteFollowEnv  # noqa: E402
+from envs.route_follow.baseline import RoutePd  # noqa: E402
 from envs.route_follow.config import RANGE_DIRS  # noqa: E402
 from sim2real.px4.tools.export_policy_header import parse_mlp  # noqa: E402
-from sim2real.route_follow import observe  # noqa: E402
+from sim2real.route_follow import observe, run_mission  # noqa: E402
 from sim2real.route_follow.walls import RouteWalls  # noqa: E402
+from sim2real.route_follow.world import load_route_world  # noqa: E402
 
 POLICY = Path(__file__).resolve().parents[3] / "training/policies/route_follow_v2"
 META = json.loads(POLICY.with_suffix(".json").read_text())
@@ -65,6 +69,53 @@ def test_observation_matches_the_training_env(over: dict) -> None:
     assert checked == 60 and (swung > 0) == bool(over)
 
 
+@pytest.mark.parametrize("route", [
+    {"branches": 2, "turn_deg": [-90.0, 90.0]}, {"tunnel_prob": 1.0, "sharp_turn_prob": 1.0},
+    {"tunnel_prob": 0.0, "open_prob": 1.0}], ids=["branches", "sharp turns", "exits"])
+def test_centre_filter_matches_the_training_env(route: dict) -> None:
+    n = 12
+    cfg = RouteFollowConfig.from_dict({
+        "airframe": "gz_x500_sitl", "episode_length_s": 20.0, "route": route,
+        "ranges": {"present_prob": 1.0, "outlier_prob": 0.02}, "centre": {"enabled": True},
+        "estimate": {"bias_walk_std_m_per_sqrt_s": 0.15, "bias_max_m": 3.0}})
+    env = RouteFollowEnv(cfg, n, seed=11)
+    controller = RoutePd(env)
+    mine = [observe.CentreFilter(asdict(cfg.centre)) for _ in range(n)]
+    walls = [walls_of(env, i) for i in range(n)]
+    alive = np.ones(n, dtype=bool)
+    dt = env.range_period_steps * env.dt
+    theirs = env.centre.update
+    moved_along, most, apart = 0, 0.0, []
+
+    def both(*args) -> None:
+        nonlocal moved_along, most
+        alive[env.episode_step.numpy() == 0] = False  # crashed: this is its next route
+        pos, ok = env.estimate_pos.numpy(), env.range_input()[1].numpy()
+        for i in np.flatnonzero(alive):
+            f = mine[i]
+            passage = walls[i].passage_at(pos[i] + f.offset, float(env.target_s[i]))
+            before = f.offset.copy()
+            f.update(dt, float(env.target_speed[i]) * dt, pos[i], *passage,
+                     quat_to_matrix(env.state.quat[i].numpy()), env.range_meas[i].numpy(), ok[i])
+            moved_along += abs((f.offset - before) @ passage[1][:, 0]) > 1e-6
+            most = max(most, np.abs(f.offset).max())
+        theirs(*args)
+        apart.extend(max(np.abs(mine[i].offset - env.centre.offset[i].numpy()).max(),
+                         np.abs(mine[i].width - env.centre.width[i].numpy()).max())
+                     for i in np.flatnonzero(alive))
+
+    env.centre.update = both
+    obs, _ = env.get_observations()
+    for _ in range(env.max_episode_length - 1):
+        obs, *_ = env.step(controller(obs))
+    assert alive.sum() >= n // 2 and moved_along > 0
+    # float32 there and float64 here fall on either side of a threshold now and then, which is
+    # one reading's worth of correction until the next readings close it.
+    assert np.percentile(apart, 98) < 2e-3 and max(apart) < 0.05, (
+        np.percentile(apart, [50, 98, 100]))
+    assert most > 0.3  # there was drift to take out
+
+
 def walls_of(env: RouteFollowEnv, i: int) -> RouteWalls:
     """Env ``i``'s current route as the NumPy walls (its geometry's own tensors)."""
     g = env.geo
@@ -114,3 +165,15 @@ def test_hover_thrust_gives_the_hover_command() -> None:
     hover = 2.0 * 20.0 / 34.0 - 1.0
     assert observe.thrust_command(hover, meta, 0.73) == pytest.approx(0.73)
     assert observe.thrust_command(1.0, meta, 0.73) == 0.9
+
+
+@pytest.mark.parametrize("name, centre, flies", [
+    ("v3", None, True), ("v3", False, False), ("v2", None, False), ("v2", True, True)])
+def test_which_policies_fly_with_the_centre_filter(tmp_path: Path, name: str,
+                                                   centre: bool | None, flies: bool) -> None:
+    onnx = POLICY.with_name(f"route_follow_{name}.onnx")
+    rw = load_route_world(Path(run_mission.__file__).parent / "routes/pipe_narrow.yaml")
+    run_mission.write_policy(tmp_path / "p.npz", onnx, rw, centre)
+    assert observe.unpack(tmp_path / "p.npz")[2]["env_cfg"]["centre"]["enabled"] is flies
+    assert ("centre filter" in run_mission.controller_name(onnx, True, centre)) is flies
+    assert "centre filter" not in run_mission.controller_name(onnx, False, centre)

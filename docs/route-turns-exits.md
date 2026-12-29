@@ -173,3 +173,7 @@ stayed 0.45 m clear.
 - Lean on the rangefinders again in narrow pipes without losing the side branches: more pipes in training with the estimate
   further off, judged on `pipe_narrow` against v2's 0.22 m.
 - 300 m of tunnel stays a problem of the estimate, not of the follower.
+
+*Both done on 2026-12-29 without training: a small filter in front of v3 keeps the estimate to the middle of the
+passage with the rangefinders. No contact in 56 flights, 0.12 m in the narrow pipe and 0.11 m in the 300 m
+tunnel (`docs/route-centre-filter.md`).*

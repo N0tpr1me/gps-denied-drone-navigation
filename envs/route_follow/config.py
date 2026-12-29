@@ -270,6 +270,43 @@ class PushInput:
 
 
 @dataclass(frozen=True)
+class CentreInput:
+    """The estimate kept to the middle of the passage by the paired rangefinders before the
+    controller sees it (``envs/route_follow/centre.py``, which says how). Off by default. It does
+    nothing without ``ranges``, and wants a route drawn down the middle of its passage."""
+
+    enabled: bool = False
+    tau_s: float = 0.4  # how fast an error both walls agree on is taken out
+    max_step_m: float = 0.5  # and no faster than for an error this big
+    min_cos: float = 0.85  # beams more than about 30 degrees off square to the passage: not used
+    start_max_m: float = 0.6  # how far off the estimate can already be at the first reading
+    same_m: float = 0.15  # readings this close are the same width
+    narrow_m: float = 1.0  # a narrower passage is believed after this much flight,
+    wide_m: float = 4.0  # a wider one after this: longer than a side passage's mouth
+    # The wall ahead, at a turn between these angles or at the end (centre.py _ahead):
+    corner_rad: tuple[float, float] = (0.785, 2.356)
+    ahead_cos: float = 0.95  # the forward beam within about 18 degrees of the passage,
+    ahead_frac: float = 0.6  # ending within this share of the half width from the line,
+    ahead_slack_m: float = 0.2  # more than this off where the wall (or the ground) should be,
+    ahead_max_m: float = 2.5  # and less than this
+    open_after_s: float = 1.0  # no roof for this long: out of the tunnel,
+    open_tau_s: float = 10.0  # and the correction is let go with this time constant
+
+    def __post_init__(self) -> None:
+        _pairs(self)
+        if min(self.tau_s, self.same_m, self.narrow_m, self.wide_m, self.open_tau_s) <= 0:
+            raise ValueError("centre's times, distances and widths must be positive")
+        if not 0.0 < self.min_cos < 1.0 or self.open_after_s < 0:
+            raise ValueError("centre needs min_cos in (0, 1) and open_after_s >= 0")
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> CentreInput:
+        d = dict(d or {})
+        _check_keys(cls, d, "centre")
+        return cls(**d)
+
+
+@dataclass(frozen=True)
 class RouteFollowConfig:
     """The task. ``airframe`` names a vehicle in ``envs/structure_hold/airframes.py``, merged
     under the mapping's own values as ``StructureHoldConfig`` does."""
@@ -292,6 +329,7 @@ class RouteFollowConfig:
     route: RouteGen = field(default_factory=RouteGen)
     ranges: RouteRanges = field(default_factory=RouteRanges)
     push: PushInput = field(default_factory=PushInput)
+    centre: CentreInput = field(default_factory=CentreInput)
     reward: RouteRewardWeights = field(default_factory=RouteRewardWeights)
     quad: QuadParams = field(default_factory=QuadParams)
     rate_pid: RatePidGains = field(default_factory=RatePidGains)
@@ -349,6 +387,7 @@ class RouteFollowConfig:
             "route": RouteGen.from_dict,
             "ranges": RouteRanges.from_dict,
             "push": PushInput.from_dict,
+            "centre": CentreInput.from_dict,
             "reward": RouteRewardWeights.from_dict,
             "quad": QuadParams.from_dict,
             "rate_pid": RatePidGains.from_dict,
