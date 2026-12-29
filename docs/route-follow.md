@@ -124,6 +124,7 @@ scores every world on its own and a mix of all of them, and
 | Scoring and the yardstick run | `eval/route_follow.py`, `eval/configs/route_follow_baseline.yaml` |
 | PPO training (smoke mode, exports `policy.onnx`) | `training/train_route_ppo.py`, `training/configs/route_follow_ppo.yaml` |
 | The tracked policy, v3 (not released): half turns and windy exits, its recipe and its scoring | `training/policies/route_follow_v3.onnx` + `.json`; `training/configs/route_follow_ppo_v3.yaml`, `eval/configs/route_follow_turns_exits.yaml` (`docs/route-turns-exits.md`) |
+| The centre filter: the rangefinders keep the estimate to the middle of the passage before a controller sees it (`centre:` in an env config, off by default) | `envs/route_follow/centre.py`, in NumPy for the flight script in `sim2real/route_follow/observe.py`; `eval/configs/route_follow_centre.yaml` (`docs/route-centre-filter.md`) |
 | Left and right as mirror images: the inputs mirrored, a trained policy made symmetric | `envs/route_follow/mirror.py`, `training/mirror_policy.py` |
 | The policy before it, v2 (not released); its scoring configs | `training/policies/route_follow_v2.onnx` + `.json`; `eval/configs/route_follow_v2.yaml`, `route_follow_worlds.yaml`, `route_follow_stress.yaml` |
 | Degraded sensors: the recipe and its 17-cell stress table | `training/configs/route_follow_ppo_degraded.yaml`, `eval/configs/route_follow_stress_degraded.yaml` |
@@ -375,7 +376,8 @@ like comparison waits for the server batch and a policy flying the same worlds.
 
 *Since 2026-12-25 the policy v2 flies in Gazebo too, on these four routes and three new ones
 (300 m of tunnel, out of a tunnel into the wind, there and back): `docs/route-scenarios.md`. v3, which can do the
-last two, flew all seven on 2026-12-28: `docs/route-turns-exits.md`.*
+last two, flew all seven on 2026-12-28: `docs/route-turns-exits.md`, and on 2026-12-29 again with the
+rangefinders keeping the estimate to the middle of the passage: `docs/route-centre-filter.md`.*
 
 ### The 8-seed baseline (cloud, 2026-11-10)
 

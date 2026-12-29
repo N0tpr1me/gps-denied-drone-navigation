@@ -139,3 +139,19 @@ exit flight came down to 0.31 m from the ground without it. The height step that
 not come again that big in the eight exits flown since (at most 0.32 m), so the rule is
 tested at that size in the unit tests only.
 
+## In the mock
+
+MOCKTABLE
+
+## What it does not do
+
+- **It flies the middle of the passage, not the drawn line.** Where the two differ it takes the
+  difference for drift. The benchmark's tunnels are drawn around their routes, so there the two are
+  the same; a real tunnel is rougher and its middle is not surveyed to the centimetre.
+- **The readings are modelled.** In Gazebo too the five beams are computed from the drone's true
+  position and the route's walls, with the mock's noise and stray readings, 20 a second. No real
+  rangefinder has fed it yet.
+- **How far along the drone is stays loose in a straight tunnel.** In 300 m two flights of eight
+  stopped 0.75 and 0.90 m from the end point. The walls only say so at a turn or an end.
+- **No walls in reach (8 m), no help.** In a wide hall the drone follows the estimate as before.
+- **Without rangefinders nothing changes.** v3 then has v3's numbers of 2026-12-28.
