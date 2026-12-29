@@ -181,6 +181,26 @@
       "bias_std": 0.1,
       "noise_std": 0.5
     },
+    "centre": {
+      "enabled": true,
+      "tau_s": 0.4,
+      "max_step_m": 0.5,
+      "min_cos": 0.85,
+      "start_max_m": 0.6,
+      "same_m": 0.15,
+      "narrow_m": 1.0,
+      "wide_m": 4.0,
+      "corner_rad": [
+        0.785,
+        2.356
+      ],
+      "ahead_cos": 0.95,
+      "ahead_frac": 0.6,
+      "ahead_slack_m": 0.2,
+      "ahead_max_m": 2.5,
+      "open_after_s": 1.0,
+      "open_tau_s": 10.0
+    },
     "reward": {
       "alive": 2.0,
       "track": 1.5,

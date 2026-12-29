@@ -141,7 +141,39 @@ tested at that size in the unit tests only.
 
 ## In the mock
 
-MOCKTABLE
+`eval/configs/route_follow_centre.yaml`, 2026-12-29: 256 routes a set, true position, the same routes
+with and without the filter. Cross-track p95, then the share of flights that crashed (a wall, or more
+than 3 m from the target). The PD is the yardstick that follows the estimate. "Fast drift" is an
+estimate as far off after 30 s as the long tunnel's is at its end.
+
+| Set | v3 | **v3 with the filter** | v2 with it | PD | PD with it |
+| --- | --- | --- | --- | --- | --- |
+| Half turns | 0.26 m, 1.2 % | 0.20 m, 1.2 % | 0.28 m, 1.6 % | 0.33 m, 5.5 % | 0.29 m, 0.4 % |
+| Turns of 90 to 150 degrees | 0.24 m, 1.2 % | 0.22 m, 0.0 % | 0.30 m, 3.5 % | 0.35 m, 6.6 % | 0.31 m, 3.5 % |
+| Out of the tunnel, up to 4 m/s | 0.21 m, 0.4 % | 0.18 m, 0.0 % | 0.37 m, 0.4 % | 0.28 m, 2.0 % | 0.28 m, 0.0 % |
+| Out of the tunnel, 8 m/s | 0.24 m, 0.0 % | 0.21 m, 0.0 % | 0.90 m, 35.5 % | 0.37 m, 2.0 % | 0.34 m, 0.0 % |
+| Corridors | 0.22 m, 0.4 % | 0.16 m, 0.0 % | 0.16 m, 0.0 % | 0.30 m, 5.9 % | 0.26 m, 0.8 % |
+| Tunnels | 0.22 m, 0.4 % | 0.16 m, 0.0 % | 0.15 m, 0.0 % | 0.33 m, 2.3 % | 0.25 m, 0.4 % |
+| Narrow pipes (0.8 to 1.1 m radius) | 0.18 m, 6.2 % | 0.14 m, 2.0 % | 0.14 m, 3.5 % | 0.25 m, 25.1 % | 0.23 m, 6.6 % |
+| Tunnels, fast drift | 0.60 m, 12.5 % | 0.18 m, 0.0 % | 0.19 m, 0.0 % | 0.71 m, 32.3 % | 0.21 m, 0.0 % |
+| Corridors, fast drift | 0.61 m, 16.0 % | 0.29 m, 0.8 % | 0.30 m, 0.8 % | 0.76 m, 37.3 % | 0.38 m, 2.0 % |
+| Side passages | 0.22 m, 0.8 % | 0.19 m, 0.4 % | 0.29 m, 4.3 % | 0.32 m, 3.9 % | 0.28 m, 2.3 % |
+| Side passages, fast drift | 0.63 m, 15.9 % | 0.40 m, 4.7 % | 0.46 m, 5.9 % | 0.74 m, 41.7 % | 0.48 m, 9.0 % |
+| Arches, narrowed stretches, ramps | 0.21 m, 2.3 % | 0.21 m, 1.2 % | 0.24 m, 2.3 % | 0.30 m, 8.9 % | 0.27 m, 3.5 % |
+| Dust | 0.21 m, 1.2 % | 0.18 m, 0.0 % | 0.22 m, 0.0 % | 0.34 m, 4.3 % | 0.27 m, 1.6 % |
+| 300 m of tunnel (64 routes) | 0.53 m, 9.4 % | 0.09 m, 0.0 % | 0.11 m, 0.0 % | 0.62 m, 58.6 % | 0.10 m, 0.0 % |
+| **Mean of the first thirteen** | 0.31 m, 4.5 % | 0.21 m, 0.8 % | 0.31 m, 4.4 % | 0.41 m, 13.7 % | 0.30 m, 2.3 % |
+
+- On no set is v3 worse with the filter. Its crashes over the first thirteen sets fall from 4.5 to
+  0.8 %.
+- **Most of the safety comes from the filter, not from the network.** The hand-written PD gains as
+  much: 13.7 to 2.3 %. In the plain 300 m tunnel the two are level once both have it. v3 stays
+  tighter on the other sets (0.21 against 0.30 m on average) and crashes less. What stock PX4 would
+  do with the corrected position has not been flown.
+- The PD that steers for the middle by itself (`pd_centring`) is not a way round it: it crashes in
+  21 % of the flights, mostly at turns and side passages, and in 18 % with the filter.
+- What is left: side passages with a fast drift (4.7 %), and pipes 0.8 to 1.1 m in radius (2.0 %), where a
+  corner is turned up to a metre early because the estimate is ahead of the drone.
 
 ## What it does not do
 

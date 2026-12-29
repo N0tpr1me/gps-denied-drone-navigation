@@ -15,8 +15,9 @@ from envs.route_follow import OBS, RouteFollowConfig, RouteFollowEnv  # noqa: E4
 from envs.route_follow.baseline import RoutePd  # noqa: E402
 from envs.route_follow.config import RANGE_DIRS  # noqa: E402
 from sim2real.px4.tools.export_policy_header import parse_mlp  # noqa: E402
-from sim2real.route_follow import observe  # noqa: E402
+from sim2real.route_follow import observe, run_mission  # noqa: E402
 from sim2real.route_follow.walls import RouteWalls  # noqa: E402
+from sim2real.route_follow.world import load_route_world  # noqa: E402
 
 POLICY = Path(__file__).resolve().parents[3] / "training/policies/route_follow_v2"
 META = json.loads(POLICY.with_suffix(".json").read_text())
@@ -164,3 +165,15 @@ def test_hover_thrust_gives_the_hover_command() -> None:
     hover = 2.0 * 20.0 / 34.0 - 1.0
     assert observe.thrust_command(hover, meta, 0.73) == pytest.approx(0.73)
     assert observe.thrust_command(1.0, meta, 0.73) == 0.9
+
+
+@pytest.mark.parametrize("name, centre, flies", [
+    ("v3", None, True), ("v3", False, False), ("v2", None, False), ("v2", True, True)])
+def test_which_policies_fly_with_the_centre_filter(tmp_path: Path, name: str,
+                                                   centre: bool | None, flies: bool) -> None:
+    onnx = POLICY.with_name(f"route_follow_{name}.onnx")
+    rw = load_route_world(Path(run_mission.__file__).parent / "routes/pipe_narrow.yaml")
+    run_mission.write_policy(tmp_path / "p.npz", onnx, rw, centre)
+    assert observe.unpack(tmp_path / "p.npz")[2]["env_cfg"]["centre"]["enabled"] is flies
+    assert ("centre filter" in run_mission.controller_name(onnx, True, centre)) is flies
+    assert "centre filter" not in run_mission.controller_name(onnx, False, centre)
