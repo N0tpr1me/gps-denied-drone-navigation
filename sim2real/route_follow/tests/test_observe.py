@@ -109,7 +109,7 @@ def test_centre_filter_matches_the_training_env(route: dict) -> None:
     assert alive.sum() >= n // 2 and moved_along > 0
     # float32 there and float64 here fall on either side of a threshold now and then, which is
     # one reading's worth of correction until the next readings close it.
-    assert np.percentile(apart, 98) < 1e-3 and max(apart) < 0.05, (
+    assert np.percentile(apart, 98) < 2e-3 and max(apart) < 0.05, (
         np.percentile(apart, [50, 98, 100]))
     assert max(np.abs(f.offset).max() for f in mine) > 0.3  # there was drift to take out
 

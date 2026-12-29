@@ -48,6 +48,11 @@ What it assumes: the route runs down the middle of the passage, as the range inp
 centring yardstick always assumed. A route drawn along one side must fly without it. It is not a map:
 it keeps one offset and the width of the passage here, and forgets the walls behind it.
 
+Two trial flights on seed 11, not scored, came before the scored ones. They showed that EKF2's height
+is already 0.3 m off when the route starts, in every flight, and that the first version of the filter
+took 4 m of flight to believe it. It now accepts up to 0.6 m at the first reading (`start_max_m`);
+more is taken for a side passage.
+
 Without rangefinders it does nothing, and v3 flies as before.
 
 ## Pass marks, written before the first scored flight

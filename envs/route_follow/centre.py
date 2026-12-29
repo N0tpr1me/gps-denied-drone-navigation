@@ -83,9 +83,12 @@ class CentreFilter:
             seen = ok[:, plus] & ok[:, minus] & (cos.abs() > c.min_cos) & straight
             y = ((pos + self.offset - line) * across).sum(-1)
             wall_a, wall_b = y + a, y - b
-            # The first reading: the estimate is still right, so the nearer wall is the passage's.
+            # The first reading: a little off the middle is the estimate's error since the
+            # take-off (EKF2's height starts up to 0.45 m off); more is a side passage, and the
+            # nearer wall is the passage's.
             first = seen & (self.width[:, i] <= 0)
-            start = 2.0 * torch.minimum(wall_a, -wall_b).clamp(min=0.1)
+            start = torch.where((wall_a + wall_b).abs() <= 2.0 * c.start_max_m, a + b,
+                                2.0 * torch.minimum(wall_a, -wall_b).clamp(min=0.1))
             width = torch.where(first, start, self.width[:, i])
             # A new width builds up belief while it lasts, up to wide_m of flight, and loses it
             # quicker (all of it in narrow_m) when it does not.

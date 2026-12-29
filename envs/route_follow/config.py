@@ -279,6 +279,7 @@ class CentreInput:
     tau_s: float = 0.4  # how fast an error both walls agree on is taken out
     max_step_m: float = 0.5  # and no faster than for an error this big
     min_cos: float = 0.85  # beams more than about 30 degrees off square to the passage: not used
+    start_max_m: float = 0.6  # how far off the estimate can already be at the first reading
     same_m: float = 0.15  # readings this close are the same width
     narrow_m: float = 1.0  # a narrower passage is believed after this much flight,
     wide_m: float = 4.0  # a wider one after this: longer than a side passage's mouth

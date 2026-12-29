@@ -60,6 +60,14 @@ def test_where_the_drone_is_does_not_matter():
     assert p.fly(5.0)[1:].abs().max() < 0.02
 
 
+def test_an_estimate_that_starts_off_is_put_right_at_once():
+    p = Passage()
+    p.drift = torch.tensor([0.0, 0.2, 0.45])  # EKF2's height after a take-off in Gazebo
+    assert p.fly(3.0, speed=0.0)[1:].abs().max() < 0.02
+    p = Passage()  # in the mouth of a side passage: the near wall is the one to keep to
+    assert p.fly(3.0, speed=0.0, left=5.0).abs().max() < 0.02
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_a_side_passage_moves_nothing(side):
     p = Passage()

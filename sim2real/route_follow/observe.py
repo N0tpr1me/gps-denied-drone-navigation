@@ -105,8 +105,11 @@ class CentreFilter:
             a, b = a * abs(cos), b * abs(cos)
             y = float((pos + self.offset - line) @ across)
             wall_a, wall_b = y + a, y - b
-            width = self.width[i] if self.width[i] > 0 else 2.0 * max(min(wall_a, -wall_b), 0.1)
             now = a + b
+            width = self.width[i]
+            if width <= 0:
+                width = (now if abs(wall_a + wall_b) <= 2.0 * c.start_max_m
+                         else 2.0 * max(min(wall_a, -wall_b), 0.1))
             again = abs(now - self.new_width[i]) <= c.same_m
             belief = self.new_for[i] + (moved if again else -c.wide_m / c.narrow_m * moved)
             new = now if belief < 0 else self.new_width[i]
