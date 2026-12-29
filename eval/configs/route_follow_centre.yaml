@@ -1,10 +1,13 @@
 # The centre filter (envs/route_follow/centre.py, docs/route-centre-filter.md): v3 and v2 and the PD
-# yardsticks with the rangefinders keeping the estimate to the middle of the passage. The first ten
-# sets are route_follow_turns_exits.yaml's, on the same seeds; the rest are what the filter is for
-# (an estimate that drifts far) and what could fool it (side passages, dust). Without it:
-#   ... --set params.env.centre.enabled=false
-# params.only runs some sets. The filter does nothing in the sets without rangefinders.
-#   python -m training.launch --config eval/configs/route_follow_centre.yaml --device cpu
+# yardsticks with the rangefinders keeping the estimate to the middle of the passage. The first
+# seven sets are route_follow_turns_exits.yaml's, those with rangefinders (without them the filter
+# does nothing); the rest are what the filter is for (an estimate that drifts far) and what could
+# fool it (side passages, dust). In three parts of about 40 min on one CPU core each, and each
+# once more without the filter (--set params.env.centre.enabled=false):
+#   python -m training.launch --config eval/configs/route_follow_centre.yaml --device cpu \
+#       --set params.only=[half_turn,sharp_turn,exit_calm,exit_8ms,corridor,tunnel,pipe]
+#   ... --set params.only=[tunnel_drift,corridor_drift,junction,junction_drift,mixed,dust]
+#   ... --set params.only=[tunnel_300m] --set params.num_envs=64
 name: route_follow_centre
 entrypoint: eval.route_follow
 seed: 7700
@@ -32,18 +35,11 @@ params:
       env: {route: {open_prob: 1.0}, open_air: {mean_speed: [0.0, 4.0]}}
     - name: exit_8ms
       env: {route: {open_prob: 1.0}, open_air: {mean_speed: 8.0, gust_speed: [2.0, 4.0]}}
-    - name: exit_10ms_no_ranges
-      env: {route: {open_prob: 1.0}, open_air: {mean_speed: 10.0, gust_speed: [2.0, 4.0]},
-            ranges: {present_prob: 0.0}}
     - name: corridor
-      env: {route: {tunnel_prob: 0.0}, ranges: {present_prob: 0.0}}
-    - name: corridor_ranges
       env: {route: {tunnel_prob: 0.0}}
     - name: tunnel
-      env: {route: {tunnel_prob: 1.0}, ranges: {present_prob: 0.0}}
-    - name: tunnel_ranges
       env: {route: {tunnel_prob: 1.0}}
-    - name: pipe_ranges
+    - name: pipe
       env: {route: {tunnel_prob: 1.0, tunnel_radius_m: [0.8, 1.1]}}
     # The estimate as far off after 30 s as 0.4 % of the distance leaves it after 300 m.
     - name: tunnel_drift
