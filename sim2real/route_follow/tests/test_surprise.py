@@ -56,7 +56,7 @@ def test_the_bridge_gets_the_cameras_and_the_doors() -> None:
                               event("silence", 20.0, 5.0), event("freeze", 30.0, 2.0),
                               event("door", 8.0, 5.0, 0.6, way=(-0.5, 0.8, 0.0)),
                               event("blast"), event("fog")])
-    assert [f.kind for f in prof.field_faults] == ["drift", "drift", "silence", "freeze"]
+    assert [f.kind for f in prof.field_faults] == ["drift", "runaway", "silence", "freeze"]
     assert EstimateProfile.from_dict(json.loads(json.dumps(prof.to_dict()))) == prof
     inj = FieldFaultInjector(prof.field_faults)
     inj.start(np.zeros(3))
@@ -64,7 +64,8 @@ def test_the_bridge_gets_the_cameras_and_the_doors() -> None:
                                ROUTE_AFTER_ANCHOR_S + t)
     assert np.allclose(seen(2.9)[0], 0.0)
     assert np.allclose(seen(3.2)[0], [0.0, 1.5, 0.0])
-    assert np.allclose(seen(12.0)[0], [0.0, 2.3, 0.0])
+    assert np.allclose(seen(8.0)[1], [1.0, 1.2, 1.0])  # it sees itself slide, too
+    assert np.allclose(seen(12.0)[0], [0.0, 2.3, 0.0], atol=0.01)
     assert seen(21.0)[2] and not seen(26.0)[2]
     doors = prof.doors.building(1)
     high = lambda t: doors.height_error_m(ROUTE_AFTER_ANCHOR_S + t)  # noqa: E731

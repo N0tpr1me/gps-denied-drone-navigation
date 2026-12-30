@@ -1,8 +1,8 @@
 # Random surprises on random routes (envs/route_follow/surprise.py, docs/surprises.md): what goes
 # wrong, when, how hard and from which side is drawn per flight, on corridors, tunnels and drifts
 # with arches, narrowed stretches, side passages, ramps and some sharp turns. v3 with the centre
-# filter and the guard against the PD yardstick with the same two; every controller flies the same flights
-# (first_only). In parts, one CPU core each, under an hour:
+# filter and the guard against the PD yardstick with the same two; every controller flies the
+# same flights (first_only). In parts, one CPU core each, under an hour:
 #   python -m training.launch --config eval/configs/route_follow_surprise.yaml --device cpu \
 #       --set params.only=[none,jump,slide,silence,freeze]
 # and once more without the guard (envs/estimate/guard.py), without the filter, or with neither:
