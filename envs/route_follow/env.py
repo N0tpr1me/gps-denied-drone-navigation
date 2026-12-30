@@ -160,6 +160,7 @@ class RouteFollowEnv:
         z = lambda *shape: torch.zeros(*shape, dtype=dt, device=dev)  # noqa: E731
         self.episode_step = torch.zeros(n, dtype=torch.long, device=dev)
         self.episode_time = z(n)
+        self.route_time, self.pace = z(n), z(n) + 1.0  # the target's clock (cfg.wait)
         self.target_s, self.target_speed = z(n), z(n)
         self.target_pos, self.target_vel = z(n, 3), z(n, 3)
         self.frame = torch.eye(3, dtype=dt, device=dev).repeat(n, 1, 1)  # route frame (cols)
@@ -243,7 +244,8 @@ class RouteFollowEnv:
 
     def _update_target(self) -> None:
         geo, cfg = self.geo, self.cfg
-        self.target_s, self.target_speed, k, turned = geo.target_at(self.episode_time)
+        self.target_s, self.target_speed, k, turned = geo.target_at(self.route_time)
+        self.target_speed = self.target_speed * self.pace
         self.target_pos = geo.point_at(self.target_s)
         self.target_vel = self.target_speed[:, None] * geo.segment_x_at(self.target_s)
         self.frame, self.leg_end = geo.frame_at(self.target_s, k, turned,
@@ -292,6 +294,8 @@ class RouteFollowEnv:
         self.draft_sign[env_ids] = t(np.where(rng.random(k) < 0.5, -1.0, 1.0))
         self.episode_step[env_ids] = 0
         self.episode_time[env_ids] = 0.0
+        self.route_time[env_ids] = 0.0
+        self.pace[env_ids] = 1.0
         self.last_action[env_ids] = 0.0
         self.rate_sp[env_ids] = 0.0
         tau = rng.uniform(*cfg.rate_lag_s, size=k)
@@ -325,6 +329,7 @@ class RouteFollowEnv:
         """Put every drone on its target as it stands for ``episode_time``: level, headed
         along the route, moving at the target's speed, estimate and rangefinders restarted
         there. Used when the episode phase is randomised at the start of training."""
+        self.route_time[:] = self.episode_time
         self._update_target()
         ids = torch.arange(self.num_envs, device=self.device)
         yaw = torch.atan2(self.frame[:, 1, 0], self.frame[:, 0, 0])
@@ -346,6 +351,8 @@ class RouteFollowEnv:
         self.push[:] = 0.0
         if self.centre is not None:
             self.centre.reset(ids)
+        if self.guard is not None:
+            self.guard.reset(ids)
         self.range_meas[:] = math.inf
         self.range_sampled[:] = False
         self._observe()
@@ -390,7 +397,7 @@ class RouteFollowEnv:
             body = quat_rotate(self.seen_quat.repeat_interleave(3, 0), axes).reshape(
                 -1, 3, 3).transpose(1, 2)  # columns: the drone's axes in the world
             self.centre.update(dt, self.target_speed * dt, pos, *passage, body, r,
-                               self.range_input()[1])
+                               self.range_input()[1], self.estimate_stale)
 
     def range_input(self) -> tuple[torch.Tensor, torch.Tensor]:
         """(readings clipped at ``obs_max_m``, usable) each (N, 5); readings 0 where not
@@ -617,6 +624,12 @@ class RouteFollowEnv:
             self._sense_push(state, force)
         self.episode_step += 1
         self.episode_time += cfg.dt
+        if cfg.wait.enabled:
+            blind = self.estimate_stale & (self.estimate_age > cfg.wait.after_s) & (
+                self.episode_time - self.route_time < cfg.wait.max_s)
+            step = cfg.dt / cfg.wait.ramp_s
+            self.pace = (self.pace + torch.where(blind, -step, step)).clamp(0.0, 1.0)
+        self.route_time += cfg.dt * self.pace
         self._update_target()
 
         finite = state.finite()
@@ -672,7 +685,9 @@ class RouteFollowEnv:
         lost = err.norm(dim=-1) > cfg.max_track_error_m
         nonfinite = ~finite
         crash = contact | tilt | lost | nonfinite
-        timeout = (self.episode_step >= self.max_episode_length) & ~crash
+        waited = self.episode_time - self.route_time
+        timeout = (self.episode_step - torch.round(waited / cfg.dt)
+                   >= self.max_episode_length) & ~crash
         self.done_buf = crash | timeout
         self.time_out_buf = timeout
         reason = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
@@ -735,7 +750,8 @@ class RouteFollowEnv:
         pos = self.estimate_pos if self.centre is None else self.estimate_pos + self.centre.offset
         o[:, OBS["pos_err"]] = self.to_route(pos - self.target_pos).clamp(
             -cfg.obs_pos_clip_m, cfg.obs_pos_clip_m)
-        o[:, OBS["vel"]] = self.to_route(self.estimate_vel)
+        vel = self.estimate_vel if self.centre is None else self.estimate_vel + self.centre.rate
+        o[:, OBS["vel"]] = self.to_route(vel)
         o[:, OBS["target_speed"]] = self.target_speed[:, None]
         ahead = self.target_s[:, None] + torch.tensor(cfg.preview_m, dtype=self.dtype,
                                                       device=self.device)

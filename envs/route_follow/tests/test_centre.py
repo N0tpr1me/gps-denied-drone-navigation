@@ -22,7 +22,8 @@ class Passage:
     def __init__(self, turn: float = math.pi, left: float = 100.0, half: float = math.inf):
         self.f = CentreFilter(CentreInput(enabled=True), 1, torch.device("cpu"), torch.float32)
         self.true, self.drift = torch.zeros(3), torch.zeros(3)
-        self.turn, self.left, self.half = turn, left, half
+        self.turn, self.left, self.half, self.silent = turn, left, half, False
+        self.wall, self.end = math.inf, math.nan  # where a wall ahead and the segment's end are
 
     def fly(self, seconds: float, speed: float = 1.0, **beams: float) -> torch.Tensor:
         """Fly on and return the error left in the corrected position. ``beams`` replace a
@@ -31,15 +32,18 @@ class Passage:
         for _ in range(round(seconds / DT)):
             self.true[0] += speed * DT
             y, z = float(self.true[1]), float(self.true[2])
-            r = dict(zip(names, (math.inf, HALF - y, HALF + y, HALF - z, HALF + z), strict=True))
+            r = dict(zip(names, (self.wall - float(self.true[0]), HALF - y, HALF + y, HALF - z,
+                                 HALF + z), strict=True))
             r |= beams
             est = self.true + self.drift
             line = torch.tensor([float(self.true[0]), 0.0, 0.0])
             reading = torch.tensor([[r[k] for k in names]])
+            left = self.left if math.isnan(self.end) else self.end - float(self.true[0])
             self.f.update(DT, torch.tensor([speed * DT]), est[None], line[None],
-                          torch.eye(3)[None], torch.tensor([self.half]),
-                          torch.tensor([self.left]), torch.tensor([self.turn]),
-                          torch.eye(3)[None], reading, reading < 8.0)
+                          torch.eye(3)[None], torch.tensor([[self.half, math.inf]]),
+                          torch.tensor([left]), torch.tensor([self.turn]),
+                          torch.eye(3)[None], reading, reading < 8.0,
+                          torch.tensor([self.silent]))
         return self.drift + self.f.offset[0]
 
 
@@ -104,17 +108,62 @@ def test_one_stray_reading_moves_nothing():
 
 
 def test_the_end_wall_comes_no_nearer_than_the_route_allows():
-    # The route ends 2 m on by the estimate; the wall is 2.3 m ahead, where 3.5 m are due.
-    p = Passage(left=100.0)
-    p.fly(3.0)
-    p.left = 2.0
-    along = float(p.fly(4.0, speed=0.0, forward=2.3)[0])
-    assert along == pytest.approx(1.2 - 0.2, abs=0.03)  # less the slack
-    # A wall further off than that says nothing.
+    # The route ends 5 m on by the estimate; the wall is 5.3 m ahead, where 6.5 m are due.
     p = Passage()
     p.fly(3.0)
-    p.left = 2.0
-    assert float(p.fly(4.0, speed=0.0, forward=5.0)[0]) == 0.0
+    p.end, p.wall = 8.0, 8.3
+    along = float(p.fly(3.0)[0])
+    assert along == pytest.approx(1.2 - 0.2, abs=0.06)  # less the slack
+    # A wall further off than that says nothing: the tunnel may go on.
+    p = Passage()
+    p.fly(3.0)
+    p.end, p.wall = 8.0, 10.5
+    assert float(p.fly(3.0)[0]) == 0.0
+
+
+def test_a_turn_whose_far_wall_is_too_far_off_is_further_on():
+    p = Passage(turn=math.pi / 2)
+    p.fly(3.0)
+    p.end, p.wall = 8.0, 10.5  # due at 9.5
+    assert float(p.fly(3.0)[0]) == pytest.approx(-(1.0 - 0.2), abs=0.06)
+
+
+def test_a_forward_beam_that_hangs_moves_nothing():
+    p = Passage()
+    p.fly(3.0)
+    p.end = 8.0
+    assert p.fly(4.0, forward=1.0).abs().max() < 1e-3
+    p = Passage()  # nor does one with something half way in front of it
+    p.fly(3.0)
+    p.end = 12.5
+    for _ in range(120):
+        p.fly(DT, forward=0.5 * (14.0 - float(p.true[0])))
+    assert p.fly(DT, forward=2.0).abs().max() < 1e-3
+
+
+def test_with_the_camera_silent_the_walls_put_the_speed_right():
+    p = Passage()
+    p.fly(3.0)
+    p.wall = 12.0
+    p.silent = True
+    for i in range(round(4.0 / DT)):  # the accelerometer 0.15 m/s^2 off, along and across
+        p.drift += torch.tensor([0.15, -0.15, 0.0]) * i * DT * DT
+        left = p.fly(DT)
+    assert p.drift[0] > 1.1 and left.abs().max() < 0.2
+    assert p.f.rate[0].tolist() == pytest.approx([-0.6, 0.6, 0.0], abs=0.12)
+    # The camera is back and the estimate is right again: what was learned goes.
+    p.silent, p.drift = False, torch.zeros(3)
+    assert p.fly(DT).abs().max() < 1e-3 and p.f.rate.abs().max() < 1e-3
+
+
+def test_a_silent_camera_and_a_beam_that_hangs():
+    p = Passage()
+    p.fly(3.0)
+    p.silent = True
+    # The beam says the drone stands still; the accelerometer cannot be that wrong.
+    assert float(p.fly(2.0, forward=3.0)[0]) > -0.8
+    p.fly(DT)
+    assert float(p.f.offset[0, 1]) == 0.0
 
 
 @pytest.mark.parametrize("turn,beside", [(90.0, "left"), (-90.0, "right")])

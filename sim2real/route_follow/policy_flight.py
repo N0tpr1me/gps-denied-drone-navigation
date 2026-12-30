@@ -205,6 +205,7 @@ class Flyer:
         self.guard = (PositionGuard(GuardConfig.from_dict(guard), 1, self.env["dt"], np)
                       if guard.get("enabled") else None)
         self.alone_ticks = 0
+        self.clock = observe.Clock(self.env.get("wait"))  # the target's
         self.range_period = 1.0 / self.env["ranges"]["rate_hz"]
         self.last_range = -math.inf
         self.ranges = (np.zeros(observe.NUM_RANGES), np.zeros(observe.NUM_RANGES, dtype=bool))
@@ -215,8 +216,8 @@ class Flyer:
         self.stale_ticks = 0
 
     def tick(self, t: float) -> float:
-        """One command ``t`` seconds into the route; returns the distance from the target (m)
-        as the policy sees it."""
+        """One command ``t`` seconds after the route started; returns the distance from the
+        target (m) as the policy sees it."""
         now = time.monotonic()
         dt = min(now - self.ticks[-1], 0.1) if self.ticks else self.env["dt"]
         self.ticks.append(now)
@@ -233,26 +234,29 @@ class Flyer:
             if alone[0]:
                 stale, gap = True, max(gap, float(since[0]))
                 self.alone_ticks += 1
+        on_route = self.clock.step(t, bool(stale), gap)
+        pace = self.clock.pace
         if now - self.last_range >= self.range_period - 1e-3:
             since = min(now - self.last_range, 3 * self.range_period)
             self.last_range = now
             self.ranges = self.beams.sample(*self.truth.get(), t)
             if self.centre is not None:
-                s, speed = self.walls.target(t)
+                s, speed = self.walls.target(on_route)
                 self.centre.update(
-                    since, float(speed) * since, pos,
+                    since, float(speed) * pace * since, pos,
                     *self.walls.passage_at(pos + self.centre.offset, float(s)),
-                    quat_to_matrix(self.v.quat), *self.ranges)
+                    quat_to_matrix(self.v.quat), *self.ranges, bool(stale))
         if self.centre is not None:
-            pos = pos + self.centre.offset
-        obs = observe.observation(self.walls, self.env, t, pos, vel, self.v.quat,
+            pos, vel = pos + self.centre.offset, vel + self.centre.rate
+        obs = observe.observation(self.walls, self.env, on_route, pos, vel, self.v.quat,
                                   self.v.ang_vel, self.action, stale, gap, *self.ranges,
-                                  push=None if self.v.push is None else self.v.push.world)
+                                  push=None if self.v.push is None else self.v.push.world,
+                                  pace=pace)
         self.action = self.policy(obs)
         self.v.send_rates(self.action[:3] * self.env["max_rate_rad_s"],
                           observe.thrust_command(float(self.action[3]), self.meta,
                                                  self.hover_cmd))
-        error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(t))))
+        error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(on_route))))
         self.worst_error = max(self.worst_error, error)
         return error
 
@@ -324,7 +328,7 @@ def fly(args: argparse.Namespace) -> dict:
     first_tick = len(flyer.ticks)
     while stopped is None:
         t = v.boot_at(time.monotonic()) - boot0  # on PX4's clock: Gazebo's, not ours
-        if t >= end:
+        if flyer.clock.t >= end:
             break
         error = flyer.tick(max(t, 0.0))
         if error > flyer.env["max_track_error_m"]:
@@ -340,6 +344,7 @@ def fly(args: argparse.Namespace) -> dict:
                       "worst_gap_ms": round(float(gaps.max() * 1e3), 1),
                       "late_ticks": int(np.sum(gaps > 2 * dt)),
                       "stale_ticks": flyer.stale_ticks, "alone_ticks": flyer.alone_ticks}
+    result["waited_s"] = round(flyer.clock.now - flyer.clock.t, 2)
     result["worst_error_on_estimate_m"] = round(flyer.worst_error, 3)
     v.command(mavlink.MAV_CMD_NAV_LAND, 0, 0, 0, nan, nan, nan, nan)
     result["land_s"] = round(v.wait_for(lambda: v.tel.landed, 120, "touchdown"), 1)

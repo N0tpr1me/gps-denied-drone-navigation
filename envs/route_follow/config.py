@@ -279,6 +279,7 @@ class CentreInput:
     enabled: bool = False
     tau_s: float = 0.4  # how fast an error both walls agree on is taken out
     max_step_m: float = 0.5  # and no faster than for an error this big
+    tau_up_s: float = 0.2  # the same for the height: floor and roof have no side passages
     min_cos: float = 0.85  # beams more than about 30 degrees off square to the passage: not used
     start_max_m: float = 0.6  # how far off the estimate can already be at the first reading
     same_m: float = 0.15  # readings this close are the same width
@@ -290,12 +291,20 @@ class CentreInput:
     ahead_frac: float = 0.6  # ending within this share of the half width from the line,
     ahead_slack_m: float = 0.2  # more than this off where the wall (or the ground) should be,
     ahead_max_m: float = 2.5  # and less than this
+    solid_m: float = 1.0  # once it has stood still for this much flight toward it,
+    solid_frac: float = 0.2  # to within this share of it
     open_after_s: float = 1.0  # no roof for this long: out of the tunnel,
     open_tau_s: float = 10.0  # and the correction is let go with this time constant
+    # While the camera is silent (centre.py "The camera is silent"):
+    rate_gain: float = 1.0  # the velocity is put right as well (1: critically damped),
+    max_rate_mps: float = 1.0  # by no more than this
+    mark_jump_m: float = 0.2  # a beam that moves this much between readings hits something else
+    imu_mps2: float = 0.3  # no accelerometer is further off than this: a beam that says so hangs
 
     def __post_init__(self) -> None:
         _pairs(self)
-        if min(self.tau_s, self.same_m, self.narrow_m, self.wide_m, self.open_tau_s) <= 0:
+        if min(self.tau_s, self.tau_up_s, self.same_m, self.narrow_m, self.wide_m,
+               self.open_tau_s) <= 0:
             raise ValueError("centre's times, distances and widths must be positive")
         if not 0.0 < self.min_cos < 1.0 or self.open_after_s < 0:
             raise ValueError("centre needs min_cos in (0, 1) and open_after_s >= 0")
@@ -304,6 +313,29 @@ class CentreInput:
     def from_dict(cls, d: dict[str, Any] | None) -> CentreInput:
         d = dict(d or {})
         _check_keys(cls, d, "centre")
+        return cls(**d)
+
+
+@dataclass(frozen=True)
+class WaitInput:
+    """The target waits while there is no position to follow it on: once the estimate has been
+    dead reckoning for ``after_s`` the route's clock slows to a stop within ``ramp_s``, and picks
+    up again when the camera is back. The drone hovers where it is instead of taking the next
+    corner blind; the flight takes that much longer, by up to ``max_s``. Off by default."""
+
+    enabled: bool = False
+    after_s: float = 0.5
+    ramp_s: float = 1.0
+    max_s: float = 15.0
+
+    def __post_init__(self) -> None:
+        if self.after_s < 0 or self.ramp_s <= 0 or self.max_s < 0:
+            raise ValueError("wait needs after_s and max_s >= 0 and ramp_s > 0")
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> WaitInput:
+        d = dict(d or {})
+        _check_keys(cls, d, "wait")
         return cls(**d)
 
 
@@ -333,6 +365,7 @@ class RouteFollowConfig:
     centre: CentreInput = field(default_factory=CentreInput)
     # A position that leaps or freezes is not believed (envs/estimate/guard.py, off by default).
     guard: GuardConfig = field(default_factory=GuardConfig)
+    wait: WaitInput = field(default_factory=WaitInput)
     reward: RouteRewardWeights = field(default_factory=RouteRewardWeights)
     quad: QuadParams = field(default_factory=QuadParams)
     rate_pid: RatePidGains = field(default_factory=RatePidGains)
@@ -399,6 +432,7 @@ class RouteFollowConfig:
             "push": PushInput.from_dict,
             "centre": CentreInput.from_dict,
             "guard": GuardConfig.from_dict,
+            "wait": WaitInput.from_dict,
             "reward": RouteRewardWeights.from_dict,
             "quad": QuadParams.from_dict,
             "rate_pid": RatePidGains.from_dict,

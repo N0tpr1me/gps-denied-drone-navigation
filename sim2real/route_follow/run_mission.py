@@ -34,7 +34,8 @@ link instead of the Mission (``policy_flight.py``), on the same routes, wind and
 the same score; its window runs from the moment the target starts moving to the landing.
 ``--no-ranges`` flies it without its rangefinders, ``--centre`` / ``--no-centre`` with or without
 the filter that keeps its position estimate to the middle of the tunnel, ``--guard`` /
-``--no-guard`` the one that does not believe a position that leaps or freezes.
+``--no-guard`` the one that does not believe a position that leaps or freezes, and the target's
+waiting while the camera is silent.
 
 ``--routes random`` flies another route on every seed, with things going wrong on the way
 (``surprise.py``, docs/surprises.md); they are listed under ``events`` in its ``config.yaml``.
@@ -168,18 +169,19 @@ def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = N
     """Pack the policy and the route for ``policy_flight.py``; returns the settings it flies
     with. The airframe the policy asks thrust of is its training env's. ``centre``: the centre
     filter on or off (``envs/route_follow/centre.py``; None: as the policy's file says);
-    ``guard``: the same for ``envs/estimate/guard.py``."""
+    ``guard``: the same for ``envs/estimate/guard.py`` and the target's waiting (``WaitInput``)."""
     from envs.route_follow import RouteFollowConfig
     from envs.sims.torch_quad import GRAVITY
     from sim2real.px4.tools.export_policy_header import parse_mlp
     from sim2real.route_follow.observe import pack
 
     meta = json.loads(onnx.with_suffix(".json").read_text())
-    for key, on in (("centre", centre), ("guard", guard)):
+    for key, on in (("centre", centre), ("guard", guard), ("wait", guard)):
         if on is not None:
             meta["env_cfg"][key] = {**(meta["env_cfg"].get(key) or {}), "enabled": on}
     cfg = RouteFollowConfig.from_dict(meta["env_cfg"])
-    env_cfg = {**meta["env_cfg"], "centre": asdict(cfg.centre), "guard": asdict(cfg.guard)}
+    env_cfg = {**meta["env_cfg"],
+               **{key: asdict(getattr(cfg, key)) for key in ("centre", "guard", "wait")}}
     settings = {"history": meta["input"]["history"], "env_cfg": env_cfg,
                 "max_thrust_n": cfg.quad.max_thrust,
                 "hover_thrust_n": cfg.quad.mass * GRAVITY,

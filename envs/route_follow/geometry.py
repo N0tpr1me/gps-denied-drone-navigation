@@ -366,8 +366,9 @@ class RouteGeometry:
                    ) -> tuple[torch.Tensor, ...]:
         """Where the drone is on the route, for the centre filter: the centreline point nearest
         ``pos`` (N, 3); the frame (N, 3, 3; columns along, left, up) of the segment it is on;
-        how wide half the passage can be with both walls still straight there (N,), as at a
-        joint that turns by an angle the walls meet tan(angle / 2) half widths away from it;
+        how wide half the passage can be with both side walls still straight there, and how high
+        half of it with floor and roof straight (N, 2), as at a joint that turns by an angle the
+        walls meet tan(angle / 2) half widths away from it;
         how far it is to the segment's end (N,); and the heading change there, left positive
         (N,), pi where the route ends or turns back. Looks no further than ``window`` m of
         route either side of arc length ``s`` (N,): another leg that happens to pass close by
@@ -385,16 +386,22 @@ class RouteGeometry:
         k = torch.where(out, torch.full_like(off, math.inf), off).argmin(dim=-1)
         rows = torch.arange(self.num_envs, device=self.device)
         x, a = self.seg_x[rows, k], along[rows, k]
-        cos = (self.seg_x[:, 1:] * self.seg_x[:, :-1]).sum(-1).clamp(-1.0, 1.0)
+        # The side walls turn with the heading, the floor and the roof with the climb.
+        flat = self.seg_x[..., :2].norm(dim=-1)
+        climb = torch.atan2(self.seg_x[..., 2], flat)
+        head = self.seg_x[..., :2] / flat.clamp(min=1e-6)[..., None]
+        cos = (head[:, 1:] * head[:, :-1]).sum(-1).clamp(-1.0, 1.0)
         tan = torch.sqrt((1.0 - cos) / (1.0 + cos).clamp(min=1e-6))
         # A half turn goes back along the same passage: its walls run straight on to the end.
         tan = torch.where(cos < -0.98, torch.zeros_like(tan), tan)
+        tan = torch.stack([tan, torch.tan(0.5 * (climb[:, 1:] - climb[:, :-1]).abs())], -1)
         end = torch.zeros_like(tan[:, :1])
         before, after = torch.cat([end, tan], 1)[rows, k], torch.cat([tan, end], 1)[rows, k]
-        far = torch.full_like(a, math.inf)
+        way = torch.stack([a, self.seg_len[rows, k] - a], -1)
+        far = torch.full_like(before, math.inf)
         half = torch.minimum(
-            torch.where(before > 1e-6, a / before.clamp(min=1e-6), far),
-            torch.where(after > 1e-6, (self.seg_len[rows, k] - a) / after.clamp(min=1e-6), far))
+            torch.where(before > 1e-6, way[:, :1] / before.clamp(min=1e-6), far),
+            torch.where(after > 1e-6, way[:, 1:] / after.clamp(min=1e-6), far))
         x0, x1 = self.seg_x[:, :-1], self.seg_x[:, 1:]
         turn = torch.atan2(x0[..., 0] * x1[..., 1] - x0[..., 1] * x1[..., 0],
                            (x0[..., :2] * x1[..., :2]).sum(-1))

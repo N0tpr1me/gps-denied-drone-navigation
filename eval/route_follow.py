@@ -53,7 +53,10 @@ def score_controller(env: RouteFollowEnv, controller: Callable[[torch.Tensor], t
     """``first_only``: each env's first flight only, so every controller is scored on exactly the
     same routes and surprises (after a crash the env goes on with a new route, which another
     controller does not meet). ``keep``: gets every scored flight's row."""
+    # A flight whose target waited (cfg.wait) takes that much longer.
     n, t_max = env.num_envs, env.max_episode_length
+    if env.cfg.wait.enabled:
+        t_max += math.ceil(env.cfg.wait.max_s / env.dt)
     total = int(episodes) * t_max
     xt = torch.zeros(n, t_max, dtype=env.dtype, device=env.device)
     tr = torch.zeros_like(xt)

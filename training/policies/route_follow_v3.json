@@ -201,6 +201,12 @@
       "open_after_s": 1.0,
       "open_tau_s": 10.0
     },
+    "guard": {
+      "enabled": true
+    },
+    "wait": {
+      "enabled": true
+    },
     "reward": {
       "alive": 2.0,
       "track": 1.5,

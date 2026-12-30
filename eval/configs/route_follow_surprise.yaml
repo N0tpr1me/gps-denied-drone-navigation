@@ -28,6 +28,7 @@ params:
     ranges: {present_prob: 1.0, outlier_prob: 0.01}
     centre: {enabled: true}
     guard: {enabled: true}
+    wait: {enabled: true}
     # What EKF2 leaves unestimated once the camera is silent (0.1 m/s^2 is a tilt 0.6 deg off).
     fusion: {imu_bias_mps2: 0.1}
     route: {arch_prob: 0.3, pinch_prob: 0.2, pinch_frac: [0.7, 0.9], branches: 2,
