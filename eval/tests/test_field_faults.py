@@ -45,6 +45,12 @@ def test_a_vehicle_that_walks_into_the_wall_after_the_fault_is_a_contact(tmp_pat
     assert r["trip"] == "position_error" and r["airborne_end"]
 
 
+def test_the_window_can_end_with_the_hold(tmp_path):
+    r = score_run(fake_run(tmp_path, toward_wall_mps=0.04), window_s=60.0, until_s=30.0)
+    assert r["window_s"] == pytest.approx(10.0, abs=0.05)  # the fault is 20 s in
+    assert r["min_clearance_m"] == pytest.approx(0.6, abs=0.01) and not r["contact"]
+
+
 def test_a_steady_vehicle_is_no_contact_and_stock_has_no_trip(tmp_path):
     r = score_run(fake_run(tmp_path, runner="stock"))
     assert not r["contact"] and r["min_clearance_m"] > CONTACT_M

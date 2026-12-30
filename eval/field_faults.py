@@ -32,6 +32,9 @@ Works for both runners' folders (``run_gazebo`` for the module, ``run_estimate``
 PX4), so the two can be read side by side, as every result here must be.
 
     python -m eval.field_faults runs/<flight 1> runs/<flight 2> ... [--window-s 25]
+
+On the ``field_random_*`` profiles the first fault comes 5 to 45 s in: ``--window-s 60 --until-s
+58`` scores from there to just before the end of the 60 s hold (docs/surprises.md).
 """
 
 from __future__ import annotations
@@ -92,7 +95,8 @@ def first_trip(px4_log: Path) -> str | None:
     return "none"
 
 
-def score_run(run: Path, window_s: float = WINDOW_S) -> dict[str, Any]:
+def score_run(run: Path, window_s: float = WINDOW_S, until_s: float | None = None
+              ) -> dict[str, Any]:
     run = Path(run)
     cfg = yaml.safe_load((run / "config.yaml").read_text())
     profile = EstimateProfile.from_dict(cfg["profile"])
@@ -119,7 +123,10 @@ def score_run(run: Path, window_s: float = WINDOW_S) -> dict[str, Any]:
     if i0 >= t.size:
         return {**row, "error": "the trace ends before the fault"}
     before = (t >= t_fault - 5.0) & (t < t_fault)
-    win = (t >= t_fault) & (t <= t_fault + window_s)
+    end = t_fault + window_s
+    if until_s is not None:  # after the anchor
+        end = min(end, float(anchor_t) + until_s)
+    win = (t >= t_fault) & (t <= end)
     if not win.any():
         return {**row, "error": f"no trace samples within {window_s:g} s after the fault"}
     ground = float(truth[0, 2])
@@ -168,9 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("runs", nargs="+", type=Path, help="run folders flown on a field profile")
     ap.add_argument("--window-s", type=float, default=WINDOW_S)
+    ap.add_argument("--until-s", type=float, help="end the window at most this long after the "
+                    "anchor (the end of the hold)")
     ap.add_argument("--json", type=Path, help="also write the rows here")
     args = ap.parse_args(argv)
-    rows = [score_run(r, args.window_s) for r in args.runs]
+    rows = [score_run(r, args.window_s, args.until_s) for r in args.runs]
     print(table(rows))
     if args.json:
         args.json.write_text(json.dumps(rows, indent=1))

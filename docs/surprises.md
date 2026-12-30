@@ -18,3 +18,4 @@ Written before the scoring flights (mock: seed 7900, never looked at before; Gaz
 | Mock, any one kind alone | at most 2 points more crashes than before |
 | Gazebo, random flights | at most half the wall contacts of tuned PX4's Mission mode, and more flights that reach the end |
 | Gazebo, the fixed routes | no wall contact, and p95 no more than 10 % looser than on 2026-12-29 |
+| Gazebo, random faults on the wall hold (seeds 1 to 16) | v24 touches the wall in at most 1 flight, and in at most half as many as tuned PX4 |

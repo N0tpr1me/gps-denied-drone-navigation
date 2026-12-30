@@ -14,6 +14,8 @@
                             #   scenario's hover altitude)
     field_faults: []        # scripted field failures (field_faults.py), timed from the
                             #   anchor: [{kind: reset_origin, at_s: 20}, ...]
+    random_faults: null     # or random_faults.RandomFaults keys ({count: [2, 3]}): faults drawn
+                            #   from the seed when the runner sets it, added to field_faults
     frame_mistake: null     # or {kind: enu_as_ned} / {kind: yaw_offset, yaw_deg: 90}: a
                             #   wiring mistake made on purpose at the MAVLink boundary, to
                             #   test eval/log_health.py on real PX4 logs (bridge.FrameMistake)
@@ -64,6 +66,7 @@ from sim2real.estimate_bridge.doors import Doors
 from sim2real.estimate_bridge.field_faults import FieldFault, parse_field_faults
 from sim2real.estimate_bridge.glass import Glass
 from sim2real.estimate_bridge.gps import GpsFault, GpsSource, parse_gps_faults
+from sim2real.estimate_bridge.random_faults import RandomFaults
 from sim2real.estimate_bridge.vision_yaw import VisionYaw
 
 PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
@@ -89,6 +92,7 @@ class EstimateProfile:
     vision_yaw: VisionYaw | None = None  # a scripted heading error (vision_yaw.py)
     glass: Glass | None = None  # the rangefinder faces glass or water (glass.py)
     doors: Doors | None = None  # pressure steps on the barometer (doors.py)
+    random_faults: RandomFaults | None = None  # not drawn yet: with_seed does (random_faults.py)
 
     def __post_init__(self) -> None:
         if self.fault_anchor not in FAULT_ANCHORS:
@@ -115,7 +119,7 @@ class EstimateProfile:
         unknown = set(d) - {"name", "seed", "divisor", "estimate", "fault_anchor",
                             "fault_anchor_s", "fault_anchor_alt_m", "bias_from_anchor",
                             "rangefinder", "field_faults", "frame_mistake", "gps",
-                            "gps_faults", "vision_yaw", "glass", "doors"}
+                            "gps_faults", "vision_yaw", "glass", "doors", "random_faults"}
         if unknown:
             raise ValueError(f"unknown profile keys: {sorted(unknown)}")
         if "name" not in d:
@@ -137,6 +141,7 @@ class EstimateProfile:
         vyaw = d.get("vision_yaw")
         glass = d.get("glass")
         doors = d.get("doors")
+        random = d.get("random_faults")
         return cls(name=str(d["name"]), seed=int(d.get("seed", 0)), divisor=divisor,
                    estimate=cfg, fault_anchor=str(d.get("fault_anchor", "start")),
                    fault_anchor_s=float(d.get("fault_anchor_s", 25.0)),
@@ -149,11 +154,15 @@ class EstimateProfile:
                    gps_faults=parse_gps_faults(d.get("gps_faults")),
                    vision_yaw=None if vyaw is None else VisionYaw.from_dict(vyaw),
                    glass=None if glass is None else Glass.from_dict(glass),
-                   doors=None if doors is None else Doors.from_dict(doors))
+                   doors=None if doors is None else Doors.from_dict(doors),
+                   random_faults=None if random is None else RandomFaults.from_dict(random))
 
     def with_seed(self, seed: int) -> EstimateProfile:
-        """The same profile with another seed (fault anchor and everything else kept)."""
-        return replace(self, seed=seed)
+        """The same profile with another seed (fault anchor and everything else kept). Random
+        faults are drawn here, once, so what a run writes down names each of them."""
+        drawn = () if self.random_faults is None else self.random_faults.draw(seed)
+        return replace(self, seed=seed, field_faults=self.field_faults + drawn,
+                       random_faults=None)
 
     def with_anchor_altitude(self, hover_altitude_m: float,
                              margin_m: float = HOVER_MARGIN_M) -> EstimateProfile:
@@ -164,7 +173,13 @@ class EstimateProfile:
             return self
         return replace(self, fault_anchor_alt_m=float(hover_altitude_m) - float(margin_m))
 
+    def _check_drawn(self) -> None:
+        if self.random_faults is not None:
+            raise ValueError(f"{self.name}: its random faults come from the flight's seed, "
+                             "pass --seed (with_seed)")
+
     def to_dict(self) -> dict[str, Any]:
+        self._check_drawn()
         return {"name": self.name, "seed": self.seed, "divisor": self.divisor,
                 "estimate": {k: list(v) if isinstance(v, tuple) else v
                              for k, v in self.estimate.__dict__.items()},
@@ -183,6 +198,7 @@ class EstimateProfile:
 
     def bridge(self, dt: float | None = None, divisor: int | None = None) -> EstimateBridge:
         """The bridge this profile describes (``dt`` / ``divisor`` overrides for replays)."""
+        self._check_drawn()
         return EstimateBridge(self.estimate, self.dt if dt is None else dt, self.seed,
                               self.divisor if divisor is None else divisor,
                               self.fault_anchor, self.fault_anchor_s, self.fault_anchor_alt_m,
