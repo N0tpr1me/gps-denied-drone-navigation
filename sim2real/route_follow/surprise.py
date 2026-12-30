@@ -19,7 +19,8 @@ bridge already know how to do:
 **When.** The bridge counts from the moment the drone reaches its take-off height and the wind
 plugin from the start of the world, while the draws count from the start of the route. Both
 flights start their route at nearly the same moment (``ROUTE_AFTER_ANCHOR_S``,
-``ROUTE_AFTER_WORLD_S``, measured), so an event falls within a second or two of its draw; the
+``ROUTE_AFTER_WORLD_S``, measured on 2026-12-30: 4.6 to 5.1 s and 34 to 36 s), so an event falls
+within a second or two of its draw; the
 estimate bridge's and the wind plugin's traces have the exact times.
 """
 
@@ -45,7 +46,7 @@ RANDOM = "random"  # the name in place of a route file's
 SETTINGS = Path(__file__).resolve().parent / "random_flight.yaml"
 CONTACT_RADIUS_M = 0.40
 ROUTE_AFTER_ANCHOR_S = 5.0
-ROUTE_AFTER_WORLD_S = 30.0
+ROUTE_AFTER_WORLD_S = 35.0
 JUMP_S = 0.1  # a jump is a drift this short
 DOOR_TAU_S = 0.2
 SLIDE_ACCEL = 5.0  # m/s^2: a slide is at its speed at once
