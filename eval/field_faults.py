@@ -11,7 +11,8 @@ fault and reports:
 
 - ``clearance_before_m``: closest to the wall in the 5 s before the fault;
 - ``min_clearance_m``: closest to the wall in the window (the x500's props touch at
-  ``CONTACT_M``, 0.40 m, as ``eval/gazebo_check.py`` scores it), ``contact`` if under it;
+  ``CONTACT_M``, 0.40 m, as ``eval/gazebo_check.py`` scores it), ``contact`` if under it (the
+  wall is 20 m long, and past its ends there is none to touch, ``wall_clearance``);
 - ``max_horizontal_m`` / ``max_drop_m`` / ``max_climb_m``: the largest move away from where
   the vehicle was when the fault began;
 - ``min_height_m``: lowest point above the takeoff height in the window;
@@ -32,6 +33,9 @@ Works for both runners' folders (``run_gazebo`` for the module, ``run_estimate``
 PX4), so the two can be read side by side, as every result here must be.
 
     python -m eval.field_faults runs/<flight 1> runs/<flight 2> ... [--window-s 25]
+
+On the ``field_random_*`` profiles the first fault comes 5 to 45 s in: ``--window-s 60 --until-s
+58`` scores from there to just before the end of the 60 s hold (docs/surprises.md).
 """
 
 from __future__ import annotations
@@ -48,17 +52,32 @@ import yaml
 
 from sim2real.estimate_bridge.bridge import read_trace
 from sim2real.estimate_bridge.config import EstimateProfile
-from sim2real.gazebo.scenario import Scenario, load_scenario
+from sim2real.gazebo.scenario import DEFAULT_WORLD, Scenario, load_scenario
 
 CONTACT_M = 0.40  # x500 centre to wall when the props touch (eval/gazebo_check.py)
 WINDOW_S = 25.0
+SLAB_M = (0.5, 20.0, 6.0)  # the wall in wall_slab.sdf: thick, long, high; its middle at y = 0
 _TRIP = re.compile(r"watchdog trip: (\w+)")
 
 
 def wall_clearance(scenario: Scenario, pos_enu: np.ndarray) -> np.ndarray:
-    """Distance from each position to the wall plane along its normal, m (positive: in front)."""
+    """Distance from each position to the wall plane along its normal, m (positive: in front).
+
+    The wall of the ``wall_slab`` world ends (``SLAB_M``): past its ends, over it or behind it this
+    is the distance to the wall itself, so a drone that ran away along the plane of a wall it has
+    left behind is not scored as touching it. In front of the wall and in it nothing changes."""
     n = np.asarray(scenario.wall_normal_toward, dtype=np.float64)
-    return (np.asarray(scenario.wall_point, dtype=np.float64) - pos_enu) @ n
+    ahead = (np.asarray(scenario.wall_point, dtype=np.float64) - pos_enu) @ n
+    if scenario.world != DEFAULT_WORLD:
+        return ahead
+    rel = pos_enu - np.asarray(scenario.wall_point, dtype=np.float64)
+    beside = np.abs(rel @ np.array([-n[1], n[0], 0.0])) - SLAB_M[1] / 2.0
+    over = pos_enu[:, 2] - SLAB_M[2]
+    behind = -ahead - SLAB_M[0]
+    off = np.sqrt(np.maximum(np.maximum(ahead, behind), 0.0) ** 2 + np.maximum(beside, 0.0) ** 2
+                  + np.maximum(over, 0.0) ** 2)
+    in_front = (beside <= 0.0) & (over <= 0.0) & (behind <= 0.0)
+    return np.where(in_front, ahead, off)
 
 
 def path_line(scenario: Scenario, start: np.ndarray) -> tuple[np.ndarray, float]:
@@ -92,7 +111,8 @@ def first_trip(px4_log: Path) -> str | None:
     return "none"
 
 
-def score_run(run: Path, window_s: float = WINDOW_S) -> dict[str, Any]:
+def score_run(run: Path, window_s: float = WINDOW_S, until_s: float | None = None
+              ) -> dict[str, Any]:
     run = Path(run)
     cfg = yaml.safe_load((run / "config.yaml").read_text())
     profile = EstimateProfile.from_dict(cfg["profile"])
@@ -119,7 +139,10 @@ def score_run(run: Path, window_s: float = WINDOW_S) -> dict[str, Any]:
     if i0 >= t.size:
         return {**row, "error": "the trace ends before the fault"}
     before = (t >= t_fault - 5.0) & (t < t_fault)
-    win = (t >= t_fault) & (t <= t_fault + window_s)
+    end = t_fault + window_s
+    if until_s is not None:  # after the anchor
+        end = min(end, float(anchor_t) + until_s)
+    win = (t >= t_fault) & (t <= end)
     if not win.any():
         return {**row, "error": f"no trace samples within {window_s:g} s after the fault"}
     ground = float(truth[0, 2])
@@ -168,9 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("runs", nargs="+", type=Path, help="run folders flown on a field profile")
     ap.add_argument("--window-s", type=float, default=WINDOW_S)
+    ap.add_argument("--until-s", type=float, help="end the window at most this long after the "
+                    "anchor (the end of the hold)")
     ap.add_argument("--json", type=Path, help="also write the rows here")
     args = ap.parse_args(argv)
-    rows = [score_run(r, args.window_s) for r in args.runs]
+    rows = [score_run(r, args.window_s, args.until_s) for r in args.runs]
     print(table(rows))
     if args.json:
         args.json.write_text(json.dumps(rows, indent=1))

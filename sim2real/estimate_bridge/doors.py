@@ -14,6 +14,9 @@ How it reaches PX4: Gazebo's barometer cannot be told to change, so the bridge m
 height with. Only that conversion reads it (PX4 v1.17 ``VehicleAirData``), so the height EKF2
 gets steps exactly as if the air pressure had: a lower room pressure and a higher sea level
 pressure are the same reading. What it does not change is the logged raw pressure.
+
+``steps: [[12.0, 0.6], [17.5, -0.6]]`` names the doors instead of drawing them: seconds after the
+anchor and metres (the random flights, ``sim2real/route_follow/surprise.py``).
 """
 
 from __future__ import annotations
@@ -37,26 +40,31 @@ class Doors:
     first_s: float = 10.0
     step_m: tuple[float, float] = (0.2, 1.0)
     tau_s: float = 1.0
+    steps: tuple[tuple[float, float], ...] = ()  # (at_s, metres), in place of the draws
 
     def __post_init__(self) -> None:
         if not self.every_s > 0 or not self.first_s >= 0 or not self.tau_s > 0:
             raise ValueError("doors need every_s > 0, first_s >= 0 and tau_s > 0")
         if not 0.0 <= self.step_m[0] <= self.step_m[1]:
             raise ValueError("doors step_m must be an ordered pair >= 0")
+        if any(len(s) != 2 or not s[0] >= 0 for s in self.steps):
+            raise ValueError("doors steps are [seconds >= 0, metres] pairs")
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Doors:
-        unknown = set(d) - {"every_s", "first_s", "step_m", "tau_s"}
+        unknown = set(d) - {"every_s", "first_s", "step_m", "tau_s", "steps"}
         if unknown:
             raise ValueError(f"unknown doors keys: {sorted(unknown)}")
         lo, hi = d.get("step_m", cls.step_m)
         return cls(every_s=float(d.get("every_s", cls.every_s)),
                    first_s=float(d.get("first_s", cls.first_s)),
-                   step_m=(float(lo), float(hi)), tau_s=float(d.get("tau_s", cls.tau_s)))
+                   step_m=(float(lo), float(hi)), tau_s=float(d.get("tau_s", cls.tau_s)),
+                   steps=tuple((float(t), float(m)) for t, m in d.get("steps") or ()))
 
     def to_dict(self) -> dict[str, Any]:
-        return {"every_s": self.every_s, "first_s": self.first_s,
-                "step_m": list(self.step_m), "tau_s": self.tau_s}
+        d = {"every_s": self.every_s, "first_s": self.first_s,
+             "step_m": list(self.step_m), "tau_s": self.tau_s}
+        return d | ({"steps": [list(s) for s in self.steps]} if self.steps else {})
 
     def building(self, seed: int) -> DoorSteps:
         return DoorSteps(self, seed)
@@ -73,6 +81,9 @@ class DoorSteps:
     def height_error_m(self, t_rel: float) -> float:
         """The barometer height's error ``t_rel`` seconds after the anchor (0 before it)."""
         d = self.doors
+        if d.steps:
+            return sum(m * (1.0 - math.exp(-(t_rel - at) / d.tau_s))
+                       for at, m in d.steps if t_rel >= at)
         if not t_rel >= d.first_s:
             return 0.0
         n = int((t_rel - d.first_s) // d.every_s) + 1

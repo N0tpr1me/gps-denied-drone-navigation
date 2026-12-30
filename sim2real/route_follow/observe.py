@@ -26,11 +26,12 @@ from sim2real.route_follow.walls import RouteWalls, left_of
 NUM_OBS = 38
 NUM_PUSH = 2  # more, for a policy trained with cfg.push
 NUM_RANGES = 5
+FOG_SHORT, FOG_SHORT_FRAC = 0.2, (0.1, 0.9)  # envs/route_follow/surprise.py
 # The beams, body FLU: forward, left, right, up, down (envs/route_follow/config.py RANGE_DIRS).
 RANGE_DIRS = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
 ROUTE_FIELDS = ("waypoints", "tunnel", "half_width", "half_height", "radius", "speed", "accel",
                 "corner_speed", "arched", "seg_scale", "branch_start", "branch_dir", "branch_len",
-                "branch_scale")
+                "branch_scale", "wall_shift")
 
 
 def _route_x(walls: RouteWalls, s: float, lookahead: float, lo: float, hi: float) -> np.ndarray:
@@ -73,6 +74,25 @@ class PushFilter:
         return self.world
 
 
+class Clock:
+    """The route's clock, which stops while there is no position to fly on (``WaitInput``,
+    ``envs/route_follow/env.py`` ``step``)."""
+
+    def __init__(self, cfg: dict[str, Any] | None) -> None:
+        self.cfg = SimpleNamespace(**(cfg or {"enabled": False}))
+        self.t, self.now, self.pace = 0.0, 0.0, 1.0
+
+    def step(self, now: float, stale: bool, age: float) -> float:
+        """The time on the route ``now`` seconds after it started."""
+        c, dt = self.cfg, max(now - self.now, 0.0)
+        if c.enabled and dt > 0:
+            blind = stale and age > c.after_s and self.now - self.t < c.max_s
+            self.pace = min(max(self.pace + (-dt if blind else dt) / c.ramp_s, 0.0), 1.0)
+        self.now += dt
+        self.t += dt * self.pace
+        return self.t
+
+
 class CentreFilter:
     """The estimate kept to the middle of the passage, and off the wall ahead, by the
     rangefinders: ``envs/route_follow/centre.py`` for one drone, step for step. That file says
@@ -83,24 +103,45 @@ class CentreFilter:
     def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = SimpleNamespace(**cfg)
         self.offset = np.zeros(3)  # added to the estimate, world, m
+        self.rate = np.zeros(3)  # added to the estimate's velocity, world, m/s
+        self.was_stale, self.silent_s, self.held = False, 0.0, np.zeros(3)
+        self.wall_dir, self.wall_at, self.wall_m = np.zeros(3), math.nan, 0.0
+        self.marks: list[tuple[np.ndarray, float, float] | None] = [None] * 3
         self.width, self.new_width, self.new_for = np.zeros(2), np.zeros(2), np.zeros(2)
+        self.widest = 0.0
         self.last = np.full((2, NUM_RANGES), math.inf)
         self.open_s = 0.0
 
     def update(self, dt: float, moved: float, pos: np.ndarray, line: np.ndarray,
-               frame: np.ndarray, half: float, left: float, turn: float, body: np.ndarray,
-               r: np.ndarray, ok: np.ndarray) -> None:
+               frame: np.ndarray, half: np.ndarray, left: float, turn: float, body: np.ndarray,
+               r: np.ndarray, ok: np.ndarray, stale: bool) -> None:
         c = self.cfg
-        gain = 1.0 - math.exp(-dt / c.tau_s)
+        (gain, rate_gain), _ = gains = [
+            (1.0 - math.exp(-dt / tau), c.rate_gain * dt / (4.0 * tau * tau))
+            for tau in (c.tau_s, c.tau_up_s)]
+        if stale and not self.was_stale:
+            self.held = self.offset.copy()
+        elif self.was_stale and not stale:
+            self.offset, self.rate = self.held.copy(), np.zeros(3)
+        self.was_stale = stale
+        self.silent_s = self.silent_s + dt if stale else 0.0
+        self.rate = np.clip(self.rate, -c.max_rate_mps, c.max_rate_mps)
+        self.offset = self.offset + self.rate * dt
+        share, fade = (1.0, 0.0) if stale else (c.live_gain, 1.0 - math.exp(-dt / c.live_s))
+        forget = lambda axis: fade * float(self.rate @ axis) * axis  # noqa: E731
+        self.rate = self.rate - forget(frame[:, 0])
         last = np.vstack([self.last, np.where(ok, r, math.inf)])
         self.last, r = last[1:], np.median(last, axis=0)
         ok = np.isfinite(r)
-        straight = half > 0.5 * self.width[0]
+        straight = half > 0.5 * self.width
+        lone = stale and moved <= 1e-6
         for i, (plus, minus, ax) in enumerate(self.PAIRS):
             across = frame[:, 1 + i]
             cos = float(body[:, ax] @ across)
-            if not (ok[plus] and ok[minus] and abs(cos) > c.min_cos and straight):
+            if not (ok[plus] and ok[minus] and abs(cos) > c.min_cos and straight[i]):
+                self.rate = self.rate - forget(across)
                 continue
+            lone = lone and i > 0
             a, b = (r[plus], r[minus]) if cos > 0 else (r[minus], r[plus])
             a, b = a * abs(cos), b * abs(cos)
             y = float((pos + self.offset - line) @ across)
@@ -114,15 +155,24 @@ class CentreFilter:
             belief = self.new_for[i] + (moved if again else -c.wide_m / c.narrow_m * moved)
             new = now if belief < 0 else self.new_width[i]
             belief = min(max(belief, 0.0), c.wide_m)
-            if abs(new - width) > c.same_m and belief >= (
+            fits = abs(wall_a + wall_b) <= 2.0 * c.start_max_m
+            near = abs(now - width) <= c.same_m
+            if fits and again and abs(new - width) > c.same_m and belief >= (
                     c.narrow_m if new < width else c.wide_m):
                 width = new
-            elif abs(now - width) <= c.same_m:
+            elif near:
                 width += (now - width) * min(moved, 1.0)
             err = sorted((wall_a - 0.5 * width, wall_b + 0.5 * width, 0.0))[1]
-            self.offset -= gain * min(max(err, -c.max_step_m), c.max_step_m) * across
+            err = min(max(err, -c.max_step_m), c.max_step_m)
+            self.offset -= gains[i][0] * err * across
+            self.rate = self.rate - (gains[i][1] * share * err * across if stale or near and i == 0
+                                     else forget(across))
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
-        self._ahead(gain, pos, line, frame, left, turn, body, r, ok)
+        self.widest = max(self.widest, float(self.width[0]))
+        solid = self._solid(moved, pos, body, r, ok)
+        down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
+                           solid)
+        self._marks(gain, rate_gain, pos, body, r, ok, (stale and down, lone, lone))
         self.open_s = self.open_s + dt if ok[4] and not ok[3] else 0.0
         if self.open_s > c.open_after_s:
             self.offset *= math.exp(-dt / c.open_tau_s)
@@ -132,46 +182,102 @@ class CentreFilter:
                 low = ground + 0.5 * self.width[1] - c.ahead_slack_m
                 self.offset -= gain * min(max(low, 0.0), c.max_step_m) * up
 
-    def _ahead(self, gain: float, pos: np.ndarray, line: np.ndarray, frame: np.ndarray,
-               left: float, turn: float, body: np.ndarray, r: np.ndarray, ok: np.ndarray
-               ) -> None:
+    def _solid(self, moved: float, pos: np.ndarray, body: np.ndarray, r: np.ndarray,
+               ok: np.ndarray) -> bool:
+        c, x = self.cfg, body[:, 0]
+        hit = pos + self.offset + (r[0] if ok[0] else math.nan) * x
+        self.wall_m += moved
+        if not (abs(float(hit @ self.wall_dir) - self.wall_at)
+                <= c.same_m + c.solid_frac * self.wall_m
+                and float(x @ self.wall_dir) > c.ahead_cos):
+            ahead = np.array([x[0], x[1], 0.0])
+            self.wall_dir = ahead / max(float(np.linalg.norm(ahead)), 1e-6)
+            self.wall_at, self.wall_m = float(hit @ self.wall_dir), 0.0
+        return self.wall_m >= c.solid_m
+
+    def _ahead(self, gain: float, rate_gain: float, pos: np.ndarray, line: np.ndarray,
+               frame: np.ndarray, left: float, turn: float, body: np.ndarray, r: np.ndarray,
+               ok: np.ndarray, solid: bool) -> bool:
         c = self.cfg
-        if not ((np.abs(self.new_width - self.width) <= c.same_m)
-                & (self.new_for >= c.narrow_m)).all():
-            return
+        if not (self.width > 0).all():
+            return False
+        other = np.abs(self.new_width - self.width)
+        sure = bool(((other <= c.same_m) & (self.new_for >= c.narrow_m)).all())
         hw, hh = 0.5 * np.maximum(self.width, 1e-3)
         ang, side = abs(turn), float(np.sign(turn))
         corner = c.corner_rad[0] < ang < c.corner_rad[1]
         off = (pos + self.offset - line) @ frame
         off[0] -= left
         err = 0.0
-        if ok[0] and ang > c.corner_rad[0]:
-            beam = (body[:, 0] @ frame) * r[0]
-            hit = off + beam
-            rho2 = (hit[1] / hw) ** 2 + (hit[2] / hh) ** 2
-            if rho2 < c.ahead_frac ** 2 and beam[0] > c.ahead_cos * r[0]:
-                room = hw * math.sqrt(1.0 - rho2)
-                if corner:
-                    round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
-                    room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
-                err += min(hit[0] - room + c.ahead_slack_m, 0.0)
+        beam = (body[:, 0] @ frame) * (r[0] if ok[0] else 0.0)
+        hit = off + beam
+        rho2 = (hit[1] / hw) ** 2 + (hit[2] / hh) ** 2
+        down = bool(ok[0] and rho2 < c.ahead_frac ** 2 and beam[0] > c.ahead_cos * r[0])
+        if down and solid and ang > c.corner_rad[0]:
+            room = hw * math.sqrt(1.0 - rho2)
+            if corner:
+                round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
+                room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
+            miss = hit[0] - room
+            far = 0.5 * (self.widest - self.width[0]) / max(math.sin(ang), 0.1)
+            slack = c.ahead_slack_m + (far if miss > 0 else 0.0 if sure else 0.5 * other[0])
+            err = math.copysign(max(abs(miss) - slack, 0.0), miss)
+            err = err if corner else min(err, 0.0)
         across = float(body[:, 1] @ frame[:, 1])
         beside = r[1] if (turn > 0) == (across > 0) else r[2]
-        if corner and abs(across) > c.ahead_cos and abs(
+        if sure and corner and abs(across) > c.ahead_cos and abs(
                 beside * abs(across) + side * off[1] - hw) <= c.same_m:
-            err += max(off[0] + hw * math.tan(0.5 * ang) - c.ahead_slack_m, 0.0)
-        if abs(err) < c.ahead_max_m:
-            self.offset -= gain * min(max(err, -c.max_step_m), c.max_step_m) * frame[:, 0]
+            early = max(off[0] + hw * math.tan(0.5 * ang) - c.ahead_slack_m, 0.0)
+            err = max(err, early) if err > 0 else err + early
+        if (sure or err < 0) and abs(err) < c.ahead_max_m:
+            err = min(max(err, -c.max_step_m), c.max_step_m)
+            self.offset -= gain * err * frame[:, 0]
+            self.wall_at -= gain * err * float(frame[:, 0] @ self.wall_dir)
+            self.rate -= rate_gain * err * frame[:, 0]
+        return down
+
+    def _marks(self, gain: float, rate_gain: float, pos: np.ndarray, body: np.ndarray,
+               r: np.ndarray, ok: np.ndarray, use: tuple[bool, bool, bool]) -> None:
+        c = self.cfg
+        dirs = (body[:, 0], body[:, 1], -body[:, 1])
+        steps: list[np.ndarray | None] = [None] * 3
+        for j, u in enumerate(dirs):
+            level = np.array([u[0], u[1], 0.0])
+            fresh = self.marks[j] is None
+            d, mark, before = self.marks[j] or (level / max(np.linalg.norm(level), 1e-6), 0.0, 0.0)
+            cos = float(u @ d)
+            if not (use[j] and ok[j] and cos > c.ahead_cos):
+                self.marks[j] = None
+                continue
+            place = float((pos + self.offset) @ d) + r[j] * cos
+            if fresh:
+                self.marks[j] = (d, place, place)
+                continue
+            if abs(place - before) >= c.mark_jump_m:
+                self.marks[j] = None
+                continue
+            self.marks[j] = (d, mark, place)
+            err = min(max(place - mark, -c.max_step_m), c.max_step_m)
+            most = c.same_m + 0.5 * c.imu_mps2 * self.silent_s ** 2
+            gone = float((self.offset - self.held) @ d)
+            if abs(gone - gain * err) > max(most, abs(gone)):
+                err = 0.0
+            steps[j] = err * d
+        side = [x for x in steps[1:] if x is not None]
+        step = (np.zeros(3) if steps[0] is None else steps[0]) + sum(side) / max(len(side), 1)
+        self.offset = self.offset - gain * step
+        self.rate = self.rate - rate_gain * step
 
 
 def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarray,
                 vel: np.ndarray, quat: np.ndarray, ang_vel: np.ndarray, last_action: np.ndarray,
                 stale: bool, age: float, ranges: np.ndarray, range_ok: np.ndarray,
-                push: np.ndarray | None = None) -> np.ndarray:
+                push: np.ndarray | None = None, pace: float = 1.0) -> np.ndarray:
     """The 38 inputs (``RouteFollowEnv._observe``) ``t`` seconds into the route. ``pos`` and
     ``vel`` are the estimate, ``quat`` and ``ang_vel`` (body rates) PX4's attitude and gyro;
     ``push`` (world, ``PushFilter``) adds the two of a policy trained with it. With the centre
-    filter on, ``pos`` is the estimate plus its ``offset``."""
+    filter on, ``pos`` is the estimate plus its ``offset`` and ``vel`` plus its ``rate``;
+    while the target waits (``Clock``) its speed is ``pace`` times the plan's."""
     s, speed, k, turned = (float(v) for v in walls.target_at(t))
     target = walls.point_at(s)
     frame = route_frame(walls, s, env["heading_lookahead_m"], int(k), turned)
@@ -183,7 +289,7 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
     return np.nan_to_num(np.concatenate([
         np.clip((np.asarray(pos) - target) @ frame, -clip, clip),
         np.asarray(vel) @ frame,
-        [speed],
+        [speed * pace],
         (ahead @ frame).reshape(-1),
         -rot[2],  # gravity's direction in the body
         (rot[:, 0] @ frame)[:2],
@@ -197,16 +303,54 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
     ])).astype(np.float32)
 
 
+class BeamFaults:
+    """What a random flight's surprises do to the rangefinders (``envs/route_follow/surprise.py``
+    ``Surprises.beams`` for one drone). ``events`` is ``Events.listed``'s list."""
+
+    def __init__(self, events: list[dict[str, Any]], seed: int = 0) -> None:
+        self.events = events
+        self.rng = np.random.default_rng([int(seed), 0x5B2])
+        self.stuck = np.full(NUM_RANGES, math.nan)
+
+    def _worst(self, kind: str, t: float, size: float | None = None) -> np.ndarray:
+        """(5,): the size of the largest such event going on at each beam, 0 without one."""
+        out = np.zeros(NUM_RANGES)
+        for e in self.events:
+            if e["kind"] == kind and 0 <= t - e["at_s"] < e["duration_s"]:
+                out[e["beam"]] = max(out[e["beam"]], e["size"] if size is None else size)
+        return out
+
+    def __call__(self, r: np.ndarray, t: float) -> np.ndarray:
+        r = r + self._worst("beam_long", t)
+        block = self._worst("beam_block", t)
+        r = np.where(block > 0, r * block, r)
+        stuck = self._worst("beam_stuck", t, 1.0) > 0
+        self.stuck = np.where(stuck, np.where(np.isnan(self.stuck), r, self.stuck), math.nan)
+        r = np.where(stuck, self.stuck, r)
+        lost = self._worst("fog", t).max()
+        if lost > 0:
+            u = self.rng.random((NUM_RANGES, 3))
+            lo, hi = FOG_SHORT_FRAC
+            r = np.where(u[:, 1] < FOG_SHORT, r * (lo + (hi - lo) * u[:, 2]), r)
+            r = np.where(u[:, 0] < lost, math.inf, r)
+        return np.where(self._worst("beam_dead", t, 1.0) > 0, math.inf, r)
+
+
 class Beams:
     """The five rangefinders on the TRUE pose, against the route's exact walls, with the mock's
-    noise and stray readings (``RouteFollowEnv._sample_ranges``; no dust here)."""
+    noise and stray readings (``RouteFollowEnv._sample_ranges``; no dust here) and a random
+    flight's faults."""
 
-    def __init__(self, walls: RouteWalls, cfg: dict[str, Any], seed: int, present: bool = True):
+    def __init__(self, walls: RouteWalls, cfg: dict[str, Any], seed: int, present: bool = True,
+                 events: list[dict[str, Any]] | None = None):
         self.walls, self.cfg, self.present = walls, cfg, present
         self.rng = np.random.default_rng([int(seed), 0x7A6])
+        self.faults = BeamFaults(events, seed) if events else None
+        self.raw, self.same_s = np.full(NUM_RANGES, math.nan), np.zeros(NUM_RANGES)
 
-    def sample(self, pos: np.ndarray, quat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """(readings, usable), each (5,)."""
+    def sample(self, pos: np.ndarray, quat: np.ndarray, t: float = 0.0
+               ) -> tuple[np.ndarray, np.ndarray]:
+        """(readings, usable), each (5,), ``t`` seconds into the route."""
         c = self.cfg
         if not self.present:
             return np.zeros(NUM_RANGES), np.zeros(NUM_RANGES, dtype=bool)
@@ -216,6 +360,12 @@ class Beams:
         u = self.rng.random((NUM_RANGES, 2))
         r = np.where(u[:, 0] < c["outlier_prob"],
                      c["min_m"] + u[:, 1] * (c["max_m"] - c["min_m"]), r)
+        if self.faults is not None:
+            r = self.faults(r, t)
+        if c.get("hung_s"):  # a policy older than the setting has no such entry
+            self.same_s = np.where(r == self.raw, self.same_s + 1.0 / c["rate_hz"], 0.0)
+            self.raw = r
+            r = np.where(self.same_s >= c["hung_s"], math.inf, r)
         return r, np.isfinite(r) & (r >= c["min_m"]) & (r <= c["max_m"])
 
 

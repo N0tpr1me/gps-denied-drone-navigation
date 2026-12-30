@@ -11,7 +11,8 @@ is the classical baseline a Route Follow policy has to beat before it becomes a 
 | `routes/*.yaml` | The benchmark routes: `tunnel_bend` (3 m tube, S-bend), `corridor_ramp` (3 x 2.6 m corridor, two 90 degree turns, a 5 degree ramp), `pipe_narrow` (1.8 m pipe, 0.5 m/s), `drift_arched` (arched mine drift with a stretch narrowed to 70 %) |
 | `world.py` | Loads a route file into the mock's own `Routes` (same speed plan) and writes its Gazebo world from `sim2real/gazebo/worlds/wall_slab.sdf` (same physics, systems, wind plugin) |
 | `walls.py` | The mock's route geometry (`envs/route_follow/geometry.py`) for one route in NumPy: clearance, beams, cross-track, the moving target; pinned to the torch version by `tests/test_walls.py` |
-| `policy_flight.py`, `observe.py` | Runs in the SITL image: a route policy flown in Offboard (body rates and thrust, 83 Hz), its inputs rebuilt in NumPy and pinned to the training env by a test (the push of the air, for a policy that has it, from the accelerometer in MAVLink's `HIGHRES_IMU`). `run_mission --policy <onnx>`, `--no-ranges`, `--centre` or `--no-centre` (the centre filter, `docs/route-centre-filter.md`; without either, as the policy's json says); a test link, not the product (`docs/route-scenarios.md`) |
+| `policy_flight.py`, `observe.py` | Runs in the SITL image: a route policy flown in Offboard (body rates and thrust, 83 Hz), its inputs rebuilt in NumPy and pinned to the training env by a test (the push of the air, for a policy that has it, from the accelerometer in MAVLink's `HIGHRES_IMU`). `run_mission --policy <onnx>`, `--no-ranges`, `--centre` or `--no-centre` (the centre filter, `docs/route-centre-filter.md`; without either, as the policy's json says), `--guard` or `--no-guard` (leaps and frozen pictures, and the target waiting for a silent camera, `docs/surprises.md`). What it flew on, tick by tick, is in the run's `policy_trace.npz`; a test link, not the product (`docs/route-scenarios.md`) |
+| `surprise.py`, `random_flight.yaml` | Random flights (`--routes random`): each seed is a route of the mock's own draw with four or five things going wrong on the way, handed to the estimate bridge, the wind plugin and the policy's rangefinders (`docs/surprises.md`) |
 | `mission_flight.py` | Runs in the SITL image: uploads the mission (MAVSDK), takes off from the tunnel floor, flies it, holds, lands |
 | `run_mission.py` | Host runner: builds each flight's world, mission, wind and estimate files, flies it in Docker (`--jobs` for several at once), scores the ulog, writes the batch table and LOG.md lines |
 
@@ -29,6 +30,10 @@ python -m sim2real.route_follow.run_mission --label check --dry-run \
 # one flight
 python -m sim2real.route_follow.run_mission --label tuned_mission \
     --params eval/baselines/px4_tuned_v2.params --routes tunnel_bend --seeds 1
+# sixteen flights nobody has seen, for the policy (without --policy: tuned PX4 Mission)
+python -m sim2real.route_follow.run_mission --label random --routes random --jobs 1 \
+    --params eval/baselines/px4_tuned_v2.params --profile route_vio \
+    --policy training/policies/route_follow_v3.onnx --seeds $(seq 1 16)
 # the baseline batch (GPU server CPU lane; training/queues/route_gazebo.yaml)
 python -m sim2real.route_follow.run_mission --label tuned_mission --jobs auto \
     --params eval/baselines/px4_tuned_v2.params --profile route_vio --seeds 1 2 3 4 5 6 7 8

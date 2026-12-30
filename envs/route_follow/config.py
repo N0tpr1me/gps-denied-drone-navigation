@@ -13,9 +13,10 @@ from typing import Any
 
 from envs.ambient import AmbientConfig
 from envs.disturbance import DisturbanceConfig
-from envs.estimate import EstimateCorruptionConfig
+from envs.estimate import EstimateCorruptionConfig, GuardConfig
 from envs.estimate.ekf import FusionConfig
 from envs.estimate.floor import FloorConfig
+from envs.route_follow.surprise import SurpriseConfig
 from envs.sims import QuadParams, RatePidGains
 from envs.structure_hold.airframes import airframe_config
 from envs.structure_hold.config import Actuation
@@ -166,6 +167,9 @@ class RouteRanges:
     max_m: float = 8.0
     obs_max_m: float = 4.0
     trace_iters: int = 40  # sphere-tracing steps per beam (envs/route_follow/geometry.py)
+    # A rangefinder whose reading has not changed at all for this long hangs, and is not used until
+    # it moves again: a live one always has noise on it (docs/surprises.md). 0: not looked at.
+    hung_s: float = 0.0
 
     def __post_init__(self) -> None:
         _pairs(self)
@@ -177,8 +181,8 @@ class RouteRanges:
             raise ValueError("dust_short_frac must lie in (0, 1]")
         if self.rate_hz <= 0 or not 0 < self.min_m < self.max_m or self.obs_max_m <= 0:
             raise ValueError("need rate_hz > 0, 0 < min_m < max_m and obs_max_m > 0")
-        if self.trace_iters < 1:
-            raise ValueError("trace_iters must be >= 1")
+        if self.trace_iters < 1 or self.hung_s < 0:
+            raise ValueError("need trace_iters >= 1 and hung_s >= 0")
 
     @property
     def active(self) -> bool:
@@ -278,8 +282,9 @@ class CentreInput:
     enabled: bool = False
     tau_s: float = 0.4  # how fast an error both walls agree on is taken out
     max_step_m: float = 0.5  # and no faster than for an error this big
+    tau_up_s: float = 0.2  # the same for the height: floor and roof have no side passages
     min_cos: float = 0.85  # beams more than about 30 degrees off square to the passage: not used
-    start_max_m: float = 0.6  # how far off the estimate can already be at the first reading
+    start_max_m: float = 0.6  # how far off the estimate can be at the first reading or a new width
     same_m: float = 0.15  # readings this close are the same width
     narrow_m: float = 1.0  # a narrower passage is believed after this much flight,
     wide_m: float = 4.0  # a wider one after this: longer than a side passage's mouth
@@ -289,12 +294,24 @@ class CentreInput:
     ahead_frac: float = 0.6  # ending within this share of the half width from the line,
     ahead_slack_m: float = 0.2  # more than this off where the wall (or the ground) should be,
     ahead_max_m: float = 2.5  # and less than this
+    solid_m: float = 1.0  # once it has stood still for this much flight toward it,
+    solid_frac: float = 0.2  # to within this share of it
     open_after_s: float = 1.0  # no roof for this long: out of the tunnel,
     open_tau_s: float = 10.0  # and the correction is let go with this time constant
+    # The velocity is put right as well (centre.py):
+    rate_gain: float = 1.0  # while the camera is silent (1: critically damped),
+    live_gain: float = 1.0  # by this share of it while it is not (a camera that slides away),
+    live_s: float = 0.3  # forgotten with this time constant where the walls say nothing (a slow
+    # one carries the last leg's correction round the corner, where it is a speed along the route),
+    max_rate_mps: float = 1.0  # by no more than this
+    # While the camera is silent (centre.py "The camera is silent"):
+    mark_jump_m: float = 0.2  # a beam that moves this much between readings hits something else
+    imu_mps2: float = 0.3  # no accelerometer is further off than this: a beam that says so hangs
 
     def __post_init__(self) -> None:
         _pairs(self)
-        if min(self.tau_s, self.same_m, self.narrow_m, self.wide_m, self.open_tau_s) <= 0:
+        if min(self.tau_s, self.tau_up_s, self.same_m, self.narrow_m, self.wide_m,
+               self.open_tau_s) <= 0:
             raise ValueError("centre's times, distances and widths must be positive")
         if not 0.0 < self.min_cos < 1.0 or self.open_after_s < 0:
             raise ValueError("centre needs min_cos in (0, 1) and open_after_s >= 0")
@@ -303,6 +320,29 @@ class CentreInput:
     def from_dict(cls, d: dict[str, Any] | None) -> CentreInput:
         d = dict(d or {})
         _check_keys(cls, d, "centre")
+        return cls(**d)
+
+
+@dataclass(frozen=True)
+class WaitInput:
+    """The target waits while there is no position to follow it on: once the estimate has been
+    dead reckoning for ``after_s`` the route's clock slows to a stop within ``ramp_s``, and picks
+    up again when the camera is back. The drone hovers where it is instead of taking the next
+    corner blind; the flight takes that much longer, by up to ``max_s``. Off by default."""
+
+    enabled: bool = False
+    after_s: float = 0.5
+    ramp_s: float = 1.0
+    max_s: float = 15.0
+
+    def __post_init__(self) -> None:
+        if self.after_s < 0 or self.ramp_s <= 0 or self.max_s < 0:
+            raise ValueError("wait needs after_s and max_s >= 0 and ramp_s > 0")
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> WaitInput:
+        d = dict(d or {})
+        _check_keys(cls, d, "wait")
         return cls(**d)
 
 
@@ -330,6 +370,9 @@ class RouteFollowConfig:
     ranges: RouteRanges = field(default_factory=RouteRanges)
     push: PushInput = field(default_factory=PushInput)
     centre: CentreInput = field(default_factory=CentreInput)
+    # A position that leaps or freezes is not believed (envs/estimate/guard.py, off by default).
+    guard: GuardConfig = field(default_factory=GuardConfig)
+    wait: WaitInput = field(default_factory=WaitInput)
     reward: RouteRewardWeights = field(default_factory=RouteRewardWeights)
     quad: QuadParams = field(default_factory=QuadParams)
     rate_pid: RatePidGains = field(default_factory=RatePidGains)
@@ -345,8 +388,15 @@ class RouteFollowConfig:
     # default): in a tunnel the nearest surface is a wall, the floor or the roof, so the
     # ground, ceiling and wall terms act on whichever is nearest (env.py, _ambient_force).
     ambient: AmbientConfig = field(default_factory=AmbientConfig)
+    # Things that go wrong without warning, drawn per episode (surprise.py, off by default).
+    surprise: SurpriseConfig = field(default_factory=SurpriseConfig)
 
     def __post_init__(self) -> None:
+        if self.surprise.events[1] > 0 and not (self.fusion.enabled and self.fusion.baro):
+            raise ValueError("surprise events need an airframe that flies through EKF2 on the "
+                             "barometer (gz_x500_sitl)")
+        if self.guard.enabled and not self.fusion.enabled:
+            raise ValueError("the guard watches EKF2's estimate: it needs fusion.enabled")
         if self.floor.slope_deg[1] > 0:
             raise ValueError("Route Follow's floor climbs with route.climb_deg, "
                              "not floor.slope_deg")
@@ -388,6 +438,8 @@ class RouteFollowConfig:
             "ranges": RouteRanges.from_dict,
             "push": PushInput.from_dict,
             "centre": CentreInput.from_dict,
+            "guard": GuardConfig.from_dict,
+            "wait": WaitInput.from_dict,
             "reward": RouteRewardWeights.from_dict,
             "quad": QuadParams.from_dict,
             "rate_pid": RatePidGains.from_dict,
@@ -395,6 +447,7 @@ class RouteFollowConfig:
             "fusion": FusionConfig.from_dict,
             "floor": FloorConfig.from_dict,
             "ambient": AmbientConfig.from_dict,
+            "surprise": SurpriseConfig.from_dict,
         }
         for key, build in nested.items():
             if key in d:

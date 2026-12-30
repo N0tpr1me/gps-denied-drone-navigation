@@ -19,11 +19,14 @@ it scores the yardsticks, and a policy when ``params.policy`` names one (or seve
 when ``params.policies`` maps names to ``policy.onnx`` files), on each condition in
 ``params.sets`` (corridors, tunnels and the other worlds, with and without rangefinders).
 ``params.yardsticks`` false leaves the yardsticks out, for more policies on routes they have
-already been scored on (the seed fixes the routes).
+already been scored on (the seed fixes the routes), and a list names the ones to fly.
+``params.first_only`` scores each env's first flight only and writes every flight to
+``flights_<set>.json``, for sets where many crash and flight-by-flight comparisons.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import sys
 import traceback
@@ -45,8 +48,15 @@ HEADLINE_KEYS = ("cross_track_p95_m", "cross_track_worst_m", "track_p95_m",
 
 
 def score_controller(env: RouteFollowEnv, controller: Callable[[torch.Tensor], torch.Tensor],
-                     episodes: int = 1) -> dict[str, Any]:
+                     episodes: int = 1, first_only: bool = False,
+                     keep: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """``first_only``: each env's first flight only, so every controller is scored on exactly the
+    same routes and surprises (after a crash the env goes on with a new route, which another
+    controller does not meet). ``keep``: gets every scored flight's row."""
+    # A flight whose target waited (cfg.wait) takes that much longer.
     n, t_max = env.num_envs, env.max_episode_length
+    if env.cfg.wait.enabled:
+        t_max += math.ceil(env.cfg.wait.max_s / env.dt)
     total = int(episodes) * t_max
     xt = torch.zeros(n, t_max, dtype=env.dtype, device=env.device)
     tr = torch.zeros_like(xt)
@@ -55,7 +65,11 @@ def score_controller(env: RouteFollowEnv, controller: Callable[[torch.Tensor], t
     rows: list[dict[str, Any]] = []
     obs, _ = env.get_observations()
     env_ids = torch.arange(n, device=env.device)
+    met = [list(e) for e in env.surprises.events] if env.surprises is not None else None
+    flown = torch.zeros(n, dtype=torch.bool, device=env.device)
     for _ in range(total):
+        if first_only and bool(flown.all()):
+            break
         obs, _, dones, _ = env.step(controller(obs))
         idx = k.clamp(max=t_max - 1)
         xt[env_ids, idx] = env.step_cross_track
@@ -66,6 +80,8 @@ def score_controller(env: RouteFollowEnv, controller: Callable[[torch.Tensor], t
             if hasattr(controller, "reset_history"):
                 controller.reset_history(obs, dones)
             for i in dones.nonzero(as_tuple=False).squeeze(-1).tolist():
+                if first_only and bool(flown[i]):
+                    continue
                 m = int(k[i])
                 reason = TERM_REASONS[int(env.term_reason[i])]
                 arrived = float(env.step_to_end[i]) <= COMPLETE_TOL_M
@@ -79,9 +95,17 @@ def score_controller(env: RouteFollowEnv, controller: Callable[[torch.Tensor], t
                     "crashed": reason != "timeout",
                     "reason": reason,
                     "length_s": m * env.dt,
+                    "env": i,
+                    **({} if met is None else {"surprises": met[i]}),
                 })
+            if met is not None:
+                for i in dones.nonzero(as_tuple=False).squeeze(-1).tolist():
+                    met[i] = list(env.surprises.events[i])
+            flown |= dones
             clear[dones] = math.inf
             k[dones] = 0
+    if keep is not None:
+        keep += rows
     return headline(rows)
 
 
@@ -118,18 +142,23 @@ YARDSTICKS: dict[str, Callable[[RouteFollowEnv], Any]] = {
 def compare(cfg: RouteFollowConfig,
             policy: Callable[[RouteFollowEnv], Any] | dict[str, Callable] | None, *,
             num_envs: int, episodes: int, seed: int, device: str = "cpu",
-            sim: str = "torch", yardsticks: bool = True) -> dict[str, dict[str, Any]]:
+            sim: str = "torch", yardsticks: bool | list[str] = True, first_only: bool = False,
+            keep: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, dict[str, Any]]:
     """Headline per controller (``policy`` first when given, or each of a name -> maker
-    mapping of policies, then the yardsticks)."""
+    mapping of policies, then the yardsticks, or the named ones). ``first_only`` and ``keep``
+    (controller -> its rows): ``score_controller``."""
     if policy is None:
         policy = {}
     elif not isinstance(policy, dict):
         policy = {"policy": policy}
-    makers = policy | (YARDSTICKS if yardsticks else {})
+    if isinstance(yardsticks, bool):
+        yardsticks = list(YARDSTICKS) if yardsticks else []
+    makers = policy | {name: YARDSTICKS[name] for name in yardsticks}
     out = {}
     for name, make in makers.items():
         env = RouteFollowEnv(cfg, num_envs, seed=seed, device=device, sim=sim)
-        out[name] = score_controller(env, make(env), episodes)
+        rows = None if keep is None else keep.setdefault(name, [])
+        out[name] = score_controller(env, make(env), episodes, first_only, rows)
     return out
 
 
@@ -171,9 +200,14 @@ def run(cfg: dict[str, Any], device: str, writer: RunWriter) -> dict[str, Any]:
         if only and s["name"] not in only:
             continue
         env_cfg = RouteFollowConfig.from_dict(merge(p.get("env") or {}, s.get("env")))
+        first_only = bool(p.get("first_only", False))
+        rows: dict[str, list[dict[str, Any]]] | None = {} if first_only else None
         res = compare(env_cfg, policy, num_envs=int(p["num_envs"]),
                       episodes=int(p.get("episodes", 1)), seed=seed + i, device=device,
-                      sim=str(p.get("sim", "torch")), yardsticks=bool(p.get("yardsticks", True)))
+                      sim=str(p.get("sim", "torch")), yardsticks=p.get("yardsticks", True),
+                      first_only=first_only, keep=rows)
+        if rows is not None:
+            (Path(writer.run_dir) / f"flights_{s['name']}.json").write_text(json.dumps(rows))
         for ctl, h in res.items():
             writer.metric(i, set=s["name"], controller=ctl, **h)
             for key in HEADLINE_KEYS:

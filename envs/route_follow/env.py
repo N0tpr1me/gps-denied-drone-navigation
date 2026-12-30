@@ -55,6 +55,10 @@ can be a wall, the floor or the roof, so the cushion (floor), the pull upward (r
 pull sideways (wall) act on whichever is nearest, split by which way it faces; the downwash
 coming back grows as that surface comes closer. A barometer fused for height
 (``fusion.height_source: baro``) also reads the airspeed past its port.
+
+Surprises (``cfg.surprise``, ``surprise.py``, off by default, a generator of their own): events
+at moments nobody announces, in the estimate, the heading, the barometer, the air, the
+rangefinders and the thrust, and walls that stand beside where the plan has them.
 """
 
 from __future__ import annotations
@@ -69,6 +73,7 @@ import torch
 from envs.ambient import nearness, sag_gain, sample_ambient, surface_gain
 from envs.disturbance import DisturbanceParams, sample_params
 from envs.disturbance import torch_adapter as wind
+from envs.estimate import PositionGuard
 from envs.estimate.ekf import TorchFusion
 from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor
@@ -76,6 +81,7 @@ from envs.route_follow.centre import CentreFilter
 from envs.route_follow.config import RANGE_DIRS, RouteFollowConfig
 from envs.route_follow.geometry import RouteGeometry
 from envs.route_follow.routes import Routes, sample_routes
+from envs.route_follow.surprise import Events, Surprises, as_gusts, draw_shift
 from envs.sims import QuadState, RatePid, make_sim
 from envs.sims.torch_quad import (
     GRAVITY,
@@ -154,6 +160,7 @@ class RouteFollowEnv:
         z = lambda *shape: torch.zeros(*shape, dtype=dt, device=dev)  # noqa: E731
         self.episode_step = torch.zeros(n, dtype=torch.long, device=dev)
         self.episode_time = z(n)
+        self.route_time, self.pace = z(n), z(n) + 1.0  # the target's clock (cfg.wait)
         self.target_s, self.target_speed = z(n), z(n)
         self.target_pos, self.target_vel = z(n, 3), z(n, 3)
         self.frame = torch.eye(3, dtype=dt, device=dev).repeat(n, 1, 1)  # route frame (cols)
@@ -166,6 +173,8 @@ class RouteFollowEnv:
         # bias (body x, y) drawn per episode from a generator of its own.
         self.push, self.push_bias = z(n, 3), z(n, 2)
         self.push_gen = torch.Generator(device=dev).manual_seed(int(seed) * 7901 + 0x9A5)
+        self.guard = (PositionGuard(cfg.guard, n, cfg.dt, torch, dtype=dt, device=dev)
+                      if cfg.guard.enabled else None)
         self.centre = (CentreFilter(cfg.centre, n, dev, dt)
                        if cfg.centre.enabled and cfg.ranges.active else None)
         self.reward_buf = z(n)
@@ -181,6 +190,8 @@ class RouteFollowEnv:
         self.range_present = torch.zeros(n, NUM_RANGES, dtype=torch.bool, device=dev)
         self.range_meas = torch.full((n, NUM_RANGES), math.inf, dtype=dt, device=dev)
         self.range_sampled = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.range_raw = torch.full_like(self.range_meas, math.nan)  # as it came, and for how
+        self.range_same_s = torch.zeros_like(self.range_meas)  # long it has not changed
         self.range_dusty = torch.zeros(n, dtype=torch.bool, device=dev)
         self.global_step = 0
         self.term_reason = torch.zeros(n, dtype=torch.long, device=dev)
@@ -200,6 +211,10 @@ class RouteFollowEnv:
         self.amb_max_thrust = torch.full((n,), cfg.quad.max_thrust, dtype=dt, device=dev)
         self.ambient_force, self.unsteady_noise = z(n, 3), z(n, 3)
         self.baro_wind_ref, self.baro_wind_err = z(n), z(n)
+        # What goes wrong without warning (cfg.surprise).
+        self.surprises = (Surprises(cfg.surprise, n, seed, dev, dt) if cfg.surprise.active
+                          else None)
+        self.yaw_off = z(n)  # how far the heading PX4 believes is off, left positive, rad
         self.reset()
 
     # ------------------------------------------------------------ helpers
@@ -208,6 +223,18 @@ class RouteFollowEnv:
     def state(self) -> QuadState:
         """The true state (for scoring and tests), not what the policy sees."""
         return self.sim.state
+
+    @property
+    def seen_quat(self) -> torch.Tensor:
+        """The attitude PX4 believes: the true one, turned by a heading error (surprises)."""
+        q = self.sim.state.quat
+        return q if self.surprises is None else self._turned(q)
+
+    def _turned(self, q: torch.Tensor) -> torch.Tensor:
+        """Attitudes (N, 4) turned about the vertical by ``yaw_off``."""
+        c, s = torch.cos(0.5 * self.yaw_off), torch.sin(0.5 * self.yaw_off)
+        w, x, y, zz = q.unbind(-1)
+        return torch.stack([c * w - s * zz, c * x - s * y, c * y + s * x, c * zz + s * w], -1)
 
     def to_route(self, v: torch.Tensor) -> torch.Tensor:
         """World vectors (N, 3) into the route frame at the target."""
@@ -219,7 +246,8 @@ class RouteFollowEnv:
 
     def _update_target(self) -> None:
         geo, cfg = self.geo, self.cfg
-        self.target_s, self.target_speed, k, turned = geo.target_at(self.episode_time)
+        self.target_s, self.target_speed, k, turned = geo.target_at(self.route_time)
+        self.target_speed = self.target_speed * self.pace
         self.target_pos = geo.point_at(self.target_s)
         self.target_vel = self.target_speed[:, None] * geo.segment_x_at(self.target_s)
         self.frame, self.leg_end = geo.frame_at(self.target_s, k, turned,
@@ -239,6 +267,12 @@ class RouteFollowEnv:
         cfg, rng = self.cfg, self.rng
         t = lambda a: torch.as_tensor(a, dtype=self.dtype, device=self.device)  # noqa: E731
         routes = sample_routes(cfg.route, k, cfg.episode_length_s, rng)
+        events = None
+        if self.surprises is not None:
+            events = self.surprises.reset(env_ids, routes.duration)
+            routes.wall_shift = draw_shift(cfg.surprise, routes.narrowest - cfg.contact_radius_m,
+                                           self.surprises.rng)
+            self.yaw_off[env_ids] = 0.0
         self.geo.set(env_ids, routes)
         start = routes.waypoints[:, 0] + cfg.start_offset_std_m * rng.standard_normal((k, 3))
         yaw = cfg.start_yaw_std_rad * rng.standard_normal(k)  # the first segment is along +x
@@ -249,9 +283,11 @@ class RouteFollowEnv:
         self.estimator.reset(self.sim.state.pos, self.sim.state.vel, env_ids)
         if self.fusion is not None:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
+        if self.guard is not None:
+            self.guard.reset(env_ids)
         if self.floor is not None:
             self.floor.reset(env_ids, self.sim.state.pos[env_ids])
-        new = wind.to_torch(self._draw_wind(routes, k), self.device, self.dtype)
+        new = wind.to_torch(self._draw_wind(routes, k, events), self.device, self.dtype)
         if self.wind is None or k == self.num_envs:
             self.wind = new
         else:
@@ -260,6 +296,8 @@ class RouteFollowEnv:
         self.draft_sign[env_ids] = t(np.where(rng.random(k) < 0.5, -1.0, 1.0))
         self.episode_step[env_ids] = 0
         self.episode_time[env_ids] = 0.0
+        self.route_time[env_ids] = 0.0
+        self.pace[env_ids] = 1.0
         self.last_action[env_ids] = 0.0
         self.rate_sp[env_ids] = 0.0
         tau = rng.uniform(*cfg.rate_lag_s, size=k)
@@ -285,6 +323,7 @@ class RouteFollowEnv:
             self.centre.reset(env_ids)
         self.range_meas[env_ids] = math.inf
         self.range_sampled[env_ids] = False
+        self.range_raw[env_ids] = math.nan
         if cfg.ambient.active:
             self._draw_ambient(env_ids)
         self._update_target()
@@ -293,6 +332,7 @@ class RouteFollowEnv:
         """Put every drone on its target as it stands for ``episode_time``: level, headed
         along the route, moving at the target's speed, estimate and rangefinders restarted
         there. Used when the episode phase is randomised at the start of training."""
+        self.route_time[:] = self.episode_time
         self._update_target()
         ids = torch.arange(self.num_envs, device=self.device)
         yaw = torch.atan2(self.frame[:, 1, 0], self.frame[:, 0, 0])
@@ -314,8 +354,11 @@ class RouteFollowEnv:
         self.push[:] = 0.0
         if self.centre is not None:
             self.centre.reset(ids)
+        if self.guard is not None:
+            self.guard.reset(ids)
         self.range_meas[:] = math.inf
         self.range_sampled[:] = False
+        self.range_raw[:] = math.nan
         self._observe()
 
     # ------------------------------------------------------------ sensors and air
@@ -347,16 +390,23 @@ class RouteFollowEnv:
                             true.clamp(max=rc.max_m) * (lo + (hi - lo) * u[..., 2]), r)
             r = torch.where(dusty & (u[..., 0] < rc.dust_loss_prob),
                             torch.full_like(r, math.inf), r)
+        if self.surprises is not None:
+            r = self.surprises.beams(r, self.episode_time)
+        if rc.hung_s > 0:
+            self.range_same_s = torch.where(
+                r == self.range_raw, self.range_same_s + self.range_period_steps * self.dt, 0.0)
+            self.range_raw = r
+            r = torch.where(self.range_same_s >= rc.hung_s, math.inf, r)
         self.range_meas = r
         self.range_sampled[:] = True
         if self.centre is not None:
             pos, dt = self.estimate_pos, self.range_period_steps * self.dt
             passage = self.geo.passage_at(pos + self.centre.offset, self.target_s)
             axes = torch.eye(3, dtype=self.dtype, device=self.device).repeat(self.num_envs, 1)
-            body = quat_rotate(self.sim.state.quat.repeat_interleave(3, 0), axes).reshape(
+            body = quat_rotate(self.seen_quat.repeat_interleave(3, 0), axes).reshape(
                 -1, 3, 3).transpose(1, 2)  # columns: the drone's axes in the world
             self.centre.update(dt, self.target_speed * dt, pos, *passage, body, r,
-                               self.range_input()[1])
+                               self.range_input()[1], self.estimate_stale)
 
     def range_input(self) -> tuple[torch.Tensor, torch.Tensor]:
         """(readings clipped at ``obs_max_m``, usable) each (N, 5); readings 0 where not
@@ -368,10 +418,21 @@ class RouteFollowEnv:
                           torch.zeros_like(self.range_meas))
         return val, ok
 
-    def _draw_wind(self, routes: Routes, k: int) -> DisturbanceParams:
+    def _draw_wind(self, routes: Routes, k: int, events: Events | None = None
+                   ) -> DisturbanceParams:
         """One episode's air for ``k`` envs: the draft (``cfg.disturbance``), and for the routes
         that leave their tunnel ``cfg.open_air``, kept out of the rock by a wind zone that ends
-        at the exit (``sim2real/route_follow/world.py`` does the same in Gazebo)."""
+        at the exit (``sim2real/route_follow/world.py`` does the same in Gazebo). A surprise's
+        blasts and knocks are more gusts."""
+        air = self._draw_calm_wind(routes, k)
+        if events is None:
+            return air
+        extra = as_gusts(events, self.cfg.quad.mass, air.k_quad)
+        names = ("gust_start", "gust_duration", "gust_wind")
+        return replace(air, **{name: np.concatenate([getattr(air, name), a], 1)
+                               for name, a in zip(names, extra, strict=True)})
+
+    def _draw_calm_wind(self, routes: Routes, k: int) -> DisturbanceParams:
         draft = sample_params(self.cfg.disturbance, k, self.rng)
         if self.cfg.route.open_prob == 0:
             return draft
@@ -519,7 +580,8 @@ class RouteFollowEnv:
         body = torch.cat([body[:, :2] + self.push_bias + noise, torch.zeros_like(body[:, 2:])],
                          -1)
         a = 1.0 - math.exp(-self.dt / pc.tau_s)
-        self.push += a * (torch.nan_to_num(quat_rotate(state.quat, body)) - self.push)
+        seen = state.quat if self.surprises is None else self._turned(state.quat)
+        self.push += a * (torch.nan_to_num(quat_rotate(seen, body)) - self.push)
 
     # ------------------------------------------------------------ stepping
 
@@ -555,6 +617,9 @@ class RouteFollowEnv:
             u = (thrust * self.thrust_cmd_per_n).clamp(*cfg.actuation.thrust_cmd_range)
             thrust = cfg.quad.max_thrust * cfg.actuation.thrust_fraction(u)
         torque = self.rate_pid(self.rate_sp, self.sim.state.ang_vel)
+        if self.surprises is not None:
+            power = self.surprises.power(self.episode_time)
+            thrust, torque = thrust * power, torque * power[:, None]
         self.wind_force = self._draft_force(self.sim.state)
         force = self.wind_force
         if ambient:
@@ -568,6 +633,12 @@ class RouteFollowEnv:
             self._sense_push(state, force)
         self.episode_step += 1
         self.episode_time += cfg.dt
+        if cfg.wait.enabled:
+            blind = self.estimate_stale & (self.estimate_age > cfg.wait.after_s) & (
+                self.episode_time - self.route_time < cfg.wait.max_s)
+            step = cfg.dt / cfg.wait.ramp_s
+            self.pace = (self.pace + torch.where(blind, -step, step)).clamp(0.0, 1.0)
+        self.route_time += cfg.dt * self.pace
         self._update_target()
 
         finite = state.finite()
@@ -578,6 +649,11 @@ class RouteFollowEnv:
             safe_pos = safe_pos + quat_rotate(state.quat, r) - r
             safe_vel = safe_vel + quat_rotate(state.quat, torch.cross(state.ang_vel, r, dim=-1))
         est = self.estimator.step(safe_pos, safe_vel)
+        if self.surprises is not None:
+            pos, vel, stale, age = self.surprises.estimate(est.pos, est.vel, est.stale, est.age,
+                                                           self.episode_time, cfg.dt)
+            est = est._replace(pos=pos, vel=vel, stale=stale, age=age)
+            self.yaw_off = self.surprises.heading(self.episode_time)
         self.estimate_pos, self.estimate_vel = est.pos, est.vel
         if self.fusion is not None:
             accel = torch.where(finite[:, None], (state.vel - vel_before) / cfg.dt,
@@ -585,6 +661,12 @@ class RouteFollowEnv:
             extra = {}
             if cfg.ambient.baro_wind and cfg.fusion.baro:
                 extra["baro_offset"] = self._baro_wind(state)
+            if self.surprises is not None:
+                c, s = torch.cos(self.yaw_off), torch.sin(self.yaw_off)
+                accel = torch.stack([c * accel[:, 0] - s * accel[:, 1],
+                                     s * accel[:, 0] + c * accel[:, 1], accel[:, 2]], -1)
+                extra["baro_offset"] = (extra.get("baro_offset", 0.0)
+                                        + self.surprises.baro(self.episode_time))
             if cfg.fusion.range:
                 if self.floor is not None:
                     self.floor.step(cfg.dt)
@@ -593,6 +675,13 @@ class RouteFollowEnv:
                                                                     ~est.stale, true_pos=state.pos,
                                                                     **extra)
         self.estimate_stale, self.estimate_age = est.stale, est.age
+        if self.guard is not None:
+            # The accelerometer as it reads, with the error EKF2 would have taken out of its own.
+            acc = self.fusion.acc[-1] + self.fusion.imu_bias * (~est.stale)[:, None]
+            self.estimate_pos, self.estimate_vel, alone, since = self.guard.step(
+                self.estimate_pos, self.estimate_vel, est.pos, est.stale, acc * cfg.dt, cfg.dt)
+            self.estimate_stale = est.stale | alone
+            self.estimate_age = torch.maximum(est.age, since)
 
         # Termination and reward on the TRUE state.
         pos_now = torch.where(finite[:, None], state.pos, self.target_pos)
@@ -605,7 +694,9 @@ class RouteFollowEnv:
         lost = err.norm(dim=-1) > cfg.max_track_error_m
         nonfinite = ~finite
         crash = contact | tilt | lost | nonfinite
-        timeout = (self.episode_step >= self.max_episode_length) & ~crash
+        waited = self.episode_time - self.route_time
+        timeout = (self.episode_step - torch.round(waited / cfg.dt)
+                   >= self.max_episode_length) & ~crash
         self.done_buf = crash | timeout
         self.time_out_buf = timeout
         reason = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
@@ -668,7 +759,8 @@ class RouteFollowEnv:
         pos = self.estimate_pos if self.centre is None else self.estimate_pos + self.centre.offset
         o[:, OBS["pos_err"]] = self.to_route(pos - self.target_pos).clamp(
             -cfg.obs_pos_clip_m, cfg.obs_pos_clip_m)
-        o[:, OBS["vel"]] = self.to_route(self.estimate_vel)
+        vel = self.estimate_vel if self.centre is None else self.estimate_vel + self.centre.rate
+        o[:, OBS["vel"]] = self.to_route(vel)
         o[:, OBS["target_speed"]] = self.target_speed[:, None]
         ahead = self.target_s[:, None] + torch.tensor(cfg.preview_m, dtype=self.dtype,
                                                       device=self.device)
@@ -678,7 +770,7 @@ class RouteFollowEnv:
         down = torch.tensor([0.0, 0.0, -1.0], dtype=self.dtype, device=self.device)
         fwd = torch.tensor([1.0, 0.0, 0.0], dtype=self.dtype, device=self.device)
         o[:, OBS["gravity_body"]] = quat_rotate_inverse(state.quat, down.expand(n, 3))
-        o[:, OBS["heading"]] = self.to_route(quat_rotate(state.quat, fwd.expand(n, 3)))[:, :2]
+        o[:, OBS["heading"]] = self.to_route(quat_rotate(self.seen_quat, fwd.expand(n, 3)))[:, :2]
         rates = self.rate_pid.gyro if self.rate_pid.gyro_alpha < 1.0 else state.ang_vel
         o[:, OBS["ang_vel"]] = rates / cfg.max_rate_rad_s
         o[:, OBS["last_action"]] = self.last_action

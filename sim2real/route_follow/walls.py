@@ -77,7 +77,9 @@ class RouteWalls:
         bdir = np.asarray(routes.branch_dir[i][on], dtype=float).reshape(-1, 3)
         bx = _unit(bdir) if len(bdir) else bdir
         by = left_of(bx) if len(bx) else bx
-        self.piece_start = np.concatenate([wp[:-1], routes.branch_start[i][on]]).reshape(-1, 3)
+        shift = np.asarray(routes.wall_shift[i], dtype=float)
+        self.piece_start = shift + np.concatenate([wp[:-1], routes.branch_start[i][on]]
+                                                  ).reshape(-1, 3)
         self.piece_x = np.concatenate([self.seg_x, bx]).reshape(-1, 3)
         self.piece_y = np.concatenate([self.seg_y, by]).reshape(-1, 3)
         self.piece_z = np.cross(self.piece_x, self.piece_y)
@@ -99,7 +101,7 @@ class RouteWalls:
                          np.ones(self.num_branches, bool)]
             for name in ("start", "x", "y", "z", "len", "scale"):
                 setattr(self, f"piece_{name}", getattr(self, f"piece_{name}")[keep])
-            self.exit, self.exit_x = wp[k], self.seg_x[k - 1]
+            self.exit, self.exit_x = wp[k] + shift, self.seg_x[k - 1]
 
     @property
     def length(self) -> float:
@@ -184,11 +186,11 @@ class RouteWalls:
         return self.cum[:-1][k] + np.take_along_axis(along, k[..., None], -1)[..., 0]
 
     def passage_at(self, pos: np.ndarray, s: float, window: float = 3.0
-                   ) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
         """For one ``pos`` (3,) with the target at arc length ``s``: the centreline point
-        nearest it, the segment's frame (3, 3), how wide half the passage can be with straight
-        walls there, the way left to the segment's end and the heading change at that end
-        (``RouteGeometry.passage_at``, which explains each)."""
+        nearest it, the segment's frame (3, 3), how wide and how high half the passage can be
+        with straight walls there (2,), the way left to the segment's end and the heading change
+        at that end (``RouteGeometry.passage_at``, which explains each)."""
         cum, length = self.cum, self.seg_len
         lo = np.minimum(np.maximum(s - window - cum[:-1], 0.0), length)
         hi = np.minimum(np.maximum(s + window - cum[:-1], 0.0), length)
@@ -199,15 +201,18 @@ class RouteWalls:
         k = int(np.where((cum[1:] < s - window) | (cum[:-1] > s + window), math.inf, off).argmin())
         x, a, n = self.seg_x[k], float(along[k]), float(length[k])
 
-        def tan_half(j: int) -> float:
+        def tan_half(j: int) -> np.ndarray:  # of the heading's change at a joint, the climb's
             if not 0 <= j < len(length) - 1:
-                return 0.0
-            cos = float(np.clip(self.seg_x[j + 1] @ self.seg_x[j], -1.0, 1.0))
-            return 0.0 if cos < -0.98 else math.sqrt((1.0 - cos) / max(1.0 + cos, 1e-6))
+                return np.zeros(2)
+            (h0, c0), (h1, c1) = ((math.atan2(u[1], u[0]), math.atan2(u[2], math.hypot(*u[:2])))
+                                  for u in (self.seg_x[j], self.seg_x[j + 1]))
+            cos = math.cos(h1 - h0)
+            return np.array([0.0 if cos < -0.98 else math.sqrt((1.0 - cos) / (1.0 + cos)),
+                             math.tan(0.5 * abs(c1 - c0))])
 
         before, after = tan_half(k - 1), tan_half(k)
-        half = min(a / before if before > 1e-6 else math.inf,
-                   (n - a) / after if after > 1e-6 else math.inf)
+        room = np.stack([a / np.maximum(before, 1e-6), (n - a) / np.maximum(after, 1e-6)])
+        half = np.where(np.stack([before, after]) > 1e-6, room, math.inf).min(0)
         turn = math.pi
         if k < len(length) - 1:
             x1 = self.seg_x[k + 1]

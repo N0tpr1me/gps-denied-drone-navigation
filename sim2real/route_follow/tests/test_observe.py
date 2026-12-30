@@ -69,17 +69,24 @@ def test_observation_matches_the_training_env(over: dict) -> None:
     assert checked == 60 and (swung > 0) == bool(over)
 
 
-@pytest.mark.parametrize("route", [
-    {"branches": 2, "turn_deg": [-90.0, 90.0]}, {"tunnel_prob": 1.0, "sharp_turn_prob": 1.0},
-    {"tunnel_prob": 0.0, "open_prob": 1.0}], ids=["branches", "sharp turns", "exits"])
-def test_centre_filter_matches_the_training_env(route: dict) -> None:
+SILENCE = {"surprise": {"events": 2, "kinds": ["silence"]}, "fusion": {"imu_bias_mps2": 0.1},
+           "wait": {"enabled": True}, "push": {"enabled": True}, "guard": {"enabled": True}}
+
+
+@pytest.mark.parametrize("route, more", [
+    ({"branches": 2, "turn_deg": [-90.0, 90.0]}, {}),
+    ({"tunnel_prob": 1.0, "sharp_turn_prob": 1.0}, {}),
+    ({"tunnel_prob": 0.0, "open_prob": 1.0}, {}), ({}, SILENCE)],
+    ids=["branches", "sharp turns", "exits", "silent camera"])
+def test_centre_filter_matches_the_training_env(route: dict, more: dict) -> None:
     n = 12
     cfg = RouteFollowConfig.from_dict({
         "airframe": "gz_x500_sitl", "episode_length_s": 20.0, "route": route,
         "ranges": {"present_prob": 1.0, "outlier_prob": 0.02}, "centre": {"enabled": True},
-        "estimate": {"bias_walk_std_m_per_sqrt_s": 0.15, "bias_max_m": 3.0}})
+        "estimate": {"bias_walk_std_m_per_sqrt_s": 0.15, "bias_max_m": 3.0}, **more})
     env = RouteFollowEnv(cfg, n, seed=11)
     controller = RoutePd(env)
+    clocks = [observe.Clock(asdict(cfg.wait)) for _ in range(n)]
     mine = [observe.CentreFilter(asdict(cfg.centre)) for _ in range(n)]
     walls = [walls_of(env, i) for i in range(n)]
     alive = np.ones(n, dtype=bool)
@@ -96,18 +103,27 @@ def test_centre_filter_matches_the_training_env(route: dict) -> None:
             passage = walls[i].passage_at(pos[i] + f.offset, float(env.target_s[i]))
             before = f.offset.copy()
             f.update(dt, float(env.target_speed[i]) * dt, pos[i], *passage,
-                     quat_to_matrix(env.state.quat[i].numpy()), env.range_meas[i].numpy(), ok[i])
+                     quat_to_matrix(env.state.quat[i].numpy()), env.range_meas[i].numpy(), ok[i],
+                     bool(env.estimate_stale[i]))
             moved_along += abs((f.offset - before) @ passage[1][:, 0]) > 1e-6
             most = max(most, np.abs(f.offset).max())
         theirs(*args)
         apart.extend(max(np.abs(mine[i].offset - env.centre.offset[i].numpy()).max(),
+                         np.abs(mine[i].rate - env.centre.rate[i].numpy()).max(),
                          np.abs(mine[i].width - env.centre.width[i].numpy()).max())
                      for i in np.flatnonzero(alive))
 
     env.centre.update = both
     obs, _ = env.get_observations()
     for _ in range(env.max_episode_length - 1):
-        obs, *_ = env.step(controller(obs))
+        blind = env.estimate_stale.numpy().copy(), env.estimate_age.numpy().copy()
+        obs, _, done, _ = env.step(controller(obs))
+        alive[done.numpy()] = False
+        for i in np.flatnonzero(alive):
+            t = clocks[i].step(float(env.episode_time[i]), bool(blind[0][i]), float(blind[1][i]))
+            assert abs(t - float(env.route_time[i])) < 2 * env.dt
+    waited = [c.now - c.t for c in clocks]
+    assert (max(waited) > 1.0) == bool(more)
     assert alive.sum() >= n // 2 and moved_along > 0
     # float32 there and float64 here fall on either side of a threshold now and then, which is
     # one reading's worth of correction until the next readings close it.

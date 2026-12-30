@@ -1,0 +1,11 @@
+# Two or three field failures nobody scripted, anywhere in the hold (docs/surprises.md "On the
+# wall"): kind, moment, size and direction come from the flight's seed (random_faults.py).
+# Under them vio_default's delay, noise and bias walk, its own jumps and dropouts off.
+# This copy is for the hold runner (keyed to the engage); the _at_hover twin differs only in its anchor.
+name: field_random_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+random_faults: {count: [2, 3], window_s: [5.0, 45.0]}

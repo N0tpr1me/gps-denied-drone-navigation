@@ -77,7 +77,7 @@ def acceleration_to_action(env: RouteFollowEnv, obs: torch.Tensor, acc: torch.Te
     f_world = acc * mass
     f_world[:, 2] += mass * GRAVITY
     f_norm = f_world.norm(dim=-1, keepdim=True).clamp(min=1e-6)
-    z_des_body = quat_rotate_inverse(env.state.quat, f_world / f_norm)
+    z_des_body = quat_rotate_inverse(env.seen_quat, f_world / f_norm)
     z_body = torch.zeros(n, 3, dtype=obs.dtype, device=obs.device)
     z_body[:, 2] = 1.0
     rates = tilt * torch.cross(z_body, z_des_body, dim=-1)

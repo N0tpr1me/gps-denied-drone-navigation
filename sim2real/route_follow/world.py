@@ -64,6 +64,7 @@ from envs.disturbance import DisturbanceConfig, DisturbanceParams, sample_params
 from envs.disturbance.core import WindZone
 from envs.route_follow.config import tunnel_air
 from envs.route_follow.routes import Routes, corner_speeds, plan_speeds
+from envs.route_follow.surprise import Events
 from sim2real.route_follow.walls import RouteWalls, left_of
 
 HERE = Path(__file__).resolve().parent
@@ -77,6 +78,7 @@ PORTAL_EDGE_M = 1.0  # over how much of the exit the outside wind comes in
 FAR_M = 1.0e4
 FLOOR_TOL_M = 0.05
 PANEL_M = 0.05  # drawn wall thickness
+MITRE_MAX = 4.0
 TUNNEL_SIDES = 16
 
 
@@ -91,6 +93,7 @@ class RouteWorld:
     draft_heading_deg: float  # the direction the mean wind blows toward, 0 = +x
     open_from: int | None = None  # the waypoint where the tunnel ends
     wind_inside: float = 0.1  # the share of the wind inside the tunnel, with open_from
+    events: Events | None = None  # what goes wrong on the way (surprise.py)
 
     @property
     def walls(self) -> RouteWalls:
@@ -353,7 +356,8 @@ def wall_panels(rw: RouteWorld) -> list[str]:
         hw, hh = w.half_width * scale, w.half_height * scale
         # Mitre: at a left turn the left (inner) wall stops short and the right runs on.
         t0, t1 = turn[k], 0.0 if last else turn[k + 1]
-        m0, m1 = hw * math.tan(0.5 * t0), hw * math.tan(0.5 * t1)
+        # (a joint that nearly doubles back would run it on for ever)
+        m0, m1 = (hw * min(max(math.tan(0.5 * t), -MITRE_MAX), MITRE_MAX) for t in (t0, t1))
         ends = {1: (m0, m1), -1: (-m0, -m1)}
         if k == 0:
             ends = {s: (-hw, e[1]) for s, e in ends.items()}
@@ -372,8 +376,8 @@ def wall_panels(rw: RouteWorld) -> list[str]:
                      + wall_zc * z)
                 out.append(_panel(len(out), c, frame, (stop - start, PANEL_M, wall_h),
                                   "0.55 0.55 0.5"))
-        e0 = hw if k == 0 else hw * abs(math.tan(0.5 * t0))
-        e1 = hw if last else hw * abs(math.tan(0.5 * t1))
+        e0 = hw if k == 0 else abs(m0)
+        e1 = hw if last else abs(m1)
         span = length + e0 + e1
         c = wp[k] + (0.5 * (length + e1 - e0)) * x
         out.append(_panel(len(out), c - (hh + 0.5 * PANEL_M) * z, frame,
@@ -403,7 +407,9 @@ def world_sdf(rw: RouteWorld, template: Path = TEMPLATE) -> str:
     with its structure replaced by the route's drawn walls (module docstring)."""
     text = template.read_text()
     text = text.replace('<world name="wall_slab">', f'<world name="{rw.world_name}">')
+    sx, sy, sz = rw.routes.wall_shift[0]
     model = ('    <model name="route">\n      <static>true</static>\n'
+             f'      <pose>{sx:.4f} {sy:.4f} {sz:.4f} 0 0 0</pose>\n'
              '      <link name="walls">\n' + "".join(wall_panels(rw)) +
              "        <enable_wind>false</enable_wind>\n      </link>\n    </model>\n")
     new, n = re.subn(r'    <!-- The structure:.*?</model>\n', model, text, flags=re.S)

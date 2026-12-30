@@ -20,6 +20,8 @@ the last waypoint for ``end_hold_s``, land.
 - **The estimate is EKF2's**, on the same corrupted VIO the Mission flight has. The VIO's own
   messages reach this link too; when they stop for ``STALE_AFTER_S`` the policy is told so, as the
   module tells its own.
+- **A position that leaps or freezes** is not believed (``envs/estimate/guard.py``), if the policy's
+  settings switch the guard on: the camera's own messages and the accelerometer tell.
 - **The rangefinders** are computed here, on Gazebo's true pose against the route's exact walls
   with the mock's noise (``observe.Beams``): the walls are drawn, not solid, so Gazebo has nothing
   for a sensor to hit. ``--no-ranges`` flies on the estimate alone.
@@ -51,6 +53,7 @@ from gz.transport13 import Node  # noqa: E402
 from pymavlink.dialects.v20 import common as mavlink  # noqa: E402
 from sitl_test import MAVLINK_URL, RtfSampler, Vehicle, mode_name  # noqa: E402
 
+from envs.estimate import GuardConfig, PositionGuard  # noqa: E402
 from envs.frames import (  # noqa: E402
     flu_to_frd,
     frd_to_flu,
@@ -62,6 +65,7 @@ from sim2real.route_follow import observe  # noqa: E402
 
 MAIN_OFFBOARD = 6  # px4_custom_mode.h
 STALE_AFTER_S = 0.1  # the module's SH_FIX_GAP
+GRAVITY = np.array([0.0, 0.0, 9.80665])
 PRESTREAM_S = 1.0  # PX4 takes Offboard only once setpoints already arrive
 OFFBOARD_WAIT_S = 5.0
 # How often PX4 sends what the policy reads (Hz), faster than the policy asks.
@@ -97,6 +101,9 @@ class RouteVehicle(Vehicle):
         self.ang_vel = np.zeros(3)
         self.thrust_cmd: list[float] = []  # PX4's own thrust setpoint
         self.last_vio = math.nan
+        self.vio = np.zeros(3)  # the position it sent, as it came
+        self.last_pos = math.nan  # when EKF2 last gave a position
+        self.speed_gain = np.zeros(3)  # by the accelerometer since it was last taken, world
         self.acc = np.full(3, math.nan)  # body FLU, m/s^2, less EKF2's bias
         self.push: observe.PushFilter | None = None
         self.imu_s = math.nan
@@ -107,18 +114,22 @@ class RouteVehicle(Vehicle):
         if kind == "LOCAL_POSITION_NED":
             self.pos = ned_to_enu(np.array([msg.x, msg.y, msg.z - self.down0]))
             self.vel = ned_to_enu(np.array([msg.vx, msg.vy, msg.vz]))
+            self.last_pos = time.monotonic()
         elif kind == "ATTITUDE_QUATERNION":
             self.quat = ned_frd_quat_to_enu_flu(np.array([msg.q1, msg.q2, msg.q3, msg.q4]))
             self.ang_vel = frd_to_flu(np.array([msg.rollspeed, msg.pitchspeed, msg.yawspeed]))
         elif kind == "HIGHRES_IMU":
             self.acc = frd_to_flu(np.array([msg.xacc, msg.yacc, msg.zacc]))
             dt, self.imu_s = msg.time_usec * 1e-6 - self.imu_s, msg.time_usec * 1e-6
-            if self.push is not None and 0 < dt < 0.5:
-                self.push.update(self.acc, self.quat, dt)
+            if 0 < dt < 0.5:
+                self.speed_gain += (quat_to_matrix(self.quat) @ self.acc - GRAVITY) * dt
+                if self.push is not None:
+                    self.push.update(self.acc, self.quat, dt)
         elif kind == "ATTITUDE_TARGET":
             self.thrust_cmd.append(float(msg.thrust))
         elif kind == "ODOMETRY" and msg.estimator_type == mavlink.MAV_ESTIMATOR_TYPE_VIO:
             self.last_vio = time.monotonic()  # the bridge's, forwarded by PX4
+            self.vio = np.array([msg.x, msg.y, msg.z])
 
     def fix_gap(self) -> float:
         """Seconds since the VIO last sent a position."""
@@ -173,6 +184,12 @@ class Truth:
             return self.pose
 
 
+TRACE = ("boot_s", "route_s", "pace", "stale", "gap_s", "ekf_x", "ekf_y", "ekf_z", "ekf_vx",
+         "ekf_vy", "ekf_vz", "x", "y", "z", "vx", "vy", "vz", "qw", "qx", "qy", "qz", "off_x",
+         "off_y", "off_z", "rate_x", "rate_y", "rate_z", "front", "left", "right", "down", "up",
+         "cmd_wx", "cmd_wy", "cmd_wz", "cmd_thrust")
+
+
 class Flyer:
     """One tick after another: observation, network, command."""
 
@@ -185,10 +202,16 @@ class Flyer:
         push = self.env.get("push") or {}  # a policy older than the input has no such entry
         if push.get("enabled"):
             v.push = observe.PushFilter(push["tau_s"])
-        self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges)
+        self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges,
+                                   events=self.meta.get("events"))
         centre = self.env.get("centre") or {}
         self.centre = (observe.CentreFilter(centre) if centre.get("enabled") and ranges
                        else None)
+        guard = self.env.get("guard") or {}
+        self.guard = (PositionGuard(GuardConfig.from_dict(guard), 1, self.env["dt"], np)
+                      if guard.get("enabled") else None)
+        self.alone_ticks = 0
+        self.clock = observe.Clock(self.env.get("wait"))  # the target's
         self.range_period = 1.0 / self.env["ranges"]["rate_hz"]
         self.last_range = -math.inf
         self.ranges = (np.zeros(observe.NUM_RANGES), np.zeros(observe.NUM_RANGES, dtype=bool))
@@ -197,35 +220,57 @@ class Flyer:
         self.ticks: list[float] = []
         self.worst_error = 0.0
         self.stale_ticks = 0
+        self.trace: list[np.ndarray] = []  # what it flew on, tick by tick (TRACE)
 
     def tick(self, t: float) -> float:
-        """One command ``t`` seconds into the route; returns the distance from the target (m)
-        as the policy sees it."""
+        """One command ``t`` seconds after the route started; returns the distance from the
+        target (m) as the policy sees it."""
         now = time.monotonic()
+        dt = min(now - self.ticks[-1], 0.1) if self.ticks else self.env["dt"]
         self.ticks.append(now)
-        if now - self.last_range >= self.range_period - 1e-3:
-            since = min(now - self.last_range, 3 * self.range_period)
-            self.last_range = now
-            self.ranges = self.beams.sample(*self.truth.get())
-            if self.centre is not None:
-                s, speed = self.walls.target(t)
-                self.centre.update(
-                    since, float(speed) * since, self.v.pos,
-                    *self.walls.passage_at(self.v.pos + self.centre.offset, float(s)),
-                    quat_to_matrix(self.v.quat), *self.ranges)
-        pos = self.v.pos if self.centre is None else self.v.pos + self.centre.offset
         gap = self.v.fix_gap()
         stale = gap > STALE_AFTER_S
         self.stale_ticks += stale
-        obs = observe.observation(self.walls, self.env, t, pos, self.v.vel, self.v.quat,
+        pos, vel = self.v.pos, self.v.vel
+        if self.guard is not None:
+            p, u, alone, since = self.guard.step(
+                pos[None], vel[None], self.v.vio[None], np.array([stale]),
+                self.v.speed_gain[None], dt, np.array([now - self.v.last_pos > STALE_AFTER_S]))
+            self.v.speed_gain = np.zeros(3)
+            pos, vel = p[0], u[0]
+            if alone[0]:
+                stale, gap = True, max(gap, float(since[0]))
+                self.alone_ticks += 1
+        on_route = self.clock.step(t, bool(stale), gap)
+        pace = self.clock.pace
+        if now - self.last_range >= self.range_period - 1e-3:
+            since = min(now - self.last_range, 3 * self.range_period)
+            self.last_range = now
+            self.ranges = self.beams.sample(*self.truth.get(), t)
+            if self.centre is not None:
+                s, speed = self.walls.target(on_route)
+                self.centre.update(
+                    since, float(speed) * pace * since, pos,
+                    *self.walls.passage_at(pos + self.centre.offset, float(s)),
+                    quat_to_matrix(self.v.quat), *self.ranges, bool(stale))
+        if self.centre is not None:
+            pos, vel = pos + self.centre.offset, vel + self.centre.rate
+        obs = observe.observation(self.walls, self.env, on_route, pos, vel, self.v.quat,
                                   self.v.ang_vel, self.action, stale, gap, *self.ranges,
-                                  push=None if self.v.push is None else self.v.push.world)
+                                  push=None if self.v.push is None else self.v.push.world,
+                                  pace=pace)
         self.action = self.policy(obs)
         self.v.send_rates(self.action[:3] * self.env["max_rate_rad_s"],
                           observe.thrust_command(float(self.action[3]), self.meta,
                                                  self.hover_cmd))
-        error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(t))))
+        error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(on_route))))
         self.worst_error = max(self.worst_error, error)
+        none = np.zeros(3)
+        self.trace.append(np.concatenate([
+            [self.v.boot_at(now), on_route, pace, stale, gap], self.v.pos, self.v.vel, pos, vel,
+            self.v.quat, *((none, none) if self.centre is None
+                           else (self.centre.offset, self.centre.rate)),
+            np.where(self.ranges[1], self.ranges[0], math.nan), self.action]))
         return error
 
 
@@ -296,7 +341,7 @@ def fly(args: argparse.Namespace) -> dict:
     first_tick = len(flyer.ticks)
     while stopped is None:
         t = v.boot_at(time.monotonic()) - boot0  # on PX4's clock: Gazebo's, not ours
-        if t >= end:
+        if flyer.clock.t >= end:
             break
         error = flyer.tick(max(t, 0.0))
         if error > flyer.env["max_track_error_m"]:
@@ -311,7 +356,10 @@ def fly(args: argparse.Namespace) -> dict:
     result["link"] = {"ticks": len(gaps) + 1, "rate_hz": round(float(1 / np.mean(gaps)), 1),
                       "worst_gap_ms": round(float(gaps.max() * 1e3), 1),
                       "late_ticks": int(np.sum(gaps > 2 * dt)),
-                      "stale_ticks": flyer.stale_ticks}
+                      "stale_ticks": flyer.stale_ticks, "alone_ticks": flyer.alone_ticks}
+    np.savez_compressed(args.out.with_name("policy_trace.npz"), names=np.array(TRACE),
+                        trace=np.array(flyer.trace, dtype=np.float32))
+    result["waited_s"] = round(flyer.clock.now - flyer.clock.t, 2)
     result["worst_error_on_estimate_m"] = round(flyer.worst_error, 3)
     v.command(mavlink.MAV_CMD_NAV_LAND, 0, 0, 0, nan, nan, nan, nan)
     result["land_s"] = round(v.wait_for(lambda: v.tel.landed, 120, "touchdown"), 1)

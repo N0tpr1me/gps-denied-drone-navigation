@@ -39,3 +39,14 @@ def test_profiles_carry_the_doors():
     assert load_profile("vio_at_engage").doors is None
     with pytest.raises(ValueError):
         Doors.from_dict({"every": 3})
+
+
+def test_named_doors_go_where_they_are_told():
+    d = Doors.from_dict({"tau_s": 0.2, "steps": [[3.0, 0.6], [8.0, -0.6]]})
+    assert Doors.from_dict(d.to_dict()) == d
+    steps = d.building(1)
+    assert steps.height_error_m(2.9) == 0.0
+    assert steps.height_error_m(7.0) == pytest.approx(0.6, abs=1e-3)
+    assert steps.height_error_m(12.0) == pytest.approx(0.0, abs=1e-3)
+    with pytest.raises(ValueError):
+        Doors(steps=((-1.0, 0.5),))

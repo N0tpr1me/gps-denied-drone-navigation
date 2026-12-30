@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import yaml
 
 from sim2real.estimate_bridge.bridge import TraceWriter
 from sim2real.estimate_bridge.config import EstimateProfile, load_profile
@@ -268,3 +269,33 @@ def test_pass_profiles_fault_while_the_hold_point_moves(name):
     sp = load_scenario("wall1m_pass_wind_4ms").surface_pass
     moves_until = sp.start_s + sp.length_m / sp.speed_mps + sp.speed_mps / 0.5
     assert all(sp.start_s <= f.at_s < moves_until for f in p.field_faults)
+
+
+def test_random_faults_come_from_the_seed_and_are_written_down(tmp_path):
+    """Both runners' profiles draw the same ones, and the run's own copy names each of them."""
+    p, other = load_profile("field_random_at_engage"), load_profile("field_random_at_hover")
+    assert (p.fault_anchor, other.fault_anchor) == ("engage", "altitude")
+    kinds = set()
+    for seed in range(1, 60):
+        faults = p.with_seed(seed).field_faults
+        assert faults == other.with_seed(seed).field_faults
+        assert 2 <= len(faults) <= 3 and all(5.0 <= f.at_s <= 45.0 for f in faults)
+        kinds |= {f.kind for f in faults}
+    assert kinds == {"drift", "silence", "freeze", "reset_origin", "restart", "runaway",
+                     "degrade"}  # a jump is a drift
+    assert p.with_seed(1).field_faults != p.with_seed(2).field_faults
+    path = tmp_path / "flown.yaml"
+    path.write_text(yaml.safe_dump(p.with_seed(7).to_dict()))
+    again = load_profile(path)
+    assert again == p.with_seed(7) and again.random_faults is None
+    with pytest.raises(ValueError, match="--seed"):
+        p.to_dict()
+    with pytest.raises(ValueError, match="--seed"):
+        p.bridge()
+
+
+@pytest.mark.parametrize("bad", [{"count": [3, 2]}, {"window_s": [9.0, 1.0]},
+                                 {"kinds": ["rain"]}, {"size": 2}])
+def test_random_faults_refuse_nonsense(bad):
+    with pytest.raises(ValueError, match="random_faults"):
+        EstimateProfile.from_dict({"name": "t", "random_faults": bad})

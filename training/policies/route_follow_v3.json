@@ -173,7 +173,8 @@
       "min_m": 0.1,
       "max_m": 8.0,
       "obs_max_m": 4.0,
-      "trace_iters": 40
+      "trace_iters": 40,
+      "hung_s": 0.3
     },
     "push": {
       "enabled": true,
@@ -200,6 +201,12 @@
       "ahead_max_m": 2.5,
       "open_after_s": 1.0,
       "open_tau_s": 10.0
+    },
+    "guard": {
+      "enabled": true
+    },
+    "wait": {
+      "enabled": true
     },
     "reward": {
       "alive": 2.0,
