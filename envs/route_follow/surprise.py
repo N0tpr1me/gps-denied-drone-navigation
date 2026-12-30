@@ -233,6 +233,8 @@ class Surprises:
 
         far = self.size * self._on("jump", t) + self.size * self._begun("slide", t)
         pos = pos + (far[..., None] * self.direction).sum(1)
+        fast = self.size * self._on("slide", t)  # it sees itself move, too
+        vel = vel + (fast[..., None] * self.direction).sum(1)
         frozen = self._on("freeze", t).any(-1)
         self.held_pos = torch.where((frozen & ~self.held)[:, None], pos, self.held_pos)
         self.held = frozen

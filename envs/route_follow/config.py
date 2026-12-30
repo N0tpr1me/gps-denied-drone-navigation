@@ -13,7 +13,7 @@ from typing import Any
 
 from envs.ambient import AmbientConfig
 from envs.disturbance import DisturbanceConfig
-from envs.estimate import EstimateCorruptionConfig
+from envs.estimate import EstimateCorruptionConfig, GuardConfig
 from envs.estimate.ekf import FusionConfig
 from envs.estimate.floor import FloorConfig
 from envs.route_follow.surprise import SurpriseConfig
@@ -331,6 +331,8 @@ class RouteFollowConfig:
     ranges: RouteRanges = field(default_factory=RouteRanges)
     push: PushInput = field(default_factory=PushInput)
     centre: CentreInput = field(default_factory=CentreInput)
+    # A position that leaps or freezes is not believed (envs/estimate/guard.py, off by default).
+    guard: GuardConfig = field(default_factory=GuardConfig)
     reward: RouteRewardWeights = field(default_factory=RouteRewardWeights)
     quad: QuadParams = field(default_factory=QuadParams)
     rate_pid: RatePidGains = field(default_factory=RatePidGains)
@@ -353,6 +355,8 @@ class RouteFollowConfig:
         if self.surprise.events[1] > 0 and not (self.fusion.enabled and self.fusion.baro):
             raise ValueError("surprise events need an airframe that flies through EKF2 on the "
                              "barometer (gz_x500_sitl)")
+        if self.guard.enabled and not self.fusion.enabled:
+            raise ValueError("the guard watches EKF2's estimate: it needs fusion.enabled")
         if self.floor.slope_deg[1] > 0:
             raise ValueError("Route Follow's floor climbs with route.climb_deg, "
                              "not floor.slope_deg")
@@ -394,6 +398,7 @@ class RouteFollowConfig:
             "ranges": RouteRanges.from_dict,
             "push": PushInput.from_dict,
             "centre": CentreInput.from_dict,
+            "guard": GuardConfig.from_dict,
             "reward": RouteRewardWeights.from_dict,
             "quad": QuadParams.from_dict,
             "rate_pid": RatePidGains.from_dict,

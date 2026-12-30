@@ -73,6 +73,7 @@ import torch
 from envs.ambient import nearness, sag_gain, sample_ambient, surface_gain
 from envs.disturbance import DisturbanceParams, sample_params
 from envs.disturbance import torch_adapter as wind
+from envs.estimate import PositionGuard
 from envs.estimate.ekf import TorchFusion
 from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor
@@ -171,6 +172,8 @@ class RouteFollowEnv:
         # bias (body x, y) drawn per episode from a generator of its own.
         self.push, self.push_bias = z(n, 3), z(n, 2)
         self.push_gen = torch.Generator(device=dev).manual_seed(int(seed) * 7901 + 0x9A5)
+        self.guard = (PositionGuard(cfg.guard, n, cfg.dt, torch, dtype=dt, device=dev)
+                      if cfg.guard.enabled else None)
         self.centre = (CentreFilter(cfg.centre, n, dev, dt)
                        if cfg.centre.enabled and cfg.ranges.active else None)
         self.reward_buf = z(n)
@@ -276,6 +279,8 @@ class RouteFollowEnv:
         self.estimator.reset(self.sim.state.pos, self.sim.state.vel, env_ids)
         if self.fusion is not None:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
+        if self.guard is not None:
+            self.guard.reset(env_ids)
         if self.floor is not None:
             self.floor.reset(env_ids, self.sim.state.pos[env_ids])
         new = wind.to_torch(self._draw_wind(routes, k, events), self.device, self.dtype)
@@ -648,6 +653,13 @@ class RouteFollowEnv:
                                                                     ~est.stale, true_pos=state.pos,
                                                                     **extra)
         self.estimate_stale, self.estimate_age = est.stale, est.age
+        if self.guard is not None:
+            # The accelerometer as it reads, with the error EKF2 would have taken out of its own.
+            acc = self.fusion.acc[-1] + self.fusion.imu_bias * (~est.stale)[:, None]
+            self.estimate_pos, self.estimate_vel, alone, since = self.guard.step(
+                self.estimate_pos, self.estimate_vel, est.pos, est.stale, acc * cfg.dt, cfg.dt)
+            self.estimate_stale = est.stale | alone
+            self.estimate_age = torch.maximum(est.age, since)
 
         # Termination and reward on the TRUE state.
         pos_now = torch.where(finite[:, None], state.pos, self.target_pos)

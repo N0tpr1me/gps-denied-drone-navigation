@@ -6,8 +6,9 @@ in ``random_flight.yaml``): every seed is another passage with another handful o
 same ones for whoever flies it. This module turns a seed's draws into what Gazebo and the estimate
 bridge already know how to do:
 
-- ``jump`` and ``slide``: the bridge's ``drift`` fault (a jump is a very short one), ``silence``
-  and ``freeze`` under their own names (``sim2real/estimate_bridge/field_faults.py``);
+- ``jump`` and ``slide``: the bridge's ``drift`` fault, a very short one, and its ``runaway`` up
+  to the slide's speed; ``silence`` and ``freeze`` under their own names
+  (``sim2real/estimate_bridge/field_faults.py``);
 - ``door``: the barometer's pressure steps, there and back (``doors.py``);
 - ``blast`` and ``knock``: more gusts for the wind plugin;
 - the rangefinders' faults: ``observe.BeamFaults``, in the policy's own flight script (the Mission
@@ -47,6 +48,7 @@ ROUTE_AFTER_ANCHOR_S = 5.0
 ROUTE_AFTER_WORLD_S = 30.0
 JUMP_S = 0.1  # a jump is a drift this short
 DOOR_TAU_S = 0.2
+SLIDE_ACCEL = 5.0  # m/s^2: a slide is at its speed at once
 
 
 def load_settings(path: Path = SETTINGS) -> RouteFollowConfig:
@@ -96,8 +98,8 @@ def with_faults(prof: EstimateProfile, events: list[dict[str, Any]]) -> Estimate
             faults.append(FieldFault("drift", at, JUMP_S, rate_mps=e["size"] / JUMP_S,
                                      direction=way))
         elif e["kind"] == "slide":
-            faults.append(FieldFault("drift", at, e["duration_s"], rate_mps=e["size"],
-                                     direction=way))
+            faults.append(FieldFault("runaway", at, e["duration_s"], accel_mps2=SLIDE_ACCEL,
+                                     max_speed_mps=e["size"], direction=way))
         elif e["kind"] in ("silence", "freeze"):
             faults.append(FieldFault(e["kind"], at, e["duration_s"]))
         elif e["kind"] == "door":

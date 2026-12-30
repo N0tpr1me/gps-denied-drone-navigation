@@ -1,11 +1,12 @@
 # Random surprises on random routes (envs/route_follow/surprise.py, docs/surprises.md): what goes
 # wrong, when, how hard and from which side is drawn per flight, on corridors, tunnels and drifts
 # with arches, narrowed stretches, side passages, ramps and some sharp turns. v3 with the centre
-# filter against the PD yardstick with the same filter; every controller flies the same flights
+# filter and the guard against the PD yardstick with the same two; every controller flies the same flights
 # (first_only). In parts, one CPU core each, under an hour:
 #   python -m training.launch --config eval/configs/route_follow_surprise.yaml --device cpu \
 #       --set params.only=[none,jump,slide,silence,freeze]
-# and once more without the filter: --set params.env.centre.enabled=false
+# and once more without the guard (envs/estimate/guard.py), without the filter, or with neither:
+#   --set params.env.guard.enabled=false --set params.env.centre.enabled=false
 # The worst sets come last. seed 7900 is the scoring seed; 7800 was used to look for faults.
 name: route_follow_surprise
 entrypoint: eval.route_follow
@@ -26,6 +27,9 @@ params:
     push: {enabled: true}
     ranges: {present_prob: 1.0, outlier_prob: 0.01}
     centre: {enabled: true}
+    guard: {enabled: true}
+    # What EKF2 leaves unestimated once the camera is silent (0.1 m/s^2 is a tilt 0.6 deg off).
+    fusion: {imu_bias_mps2: 0.1}
     route: {arch_prob: 0.3, pinch_prob: 0.2, pinch_frac: [0.7, 0.9], branches: 2,
             branch_prob: 0.3, climb_deg: [-20.0, 20.0], sharp_turn_prob: 0.15,
             half_turn_frac: 0.2}
