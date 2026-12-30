@@ -126,8 +126,11 @@ in 4, and stayed within 0.12 to 0.16 m of the route against 0.32 to 0.39 m. It a
 a corridor and flies out of a tunnel into an 8 m/s side wind (`docs/route-turns-exits.md`). In 300 m of
 tunnel the camera's position drifts by a metre or more: tuned PX4 follows it into the wall in 7 of 8
 flights, while the policy, with five rangefinders keeping that position to the middle of the tunnel,
-touched in none and stayed within 0.11 m of the line (`docs/route-centre-filter.md`). The policy is not
-released and not a PX4 mode yet. Structure Hold stays the main product.
+touched in none and stayed within 0.11 m of the line (`docs/route-centre-filter.md`). On random routes
+where four or five things go wrong at moments nobody planned (the camera jumps, freezes or goes
+silent, a rangefinder hangs, a blast of air), it touched a wall in 2 of 16 flights and tuned PX4 in 12
+(`docs/surprises.md`). The policy is not released and not a PX4 mode yet. Structure Hold stays the main
+product.
 
 ## Not in scope
 

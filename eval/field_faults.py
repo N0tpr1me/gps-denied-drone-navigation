@@ -11,7 +11,8 @@ fault and reports:
 
 - ``clearance_before_m``: closest to the wall in the 5 s before the fault;
 - ``min_clearance_m``: closest to the wall in the window (the x500's props touch at
-  ``CONTACT_M``, 0.40 m, as ``eval/gazebo_check.py`` scores it), ``contact`` if under it;
+  ``CONTACT_M``, 0.40 m, as ``eval/gazebo_check.py`` scores it), ``contact`` if under it (the
+  wall is 20 m long, and past its ends there is none to touch, ``wall_clearance``);
 - ``max_horizontal_m`` / ``max_drop_m`` / ``max_climb_m``: the largest move away from where
   the vehicle was when the fault began;
 - ``min_height_m``: lowest point above the takeoff height in the window;
@@ -51,17 +52,32 @@ import yaml
 
 from sim2real.estimate_bridge.bridge import read_trace
 from sim2real.estimate_bridge.config import EstimateProfile
-from sim2real.gazebo.scenario import Scenario, load_scenario
+from sim2real.gazebo.scenario import DEFAULT_WORLD, Scenario, load_scenario
 
 CONTACT_M = 0.40  # x500 centre to wall when the props touch (eval/gazebo_check.py)
 WINDOW_S = 25.0
+SLAB_M = (0.5, 20.0, 6.0)  # the wall in wall_slab.sdf: thick, long, high; its middle at y = 0
 _TRIP = re.compile(r"watchdog trip: (\w+)")
 
 
 def wall_clearance(scenario: Scenario, pos_enu: np.ndarray) -> np.ndarray:
-    """Distance from each position to the wall plane along its normal, m (positive: in front)."""
+    """Distance from each position to the wall plane along its normal, m (positive: in front).
+
+    The wall of the ``wall_slab`` world ends (``SLAB_M``): past its ends, over it or behind it this
+    is the distance to the wall itself, so a drone that ran away along the plane of a wall it has
+    left behind is not scored as touching it. In front of the wall and in it nothing changes."""
     n = np.asarray(scenario.wall_normal_toward, dtype=np.float64)
-    return (np.asarray(scenario.wall_point, dtype=np.float64) - pos_enu) @ n
+    ahead = (np.asarray(scenario.wall_point, dtype=np.float64) - pos_enu) @ n
+    if scenario.world != DEFAULT_WORLD:
+        return ahead
+    rel = pos_enu - np.asarray(scenario.wall_point, dtype=np.float64)
+    beside = np.abs(rel @ np.array([-n[1], n[0], 0.0])) - SLAB_M[1] / 2.0
+    over = pos_enu[:, 2] - SLAB_M[2]
+    behind = -ahead - SLAB_M[0]
+    off = np.sqrt(np.maximum(np.maximum(ahead, behind), 0.0) ** 2 + np.maximum(beside, 0.0) ** 2
+                  + np.maximum(over, 0.0) ** 2)
+    in_front = (beside <= 0.0) & (over <= 0.0) & (behind <= 0.0)
+    return np.where(in_front, ahead, off)
 
 
 def path_line(scenario: Scenario, start: np.ndarray) -> tuple[np.ndarray, float]:

@@ -1,11 +1,16 @@
 import json
+import re
+from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
-from eval.field_faults import CONTACT_M, score_run, table
+from eval.field_faults import CONTACT_M, SLAB_M, score_run, table, wall_clearance
 from sim2real.estimate_bridge.bridge import TraceWriter
 from sim2real.estimate_bridge.config import load_profile
+from sim2real.gazebo import scenario
+from sim2real.gazebo.scenario import load_scenario
 
 
 def fake_run(tmp_path, runner="hold", toward_wall_mps=0.0, trip=True):
@@ -43,6 +48,24 @@ def test_a_vehicle_that_walks_into_the_wall_after_the_fault_is_a_contact(tmp_pat
     assert r["min_clearance_m"] == pytest.approx(0.0, abs=0.01)  # 25 s x 4 cm/s
     assert r["contact"] and r["max_horizontal_m"] == pytest.approx(1.0, abs=0.01)
     assert r["trip"] == "position_error" and r["airborne_end"]
+
+
+def test_there_is_no_wall_to_touch_past_its_ends():
+    """A drone that runs away along the wall leaves it behind after 10 m (docs/surprises.md): the
+    wall's plane goes on, the wall does not."""
+    sc = load_scenario("wall1m_gusty_4ms")
+    p = [[-1.0, 0.0, 2.5], [0.1, 9.0, 2.5], [-0.3, 10.4, 2.5], [1.7, -30.0, 2.5], [-0.3, 0.0, 6.4],
+         [2.0, 0.0, 2.5]]
+    assert wall_clearance(sc, np.array(p)) == pytest.approx([1.0, -0.1, 0.5, 20.035, 0.5, 1.5],
+                                                            abs=1e-3)
+
+
+def test_the_slab_is_the_one_in_the_world_file():
+    sdf = (Path(scenario.__file__).parent / "worlds" / "wall_slab.sdf").read_text()
+    wall = sdf[sdf.index('<link name="wall">'):]
+    size = [float(v) for v in re.search(r"<size>(.*?)</size>", wall).group(1).split()]
+    pose = [float(v) for v in re.search(r"<pose>(.*?)</pose>", wall).group(1).split()]
+    assert size == list(SLAB_M) and pose[:3] == [SLAB_M[0] / 2, 0.0, SLAB_M[2] / 2]
 
 
 def test_the_window_can_end_with_the_hold(tmp_path):
