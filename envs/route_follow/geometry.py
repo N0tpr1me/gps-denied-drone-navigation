@@ -21,6 +21,9 @@ Out in the open (``routes.py`` ``open_from``) there are no more pieces: past the
 tunnel ends in, the free air is everything above the ground, which is the tunnel's floor
 carried on.
 
+``Routes.wall_shift`` moves every wall sideways and leaves the route where it is: a plan that is
+off (``surprise.py``).
+
 **Target.** The point at arc length ``s`` along the centreline, ``s`` following the route's
 speed plan in time (``routes.py``: from rest, through each corner at its corner speed, to
 rest on the last waypoint, and at rest on a joint while the route turns on the spot there).
@@ -163,7 +166,8 @@ class RouteGeometry:
         if nb:
             bdir[:, :nb] = bx
         by = left_of(bdir)
-        self.piece_start[env_ids] = torch.cat([wp[:, :-1], start], 1)
+        shift = t(routes.wall_shift)
+        self.piece_start[env_ids] = torch.cat([wp[:, :-1], start], 1) + shift[:, None]
         self.piece_x[env_ids] = torch.cat([x, bdir], 1)
         self.piece_y[env_ids] = torch.cat([y, by], 1)
         self.piece_z[env_ids] = torch.cat([torch.cross(x, y, dim=-1),
@@ -177,7 +181,7 @@ class RouteGeometry:
         inside = torch.arange(s, device=self.device)[None, :] < opens[:, None]
         on[:, :s] = inside | (opens == 0)[:, None]
         rows, last = torch.arange(k, device=self.device), (opens - 1).clamp(min=0)
-        self.exit[env_ids] = wp[rows, opens]
+        self.exit[env_ids] = wp[rows, opens] + shift
         self.exit_x[env_ids] = x[rows, last]
         half = torch.where(self.tunnel[env_ids], self.radius[env_ids], self.half_height[env_ids])
         self.ground_z[env_ids] = wp[rows, opens, 2] - half * t(routes.seg_scale)[rows, last]

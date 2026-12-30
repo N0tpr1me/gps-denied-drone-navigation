@@ -70,6 +70,8 @@ class Routes:
     branch_len: np.ndarray | None = None  # (N, B) m, 0 where there is no branch
     branch_scale: np.ndarray | None = None  # (N, B) cross-section scale (its segment's)
     open_from: np.ndarray | None = None  # (N,) int: the waypoint where the rock ends, 0 never
+    # (N, 3) m: how far the walls stand from where the plan, the waypoints, has them (surprise.py)
+    wall_shift: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         n, s = self.waypoints.shape[0], self.waypoints.shape[1] - 1
@@ -82,6 +84,14 @@ class Routes:
             self.branch_len, self.branch_scale = np.zeros((n, 0)), np.ones((n, 0))
         if self.open_from is None:
             self.open_from = np.zeros(n, dtype=np.int64)
+        if self.wall_shift is None:
+            self.wall_shift = np.zeros((n, 3))
+
+    @property
+    def narrowest(self) -> np.ndarray:
+        """Half the width of the tightest stretch, (N,) m."""
+        half = np.where(self.tunnel, self.radius, self.half_width)
+        return half * self.seg_scale.min(axis=-1)
 
     @property
     def seg_len(self) -> np.ndarray:

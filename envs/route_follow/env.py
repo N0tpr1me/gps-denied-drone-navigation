@@ -55,6 +55,10 @@ can be a wall, the floor or the roof, so the cushion (floor), the pull upward (r
 pull sideways (wall) act on whichever is nearest, split by which way it faces; the downwash
 coming back grows as that surface comes closer. A barometer fused for height
 (``fusion.height_source: baro``) also reads the airspeed past its port.
+
+Surprises (``cfg.surprise``, ``surprise.py``, off by default, a generator of their own): events
+at moments nobody announces, in the estimate, the heading, the barometer, the air, the
+rangefinders and the thrust, and walls that stand beside where the plan has them.
 """
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ from envs.route_follow.centre import CentreFilter
 from envs.route_follow.config import RANGE_DIRS, RouteFollowConfig
 from envs.route_follow.geometry import RouteGeometry
 from envs.route_follow.routes import Routes, sample_routes
+from envs.route_follow.surprise import Events, Surprises, as_gusts, draw_shift
 from envs.sims import QuadState, RatePid, make_sim
 from envs.sims.torch_quad import (
     GRAVITY,
@@ -200,6 +205,10 @@ class RouteFollowEnv:
         self.amb_max_thrust = torch.full((n,), cfg.quad.max_thrust, dtype=dt, device=dev)
         self.ambient_force, self.unsteady_noise = z(n, 3), z(n, 3)
         self.baro_wind_ref, self.baro_wind_err = z(n), z(n)
+        # What goes wrong without warning (cfg.surprise).
+        self.surprises = (Surprises(cfg.surprise, n, seed, dev, dt) if cfg.surprise.active
+                          else None)
+        self.yaw_off = z(n)  # how far the heading PX4 believes is off, left positive, rad
         self.reset()
 
     # ------------------------------------------------------------ helpers
@@ -208,6 +217,18 @@ class RouteFollowEnv:
     def state(self) -> QuadState:
         """The true state (for scoring and tests), not what the policy sees."""
         return self.sim.state
+
+    @property
+    def seen_quat(self) -> torch.Tensor:
+        """The attitude PX4 believes: the true one, turned by a heading error (surprises)."""
+        q = self.sim.state.quat
+        return q if self.surprises is None else self._turned(q)
+
+    def _turned(self, q: torch.Tensor) -> torch.Tensor:
+        """Attitudes (N, 4) turned about the vertical by ``yaw_off``."""
+        c, s = torch.cos(0.5 * self.yaw_off), torch.sin(0.5 * self.yaw_off)
+        w, x, y, zz = q.unbind(-1)
+        return torch.stack([c * w - s * zz, c * x - s * y, c * y + s * x, c * zz + s * w], -1)
 
     def to_route(self, v: torch.Tensor) -> torch.Tensor:
         """World vectors (N, 3) into the route frame at the target."""
@@ -239,6 +260,12 @@ class RouteFollowEnv:
         cfg, rng = self.cfg, self.rng
         t = lambda a: torch.as_tensor(a, dtype=self.dtype, device=self.device)  # noqa: E731
         routes = sample_routes(cfg.route, k, cfg.episode_length_s, rng)
+        events = None
+        if self.surprises is not None:
+            events = self.surprises.reset(env_ids, routes.duration)
+            routes.wall_shift = draw_shift(cfg.surprise, routes.narrowest - cfg.contact_radius_m,
+                                           self.surprises.rng)
+            self.yaw_off[env_ids] = 0.0
         self.geo.set(env_ids, routes)
         start = routes.waypoints[:, 0] + cfg.start_offset_std_m * rng.standard_normal((k, 3))
         yaw = cfg.start_yaw_std_rad * rng.standard_normal(k)  # the first segment is along +x
@@ -251,7 +278,7 @@ class RouteFollowEnv:
             self.fusion.reset(env_ids, self.sim.state.pos[env_ids], self.sim.state.vel[env_ids])
         if self.floor is not None:
             self.floor.reset(env_ids, self.sim.state.pos[env_ids])
-        new = wind.to_torch(self._draw_wind(routes, k), self.device, self.dtype)
+        new = wind.to_torch(self._draw_wind(routes, k, events), self.device, self.dtype)
         if self.wind is None or k == self.num_envs:
             self.wind = new
         else:
@@ -347,13 +374,15 @@ class RouteFollowEnv:
                             true.clamp(max=rc.max_m) * (lo + (hi - lo) * u[..., 2]), r)
             r = torch.where(dusty & (u[..., 0] < rc.dust_loss_prob),
                             torch.full_like(r, math.inf), r)
+        if self.surprises is not None:
+            r = self.surprises.beams(r, self.episode_time)
         self.range_meas = r
         self.range_sampled[:] = True
         if self.centre is not None:
             pos, dt = self.estimate_pos, self.range_period_steps * self.dt
             passage = self.geo.passage_at(pos + self.centre.offset, self.target_s)
             axes = torch.eye(3, dtype=self.dtype, device=self.device).repeat(self.num_envs, 1)
-            body = quat_rotate(self.sim.state.quat.repeat_interleave(3, 0), axes).reshape(
+            body = quat_rotate(self.seen_quat.repeat_interleave(3, 0), axes).reshape(
                 -1, 3, 3).transpose(1, 2)  # columns: the drone's axes in the world
             self.centre.update(dt, self.target_speed * dt, pos, *passage, body, r,
                                self.range_input()[1])
@@ -368,10 +397,21 @@ class RouteFollowEnv:
                           torch.zeros_like(self.range_meas))
         return val, ok
 
-    def _draw_wind(self, routes: Routes, k: int) -> DisturbanceParams:
+    def _draw_wind(self, routes: Routes, k: int, events: Events | None = None
+                   ) -> DisturbanceParams:
         """One episode's air for ``k`` envs: the draft (``cfg.disturbance``), and for the routes
         that leave their tunnel ``cfg.open_air``, kept out of the rock by a wind zone that ends
-        at the exit (``sim2real/route_follow/world.py`` does the same in Gazebo)."""
+        at the exit (``sim2real/route_follow/world.py`` does the same in Gazebo). A surprise's
+        blasts and knocks are more gusts."""
+        air = self._draw_calm_wind(routes, k)
+        if events is None:
+            return air
+        extra = as_gusts(events, self.cfg.quad.mass, air.k_quad)
+        names = ("gust_start", "gust_duration", "gust_wind")
+        return replace(air, **{name: np.concatenate([getattr(air, name), a], 1)
+                               for name, a in zip(names, extra, strict=True)})
+
+    def _draw_calm_wind(self, routes: Routes, k: int) -> DisturbanceParams:
         draft = sample_params(self.cfg.disturbance, k, self.rng)
         if self.cfg.route.open_prob == 0:
             return draft
@@ -519,7 +559,8 @@ class RouteFollowEnv:
         body = torch.cat([body[:, :2] + self.push_bias + noise, torch.zeros_like(body[:, 2:])],
                          -1)
         a = 1.0 - math.exp(-self.dt / pc.tau_s)
-        self.push += a * (torch.nan_to_num(quat_rotate(state.quat, body)) - self.push)
+        seen = state.quat if self.surprises is None else self._turned(state.quat)
+        self.push += a * (torch.nan_to_num(quat_rotate(seen, body)) - self.push)
 
     # ------------------------------------------------------------ stepping
 
@@ -555,6 +596,9 @@ class RouteFollowEnv:
             u = (thrust * self.thrust_cmd_per_n).clamp(*cfg.actuation.thrust_cmd_range)
             thrust = cfg.quad.max_thrust * cfg.actuation.thrust_fraction(u)
         torque = self.rate_pid(self.rate_sp, self.sim.state.ang_vel)
+        if self.surprises is not None:
+            power = self.surprises.power(self.episode_time)
+            thrust, torque = thrust * power, torque * power[:, None]
         self.wind_force = self._draft_force(self.sim.state)
         force = self.wind_force
         if ambient:
@@ -578,6 +622,11 @@ class RouteFollowEnv:
             safe_pos = safe_pos + quat_rotate(state.quat, r) - r
             safe_vel = safe_vel + quat_rotate(state.quat, torch.cross(state.ang_vel, r, dim=-1))
         est = self.estimator.step(safe_pos, safe_vel)
+        if self.surprises is not None:
+            pos, vel, stale, age = self.surprises.estimate(est.pos, est.vel, est.stale, est.age,
+                                                           self.episode_time, cfg.dt)
+            est = est._replace(pos=pos, vel=vel, stale=stale, age=age)
+            self.yaw_off = self.surprises.heading(self.episode_time)
         self.estimate_pos, self.estimate_vel = est.pos, est.vel
         if self.fusion is not None:
             accel = torch.where(finite[:, None], (state.vel - vel_before) / cfg.dt,
@@ -585,6 +634,12 @@ class RouteFollowEnv:
             extra = {}
             if cfg.ambient.baro_wind and cfg.fusion.baro:
                 extra["baro_offset"] = self._baro_wind(state)
+            if self.surprises is not None:
+                c, s = torch.cos(self.yaw_off), torch.sin(self.yaw_off)
+                accel = torch.stack([c * accel[:, 0] - s * accel[:, 1],
+                                     s * accel[:, 0] + c * accel[:, 1], accel[:, 2]], -1)
+                extra["baro_offset"] = (extra.get("baro_offset", 0.0)
+                                        + self.surprises.baro(self.episode_time))
             if cfg.fusion.range:
                 if self.floor is not None:
                     self.floor.step(cfg.dt)
@@ -678,7 +733,7 @@ class RouteFollowEnv:
         down = torch.tensor([0.0, 0.0, -1.0], dtype=self.dtype, device=self.device)
         fwd = torch.tensor([1.0, 0.0, 0.0], dtype=self.dtype, device=self.device)
         o[:, OBS["gravity_body"]] = quat_rotate_inverse(state.quat, down.expand(n, 3))
-        o[:, OBS["heading"]] = self.to_route(quat_rotate(state.quat, fwd.expand(n, 3)))[:, :2]
+        o[:, OBS["heading"]] = self.to_route(quat_rotate(self.seen_quat, fwd.expand(n, 3)))[:, :2]
         rates = self.rate_pid.gyro if self.rate_pid.gyro_alpha < 1.0 else state.ang_vel
         o[:, OBS["ang_vel"]] = rates / cfg.max_rate_rad_s
         o[:, OBS["last_action"]] = self.last_action

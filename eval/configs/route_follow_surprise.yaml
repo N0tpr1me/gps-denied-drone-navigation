@@ -1,0 +1,70 @@
+# Random surprises on random routes (envs/route_follow/surprise.py, docs/surprises.md): what goes
+# wrong, when, how hard and from which side is drawn per flight, on corridors, tunnels and drifts
+# with arches, narrowed stretches, side passages, ramps and some sharp turns. v3 with the centre
+# filter against the PD yardstick with the same filter; every controller flies the same flights
+# (first_only). In parts, one CPU core each, under an hour:
+#   python -m training.launch --config eval/configs/route_follow_surprise.yaml --device cpu \
+#       --set params.only=[none,jump,slide,silence,freeze]
+# and once more without the filter: --set params.env.centre.enabled=false
+# The worst sets come last. seed 7900 is the scoring seed; 7800 was used to look for faults.
+name: route_follow_surprise
+entrypoint: eval.route_follow
+seed: 7900
+expected_hours: 0.9
+gpus: 1
+params:
+  num_envs: 256
+  episodes: 1
+  first_only: true
+  yardsticks: [pd]
+  policies:
+    v3: training/policies/route_follow_v3.onnx
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 30.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0, outlier_prob: 0.01}
+    centre: {enabled: true}
+    route: {arch_prob: 0.3, pinch_prob: 0.2, pinch_frac: [0.7, 0.9], branches: 2,
+            branch_prob: 0.3, climb_deg: [-20.0, 20.0], sharp_turn_prob: 0.15,
+            half_turn_frac: 0.2}
+  sets:
+    - {name: none, env: {}}
+    # One kind at a time, once per flight, at a random moment.
+    - {name: jump, env: {surprise: {events: 1, kinds: [jump]}}}
+    - {name: slide, env: {surprise: {events: 1, kinds: [slide]}}}
+    - {name: silence, env: {surprise: {events: 1, kinds: [silence]}}}
+    - {name: freeze, env: {surprise: {events: 1, kinds: [freeze]}}}
+    - {name: turn, env: {surprise: {events: 1, kinds: [turn]}}}
+    - {name: door, env: {surprise: {events: 1, kinds: [door]}}}
+    - {name: blast, env: {surprise: {events: 1, kinds: [blast]}}}
+    - {name: knock, env: {surprise: {events: 1, kinds: [knock]}}}
+    - {name: weak, env: {surprise: {events: 1, kinds: [weak]}}}
+    - {name: beam_dead, env: {surprise: {events: 1, kinds: [beam_dead]}}}
+    - {name: beam_stuck, env: {surprise: {events: 1, kinds: [beam_stuck]}}}
+    - {name: beam_block, env: {surprise: {events: 1, kinds: [beam_block]}}}
+    - {name: beam_long, env: {surprise: {events: 1, kinds: [beam_long]}}}
+    - {name: fog, env: {surprise: {events: 1, kinds: [fog]}}}
+    # The passage up to half a metre beside where the plan has it.
+    - {name: shifted, env: {surprise: {shift_m: [0.1, 0.5]}}}
+    # Any kind, in any combination.
+    - {name: random_2, env: {surprise: {events: [1, 2]}}}
+    - {name: random_4, env: {surprise: {events: [3, 4], shift_m: [0.0, 0.3]}}}
+    # The same on an estimate that drifts fast, in dust and a strong draught.
+    - name: storm
+      env:
+        surprise: {events: [3, 4], shift_m: [0.0, 0.3]}
+        estimate: {bias_walk_std_m_per_sqrt_s: 0.13, bias_max_m: 3.0}
+        ranges: {dust_prob: 0.5}
+        disturbance: {mean_speed: [3.0, 6.0], gust_speed: [0.0, 4.0]}
+smoke:
+  num_envs: 8
+  only: [random_4, storm]
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 10.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}
+    centre: {enabled: true}

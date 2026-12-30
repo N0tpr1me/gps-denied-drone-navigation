@@ -77,7 +77,9 @@ class RouteWalls:
         bdir = np.asarray(routes.branch_dir[i][on], dtype=float).reshape(-1, 3)
         bx = _unit(bdir) if len(bdir) else bdir
         by = left_of(bx) if len(bx) else bx
-        self.piece_start = np.concatenate([wp[:-1], routes.branch_start[i][on]]).reshape(-1, 3)
+        shift = np.asarray(routes.wall_shift[i], dtype=float)
+        self.piece_start = shift + np.concatenate([wp[:-1], routes.branch_start[i][on]]
+                                                  ).reshape(-1, 3)
         self.piece_x = np.concatenate([self.seg_x, bx]).reshape(-1, 3)
         self.piece_y = np.concatenate([self.seg_y, by]).reshape(-1, 3)
         self.piece_z = np.cross(self.piece_x, self.piece_y)
@@ -99,7 +101,7 @@ class RouteWalls:
                          np.ones(self.num_branches, bool)]
             for name in ("start", "x", "y", "z", "len", "scale"):
                 setattr(self, f"piece_{name}", getattr(self, f"piece_{name}")[keep])
-            self.exit, self.exit_x = wp[k], self.seg_x[k - 1]
+            self.exit, self.exit_x = wp[k] + shift, self.seg_x[k - 1]
 
     @property
     def length(self) -> float:

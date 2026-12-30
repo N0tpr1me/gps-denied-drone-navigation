@@ -30,7 +30,7 @@ NUM_RANGES = 5
 RANGE_DIRS = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
 ROUTE_FIELDS = ("waypoints", "tunnel", "half_width", "half_height", "radius", "speed", "accel",
                 "corner_speed", "arched", "seg_scale", "branch_start", "branch_dir", "branch_len",
-                "branch_scale")
+                "branch_scale", "wall_shift")
 
 
 def _route_x(walls: RouteWalls, s: float, lookahead: float, lo: float, hi: float) -> np.ndarray:

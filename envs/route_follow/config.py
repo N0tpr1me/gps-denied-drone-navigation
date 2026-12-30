@@ -16,6 +16,7 @@ from envs.disturbance import DisturbanceConfig
 from envs.estimate import EstimateCorruptionConfig
 from envs.estimate.ekf import FusionConfig
 from envs.estimate.floor import FloorConfig
+from envs.route_follow.surprise import SurpriseConfig
 from envs.sims import QuadParams, RatePidGains
 from envs.structure_hold.airframes import airframe_config
 from envs.structure_hold.config import Actuation
@@ -345,8 +346,13 @@ class RouteFollowConfig:
     # default): in a tunnel the nearest surface is a wall, the floor or the roof, so the
     # ground, ceiling and wall terms act on whichever is nearest (env.py, _ambient_force).
     ambient: AmbientConfig = field(default_factory=AmbientConfig)
+    # Things that go wrong without warning, drawn per episode (surprise.py, off by default).
+    surprise: SurpriseConfig = field(default_factory=SurpriseConfig)
 
     def __post_init__(self) -> None:
+        if self.surprise.events[1] > 0 and not (self.fusion.enabled and self.fusion.baro):
+            raise ValueError("surprise events need an airframe that flies through EKF2 on the "
+                             "barometer (gz_x500_sitl)")
         if self.floor.slope_deg[1] > 0:
             raise ValueError("Route Follow's floor climbs with route.climb_deg, "
                              "not floor.slope_deg")
@@ -395,6 +401,7 @@ class RouteFollowConfig:
             "fusion": FusionConfig.from_dict,
             "floor": FloorConfig.from_dict,
             "ambient": AmbientConfig.from_dict,
+            "surprise": SurpriseConfig.from_dict,
         }
         for key, build in nested.items():
             if key in d:
