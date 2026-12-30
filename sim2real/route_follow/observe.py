@@ -126,6 +126,9 @@ class CentreFilter:
         self.silent_s = self.silent_s + dt if stale else 0.0
         self.rate = np.clip(self.rate, -c.max_rate_mps, c.max_rate_mps)
         self.offset = self.offset + self.rate * dt
+        share, fade = (1.0, 0.0) if stale else (c.live_gain, 1.0 - math.exp(-dt / c.live_s))
+        forget = lambda axis: fade * float(self.rate @ axis) * axis  # noqa: E731
+        self.rate = self.rate - forget(frame[:, 0])
         last = np.vstack([self.last, np.where(ok, r, math.inf)])
         self.last, r = last[1:], np.median(last, axis=0)
         ok = np.isfinite(r)
@@ -135,6 +138,7 @@ class CentreFilter:
             across = frame[:, 1 + i]
             cos = float(body[:, ax] @ across)
             if not (ok[plus] and ok[minus] and abs(cos) > c.min_cos and straight[i]):
+                self.rate = self.rate - forget(across)
                 continue
             lone = lone and i > 0
             a, b = (r[plus], r[minus]) if cos > 0 else (r[minus], r[plus])
@@ -151,15 +155,17 @@ class CentreFilter:
             new = now if belief < 0 else self.new_width[i]
             belief = min(max(belief, 0.0), c.wide_m)
             fits = abs(wall_a + wall_b) <= 2.0 * c.start_max_m
+            near = abs(now - width) <= c.same_m
             if fits and again and abs(new - width) > c.same_m and belief >= (
                     c.narrow_m if new < width else c.wide_m):
                 width = new
-            elif abs(now - width) <= c.same_m:
+            elif near:
                 width += (now - width) * min(moved, 1.0)
             err = sorted((wall_a - 0.5 * width, wall_b + 0.5 * width, 0.0))[1]
             err = min(max(err, -c.max_step_m), c.max_step_m)
             self.offset -= gains[i][0] * err * across
-            self.rate -= gains[i][1] * stale * err * across
+            self.rate = self.rate - (gains[i][1] * share * err * across if stale or near and i == 0
+                                     else forget(across))
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
         solid = self._solid(moved, pos, body, r, ok)
         down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,

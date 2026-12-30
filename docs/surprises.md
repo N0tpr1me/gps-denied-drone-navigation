@@ -48,6 +48,9 @@ All of it is ordinary code in front of the policy, or around it. The network is 
 | Any beam that hangs | It looks like a narrower passage, and the drone went to the middle of that (found in Gazebo: 0.5 m off) | A reading that has not changed at all for 0.3 s is not used (`ranges.hung_s`): a live one always has noise on it |
 | Braking in a silence moved the estimate metres along | With the nose up the forward beam ends on the roof, and that place was used as the fixed mark (found in Gazebo) | Only a beam that runs down the passage makes a mark |
 | One beam reading 2 m too far for several seconds pulled the drone 1 m toward it | The passage was taken to be wider, and its middle to have moved | A new width is believed only if the line is still near its middle |
+| The same beam right again at the end of the route: 1 m short of it | The passage had come to rest on "wider" with the drone, and was believed at the first readings that said the opposite (found in Gazebo) | A new width is believed only while the readings say so |
+| A camera jump that undid itself behind a frozen picture: 0.9 m off, and into the end wall | The guard had taken the jump out, and kept it out when it was no longer there (found in Gazebo) | After a freeze EKF2 is taken as it is or less its jumps, whichever agrees with the accelerometer |
+| A camera sliding sideways at 0.24 m/s: the drone flew 0.9 m off the middle, along the wall | A sliding camera reports a wrong speed as well. The filter put only the place right, and the policy settled where the wrong place and the wrong speed cancel (found in Gazebo) | The two side walls correct the speed as well, camera or not |
 
 The guard, the wait and the hanging beam check are switched on in `route_follow_v3.json` and work
 the same in the mock and in the Gazebo flight script (`--no-guard` flies without guard and wait).

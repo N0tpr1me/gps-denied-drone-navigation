@@ -32,12 +32,16 @@ A turn's far wall further off than expected moves the estimate back, but only wh
 ends on a wall within ``ahead_max_m`` of it. Both count only for a wall that has stood still while
 the drone flew toward it (``_solid``): what a hanging beam reads flies along.
 
+**The camera slides away.** It then reports a wrong speed as well as a wrong place. Put only the
+place right and the drone flies beside the middle, by as much as makes up for the speed it believes
+it has (0.9 m at 0.24 m/s, docs/surprises.md). So the side walls correct the speed too
+(``rate``), by the share ``live_gain``; it fades with ``live_s`` where they say nothing.
+
 **The camera is silent.** EKF2 then dead reckons on the accelerometer, whose small error grows into
-a wrong speed and, in a few seconds, metres (docs/surprises.md). The walls now correct the speed
-too (``rate``), not only the place, and whatever a beam hits serves as a mark that stands still
-(``_marks``): the wall ahead for the way along, the side walls where they cannot be paired once the
-drone waits (``WaitInput``). When the camera is back the estimate jumps to it, and what was learned
-since it went is let go.
+a wrong speed and, in a few seconds, metres. The walls then correct the speed in full, and whatever
+a beam hits serves as a mark that stands still (``_marks``): the wall ahead for the way along, the
+side walls where they cannot be paired once the drone waits (``WaitInput``). When the camera is back
+the estimate jumps to it, and what was learned since it went is let go.
 
 Out in the open the offset is let go, and the ground stays no nearer than the floor was.
 
@@ -112,6 +116,11 @@ class CentreFilter:
         self.offset = torch.where(back, self.held, self.offset)
         self.rate = torch.where(back, 0.0, self.rate).clamp(-c.max_rate_mps, c.max_rate_mps)
         self.offset += self.rate * dt
+        # With the camera there the speed is put right by a share, and forgotten along every axis
+        # the walls say nothing about.
+        share = torch.where(stale, 1.0, c.live_gain)
+        fade = torch.where(stale, 0.0, 1.0 - math.exp(-dt / c.live_s))
+        self._forget(fade, frame[:, :, 0])
         # The middle one of each beam's last three readings: one stray return moves nothing.
         r = torch.where(ok, r, torch.full_like(r, math.inf))
         last = torch.cat([self.last, r[:, None]], 1)
@@ -155,7 +164,11 @@ class CentreFilter:
             err = err.clamp(-c.max_step_m, c.max_step_m)
             err = torch.where(seen, err, torch.zeros_like(err))[:, None] * across
             self.offset -= gains[i][0] * err
-            self.rate -= gains[i][1] * stale[:, None] * err
+            # A camera's speed is only corrected by two side walls that stand as far apart as they
+            # should: one alone would not say when it is enough, and up the barometer has a say.
+            both = stale | (seen & near & (i == 0))
+            self.rate -= gains[i][1] * (share * both)[:, None] * err
+            self._forget(torch.where(both, 0.0, fade), across)
             lone = lone & ~seen if i == 0 else lone
             self.width[:, i] = torch.where(seen, width, self.width[:, i])
             self.new_width[:, i] = torch.where(seen, new, self.new_width[:, i])
@@ -171,14 +184,16 @@ class CentreFilter:
         # to hit, up is the safe way out.
         self.open_s = torch.where(ok[:, 4] & ~ok[:, 3], self.open_s + dt, 0.0)
         in_open = self.open_s > c.open_after_s
-        fade = math.exp(-dt / c.open_tau_s)
-        self.offset *= torch.where(in_open, fade, 1.0)[:, None]
+        self.offset *= torch.where(in_open, math.exp(-dt / c.open_tau_s), 1.0)[:, None]
         up = frame[:, :, 2]
         cos = (body[:, :, 2] * up).sum(-1)
         ground = ((pos + self.offset - line) * up).sum(-1) - r[:, 4] * cos
         low = (ground + 0.5 * self.width[:, 1] - c.ahead_slack_m).clamp(0.0, c.max_step_m)
         use = in_open & (cos > c.min_cos) & (self.width[:, 1] > 0)
         self.offset -= torch.where(use, gain * low, torch.zeros_like(low))[:, None] * up
+
+    def _forget(self, share: torch.Tensor, axis: torch.Tensor) -> None:
+        self.rate -= (share * (self.rate * axis).sum(-1))[:, None] * axis
 
     def _solid(self, moved: torch.Tensor, pos: torch.Tensor, body: torch.Tensor,
                r: torch.Tensor, ok: torch.Tensor) -> torch.Tensor:

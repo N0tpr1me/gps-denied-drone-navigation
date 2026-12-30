@@ -298,9 +298,12 @@ class CentreInput:
     solid_frac: float = 0.2  # to within this share of it
     open_after_s: float = 1.0  # no roof for this long: out of the tunnel,
     open_tau_s: float = 10.0  # and the correction is let go with this time constant
-    # While the camera is silent (centre.py "The camera is silent"):
-    rate_gain: float = 1.0  # the velocity is put right as well (1: critically damped),
+    # The velocity is put right as well (centre.py):
+    rate_gain: float = 1.0  # while the camera is silent (1: critically damped),
+    live_gain: float = 1.0  # by this share of it while it is not (a camera that slides away),
+    live_s: float = 3.0  # forgotten with this time constant where the walls say nothing,
     max_rate_mps: float = 1.0  # by no more than this
+    # While the camera is silent (centre.py "The camera is silent"):
     mark_jump_m: float = 0.2  # a beam that moves this much between readings hits something else
     imu_mps2: float = 0.3  # no accelerometer is further off than this: a beam that says so hangs
 

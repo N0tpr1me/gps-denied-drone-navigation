@@ -159,6 +159,24 @@ def test_a_forward_beam_that_hangs_moves_nothing():
     assert p.fly(DT, forward=2.0).abs().max() < 1e-3
 
 
+def test_with_a_camera_that_slides_away_the_speed_is_put_right_too():
+    """0.24 m/s for eight seconds (Gazebo, random seed 10), and then it holds still again."""
+    p = Passage()
+    p.fly(3.0)
+    slide = torch.tensor([0.0, 0.24, 0.0])
+    for _ in range(round(8.0 / DT)):
+        p.drift += slide * DT
+        p.fly(DT)
+    assert p.f.rate[0, 1] == pytest.approx(-0.24, abs=0.03)
+    assert p.fly(DT).abs().max() < 0.06
+    p.fly(3.0)
+    assert p.f.rate.abs().max() < 0.02 and p.fly(DT).abs().max() < 0.02
+    # A correction of the place alone is no speed, or only a short one.
+    p.drift += torch.tensor([0.0, 0.3, 0.0])
+    fastest = max(float((p.fly(DT), p.f.rate.abs().max())[1]) for _ in range(round(3.0 / DT)))
+    assert fastest < 0.2 and p.f.rate.abs().max() < 0.04
+
+
 def test_with_the_camera_silent_the_walls_put_the_speed_right():
     p = Passage()
     p.fly(3.0)
@@ -219,12 +237,13 @@ def test_out_in_the_open_it_lets_go():
     nothing = dict(left=math.inf, right=math.inf, up=math.inf)
     assert p.fly(1.0, **nothing)[1].abs() < 0.05
     assert p.fly(30.0, **nothing)[1] > 0.9
-    # Beams that are all silent are a fault, not the sky: it holds what it had.
+    # Beams that are all silent are a fault, not the sky: it holds what it had (the last of the
+    # speed the 1 m step looked like fades first).
     p = Passage()
     p.fly(3.0)
     p.drift = torch.tensor([0.0, 1.0, 0.0])
     p.fly(5.0)
-    assert p.fly(30.0, **nothing, down=math.inf)[1].abs() < 0.02
+    assert p.fly(30.0, **nothing, down=math.inf)[1].abs() < 0.05
 
 
 def test_out_in_the_open_the_ground_comes_no_nearer_than_the_floor_did():
