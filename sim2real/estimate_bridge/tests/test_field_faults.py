@@ -243,7 +243,8 @@ def test_bad_field_faults_are_rejected(bad):
 
 @pytest.mark.parametrize("name", ["field_reset", "field_restart", "field_silence",
                                   "field_freeze", "field_drift", "field_degrade",
-                                  "field_runaway", "field_dust_silence",
+                                  "field_runaway", "field_runaway_0p2", "field_runaway_0p3",
+                                  "field_runaway_0p4", "field_dust_silence",
                                   "field_dust_gps_jump"])
 @pytest.mark.parametrize("runner", ["engage", "hover"])
 def test_shipped_field_profiles_pair_up(name, runner):

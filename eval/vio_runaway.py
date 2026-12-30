@@ -21,6 +21,11 @@ Per set (``params.sets``, each an ``env`` override on ``params.base_env``) and c
   the hold point at the trip, and the share that left the 3 m box or crashed and when.
 
     python -m training.launch --config eval/configs/vio_runaway.yaml --device cpu
+
+``params.limits_mps`` judges several limits on the same flights (``eval/configs/
+vio_runaway_limits.yaml``, docs/runaway-limit.md), and ``replay`` runs them over a flight's log:
+
+    python -m eval.vio_runaway replay <flight.ulg> 0.8 0.6 0.4
 """
 
 from __future__ import annotations
@@ -47,10 +52,12 @@ TRIP_SLOTS = 2
 
 class RunawayFix:
     """``Watchdog.hpp`` ``RunawayFix`` for ``n`` vehicles at once; times in integer
-    microseconds, one call per stream sample with a mask of the vehicles it applies to."""
+    microseconds, one call per stream sample with a mask of the vehicles it applies to.
+    ``limit_mps`` is one limit, or one per vehicle (a flight copied once per limit)."""
 
-    def __init__(self, n: int, limit_mps: float):
-        self.n, self.limit = n, float(limit_mps)
+    def __init__(self, n: int, limit_mps: Any):
+        self.n = n
+        self.limit = np.broadcast_to(np.asarray(limit_mps, dtype=np.float64), (n,))
         self.v_imu = np.zeros((n, 3))
         self.imu_t = np.zeros(n, dtype=np.int64)
         self.fix_t = np.zeros(n, dtype=np.int64)
@@ -125,18 +132,19 @@ class RunawayFix:
         scale = np.where(span > WINDOW_US, WINDOW_US / np.maximum(span, 1), 1.0)
         d = scale * np.linalg.norm(self.ring[full, newest] - o, axis=1)
         self.disagreement[full] = d
-        over = (self.limit > 0) & (d > self.limit)
+        over = (self.limit[full] > 0) & (d > self.limit[full])
         self.over[full] = np.where(over, self.over[full] + 1, 0)
         self.runaway[full] |= self.over[full] >= TRIP_SLOTS
 
 
 def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
-            runaway_at_s: float | None) -> list[dict[str, Any]]:
-    """Fly every env's first episode; one row per env."""
+            runaway_at_s: float | None, limits: list[float]) -> list[list[dict[str, Any]]]:
+    """Fly every env's first episode; per limit, one row per env. The check hands nothing back,
+    so every limit is judged on the same flights."""
     from envs.structure_hold.env import TERM_REASONS
 
     n, dt, steps = env.num_envs, env.dt, env.max_episode_length
-    limit = float(p["limit_mps"])
+    m = len(limits)
     fix_every = max(1, int(round(1.0 / (float(p.get("fix_rate_hz", 50.0)) * dt))))
     rng = np.random.default_rng(seed)
     imu_bias = rng.normal(0.0, float(p.get("imu_bias_mps2", 0.1)), (n, 3))
@@ -152,7 +160,7 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
     c_hat = imu_bias.copy()
     v_hat = env.state.vel.cpu().numpy().astype(np.float64).copy()
     fix_dt = fix_every * dt
-    check = RunawayFix(n, limit)
+    check = RunawayFix(n * m, np.repeat(limits, n))
 
     # The raw fix, as the corruptor reports it (before the fusion the policy reads).
     raw: dict[str, Any] = {}
@@ -168,8 +176,8 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
     alive = np.ones(n, dtype=bool)
     end_s = np.full(n, steps * dt)
     reason = np.full(n, "timeout", dtype=object)
-    trip_s = np.full(n, np.nan)
-    trip_move = np.full(n, np.nan)
+    trip_s = np.full((m, n), np.nan)
+    trip_move = np.full((m, n), np.nan)
     max_dv = np.zeros(n)
     obs, _ = env.get_observations()
     for k in range(steps):
@@ -185,20 +193,21 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
         accel = accel - c_hat
         v_hat += accel * dt
         live = alive & ~done
-        check.inertial(t_us, accel, live)
+        check.inertial(t_us, np.tile(accel, (m, 1)), np.tile(live, m))
         if (k + 1) % fix_every == 0:
             v = raw["vel"].cpu().numpy().astype(np.float64)
             fresh = live & ~raw["stale"].cpu().numpy()
             innov = np.where(fresh[:, None], v - v_hat, 0.0)
             v_hat += k1 * fix_dt * innov
             c_hat -= k2 * fix_dt * innov
-            check.fix(t_us, v, 0, fresh)
-        max_dv = np.where(live, np.maximum(max_dv, check.disagreement), max_dv)
-        new_trip = live & check.runaway & np.isnan(trip_s)
+            check.fix(t_us, np.tile(v, (m, 1)), 0, np.tile(fresh, m))
+        max_dv = np.where(live, np.maximum(max_dv, check.disagreement[:n]), max_dv)
+        new_trip = live & check.runaway.reshape(m, n) & np.isnan(trip_s)
         if new_trip.any():
             trip_s[new_trip] = (k + 1) * dt
             pos = env.step_pos.cpu().numpy()
-            trip_move[new_trip] = np.linalg.norm(pos[new_trip] - hold[new_trip], axis=1)
+            moved = np.broadcast_to(np.linalg.norm(pos - hold, axis=1), (m, n))
+            trip_move[new_trip] = moved[new_trip]
         ended = alive & done
         if ended.any():
             end_s[ended] = (k + 1) * dt
@@ -207,10 +216,11 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
         if not alive.any():
             break
     env.estimator.step = step_estimator
-    return [{"env": i, "length_s": float(end_s[i]), "reason": str(reason[i]),
-             "trip_s": None if math.isnan(trip_s[i]) else float(trip_s[i]),
-             "trip_move_m": None if math.isnan(trip_move[i]) else float(trip_move[i]),
-             "max_dv_mps": float(max_dv[i]), "runaway_at_s": runaway_at_s} for i in range(n)]
+    return [[{"env": i, "length_s": float(end_s[i]), "reason": str(reason[i]),
+              "trip_s": None if math.isnan(trip_s[j, i]) else float(trip_s[j, i]),
+              "trip_move_m": None if math.isnan(trip_move[j, i]) else float(trip_move[j, i]),
+              "max_dv_mps": float(max_dv[i]), "runaway_at_s": runaway_at_s} for i in range(n)]
+            for j in range(m)]
 
 
 def poisson_upper(k: int, conf: float = 0.95) -> float:
@@ -272,7 +282,8 @@ def run(cfg: dict[str, Any], device: str, writer: Any) -> dict[str, Any]:
     num_envs = int(p.get("num_envs", 128))
     specs = [dict(c) for c in p["controllers"]]
     factories = {s["name"]: make_factory(s, device) for s in specs}
-    report: dict[str, Any] = {"limit_mps": float(p["limit_mps"]), "seeds": seeds,
+    limits = [float(v) for v in p.get("limits_mps") or [p["limit_mps"]]]
+    report: dict[str, Any] = {"limit_mps": limits[0], "limits_mps": limits, "seeds": seeds,
                               "num_envs": num_envs, "sets": []}
     t0 = time.perf_counter()
     step = 0
@@ -286,72 +297,106 @@ def run(cfg: dict[str, Any], device: str, writer: Any) -> dict[str, Any]:
                                  "runaway_accel_mps2": env_cfg.estimate.runaway_accel_mps2,
                                  "controllers": {}}
         for spec in specs:
-            rows: list[dict[str, Any]] = []
+            rows: list[list[dict[str, Any]]] = [[] for _ in limits]
             for seed in seeds:
                 torch.manual_seed(seed)
                 env = StructureHoldEnv(env_cfg, num_envs, seed=seed, device=device)
                 with torch.no_grad():
-                    rows += fly_set(env, factories[spec["name"]](env), p, seed, at)
-            d = describe(rows)
-            entry["controllers"][spec["name"]] = d
-            writer.metric(step, set=s["name"], controller=spec["name"], **{
-                k: v for k, v in d.items() if isinstance(v, (int, float))})
-            step += 1
-            print(f"[{time.perf_counter() - t0:7.0f} s] {s['name']:>20} {spec['name']:>4}: "
-                  f"{json.dumps(d)}", flush=True)
+                    flown = fly_set(env, factories[spec["name"]](env), p, seed, at, limits)
+                for kept, more in zip(rows, flown, strict=True):
+                    kept += more
+            for limit, r in zip(limits, rows, strict=True):
+                d = describe(r)
+                # One limit keeps the names (and the log rows) it always had.
+                name = spec["name"] if len(limits) == 1 else f"{spec['name']}@{limit:g}"
+                entry["controllers"][name] = d
+                writer.metric(step, set=s["name"], controller=name, **{
+                    k: v for k, v in d.items() if isinstance(v, (int, float))})
+                step += 1
+                print(f"[{time.perf_counter() - t0:7.0f} s] {s['name']:>20} {name:>8}: "
+                      f"{json.dumps(d)}", flush=True)
         report["sets"].append(entry)
     (writer.run_dir / "vio_runaway.json").write_text(json.dumps(report, indent=2))
     return report
 
 
-def replay_ulog(path: str, limit_mps: float) -> dict[str, Any]:
-    """Run the check over a PX4 log, as the module would have: the IMU from
+def sweep(imu_t: np.ndarray, accel: np.ndarray, fix_t: np.ndarray, vel: np.ndarray,
+          counter: np.ndarray, limits: list[float],
+          v_true: np.ndarray | None = None) -> dict[str, Any]:
+    """The check at every limit over one flight's IMU and fixes (sample times in microseconds):
+    when each would have tripped (its sample time in seconds, None: never) and the largest
+    disagreement. With the vehicle's true velocity at each fix, also the largest change of the
+    VIO's true velocity error over the same 3 s, which is what the check tries to see: a trip
+    with a large one is no false alarm."""
+    n = len(limits)
+    f, real = RunawayFix(n, limits), RunawayFix(1, 0.0)
+    trip: list[float | None] = [None] * n
+    out = {"max_dv_mps": 0.0, "max_dv_at_s": None, "max_true_dv_mps": None}
+    if v_true is not None:
+        out["max_true_dv_mps"] = 0.0
+    series = []
+    order = np.argsort(np.concatenate([imu_t, fix_t]), kind="stable")  # the IMU first on a tie
+    for j in order:
+        if j < len(imu_t):
+            f.inertial(int(imu_t[j]), np.tile(accel[j], (n, 1)))
+            real.inertial(int(imu_t[j]), np.zeros((1, 3)))
+            continue
+        k = j - len(imu_t)
+        t, s = int(fix_t[k]), float(fix_t[k]) * 1e-6
+        f.fix(t, np.tile(vel[k], (n, 1)), int(counter[k]))
+        d, e = float(f.disagreement[0]), math.nan
+        if v_true is not None:
+            real.fix(t, (vel[k] - v_true[k])[None], int(counter[k]))
+            e = float(real.disagreement[0])
+            out["max_true_dv_mps"] = max(out["max_true_dv_mps"], e)
+        if d > out["max_dv_mps"]:
+            out["max_dv_mps"], out["max_dv_at_s"] = d, s
+        trip = [s if b is None and r else b for b, r in zip(trip, f.runaway, strict=True)]
+        series.append((s, d, e))
+    return {**out, "limits_mps": list(limits), "trip_at_s": trip, "series": series}
+
+
+def replay_ulog(path: str, limits: list[float]) -> dict[str, Any]:
+    """Run the check over a PX4 log at each limit, as the module would have: the IMU from
     ``vehicle_local_position`` (ax, ay, az), the fix from ``vehicle_visual_odometry`` (NED
-    velocity, or body-frame turned by ``vehicle_attitude``). Gives the largest disagreement
-    seen, its time, and when the check would have tripped at ``limit_mps``: what a partner's
-    logs need to set SH_WD_VIO_DV, and how the Gazebo flights below were judged."""
+    velocity, or body-frame turned by ``vehicle_attitude``), the truth from
+    ``vehicle_local_position_groundtruth`` where a simulator logged it. Times are seconds from
+    the log's first local position. What a partner's logs need to set SH_WD_VIO_DV, and how the
+    Gazebo flights were judged (``sweep``)."""
     from pyulog import ULog
 
     log = ULog(str(path), message_name_filter_list=[
-        "vehicle_local_position", "vehicle_visual_odometry", "vehicle_attitude"])
+        "vehicle_local_position", "vehicle_visual_odometry", "vehicle_attitude",
+        "vehicle_local_position_groundtruth"])
     data = {d.name: d.data for d in log.data_list if d.multi_id == 0}
     lp, od = data["vehicle_local_position"], data["vehicle_visual_odometry"]
-    events = [(int(t), 0, k) for k, t in enumerate(lp["timestamp_sample"])]
-    events += [(int(t), 1, k) for k, t in enumerate(od["timestamp_sample"])]
-    events.sort()
-    att = data.get("vehicle_attitude")
-    f = RunawayFix(1, limit_mps)
+    att, truth = data.get("vehicle_attitude"), data.get("vehicle_local_position_groundtruth")
+    fix_t = od["timestamp_sample"].astype(np.int64)
+    vel = np.stack([od[f"velocity[{i}]"] for i in range(3)], axis=1).astype(np.float64)
+    frame = od["velocity_frame"]
+    for k in np.flatnonzero(frame == 3) if att is not None else []:  # BODY_FRD, by the attitude
+        j = min(np.searchsorted(att["timestamp"], fix_t[k]), len(att["timestamp"]) - 1)
+        w, x, y, z = (float(att[f"q[{i}]"][j]) for i in range(4))
+        r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                      [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+        vel[k] = r @ vel[k]
+    vel[(frame != 1) & ((frame != 3) | (att is None))] = np.nan
+    v_true = None
+    if truth is not None:
+        t = truth["timestamp"].astype(np.int64)
+        v_true = np.stack([np.interp(fix_t, t, truth[c]) for c in ("vx", "vy", "vz")], axis=1)
     t0 = int(lp["timestamp"][0])
-    best, best_t, trip_t = 0.0, None, None
-    series = []
-    for t, kind, k in events:
-        if kind == 0:
-            f.inertial(t, np.array([[lp["ax"][k], lp["ay"][k], lp["az"][k]]], dtype=float))
-            continue
-        v = np.array([od[f"velocity[{i}]"][k] for i in range(3)], dtype=float)
-        frame = int(od["velocity_frame"][k])
-        if frame == 3 and att is not None:  # BODY_FRD: turn it by the attitude then
-            j = min(np.searchsorted(att["timestamp"], t), len(att["timestamp"]) - 1)
-            w, x, y, z = (float(att[f"q[{i}]"][j]) for i in range(4))
-            r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                          [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                          [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-            v = r @ v
-        elif frame != 1:
-            v = np.full(3, np.nan)
-        f.fix(t, v[None], int(od["reset_counter"][k]))
-        d = float(f.disagreement[0])
-        series.append(((t - t0) * 1e-6, d))
-        if d > best:
-            best, best_t = d, (t - t0) * 1e-6
-        if trip_t is None and f.runaway[0]:
-            trip_t = (t - t0) * 1e-6
-    return {"log": str(path), "limit_mps": limit_mps, "max_dv_mps": best, "max_dv_at_s": best_t,
-            "trip_at_s": trip_t, "series": series}
+    r = sweep(lp["timestamp_sample"].astype(np.int64) - t0,
+              np.stack([lp["ax"], lp["ay"], lp["az"]], axis=1).astype(np.float64),
+              fix_t - t0, vel, od["reset_counter"].astype(np.int64), limits, v_true)
+    return {"log": str(path), **r}
 
 
 def headline(report: dict[str, Any]) -> dict[str, Any]:
     h: dict[str, Any] = {"limit_mps": report["limit_mps"]}
+    if len(report["limits_mps"]) > 1:
+        h = {"limits_mps": report["limits_mps"]}
     for s in report["sets"]:
         for name, d in s["controllers"].items():
             key = f"{s['name']}/{name}"
@@ -371,8 +416,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "replay":
-        # python -m eval.vio_runaway replay <flight.ulg> [limit m/s]
-        r = replay_ulog(argv[1], float(argv[2]) if len(argv) > 2 else 1.0)
+        # python -m eval.vio_runaway replay <flight.ulg> [limit m/s ...]
+        r = replay_ulog(argv[1], [float(v) for v in argv[2:]] or [0.8])
         r.pop("series")
         print(json.dumps(r, indent=2))
         return 0

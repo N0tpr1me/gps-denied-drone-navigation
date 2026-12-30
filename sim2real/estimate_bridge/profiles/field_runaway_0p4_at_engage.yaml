@@ -1,0 +1,15 @@
+# Field-failure profile (docs/runaway-limit.md): field_runaway_at_engage with a slower runaway, 0.4 m/s^2
+# along the wall (ENU +y), in the same dust. At 0.8 m/s (SH_WD_VIO_DV's default) the module's
+# check does not see runaways much under 0.4 m/s^2; these measure what a stricter limit sees.
+# This copy is for the hold runner (keyed to the engage); the _at_hover twin differs only in its anchor.
+name: field_runaway_0p4_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: degrade, at_s: 20.0, duration_s: 20.0, ramp_s: 5.0, noise_m: 0.05,
+     vel_noise_mps: 0.2, walk_mps: 0.1, loss_hz: 0.25, loss_s: 0.5,
+     range_noise_m: 0.05, range_loss_frac: 0.2, range_short_frac: 0.1}
+  - {kind: runaway, at_s: 25.0, duration_s: 15.0, accel_mps2: 0.4, direction: [0.0, 1.0, 0.0]}
