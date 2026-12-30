@@ -9,6 +9,7 @@ bridge.py          EstimateBridge: truth sample in, corrupted sample out; trace 
 run_bridge.py      the in-container process: gz pose/info -> bridge -> MAVLink ODOMETRY
 config.py          estimate profiles (profiles/clean.yaml, profiles/vio_default.yaml)
 field_faults.py    scripted field failures on top of the corruptor (docs/field-faults.md)
+random_faults.py   the same failures drawn from the flight's seed (docs/surprises.md)
 gps.py             a scripted GPS/RTK receiver beside the vision stream, with its own faults
                    (HIL_GPS; profiles with a `gps` block fly with GPS on, gps_on.params;
                    `fused: false` logs it without fusing it, gps_logged.params)
@@ -133,7 +134,9 @@ and loses tracking in bursts, and the forward rangefinder gets noisy, missing an
 returns, all ramping up with a severity). The trace gains a `resets` column, and
 `verify_trace` replays the faults from the profile (the rangefinder's draws are a separate
 stream, so the estimate replay still matches). Each fault ships as a pair, `field_<fault>_at_engage` for the hold
-runner and `field_<fault>_at_hover` for the stock runner.
+runner and `field_<fault>_at_hover` for the stock runner. `field_random_*` scripts none: two or
+three of them are drawn from `--seed` (`random_faults.py`), and the run's own copy of the profile
+names each.
 
 ## Notes
 
