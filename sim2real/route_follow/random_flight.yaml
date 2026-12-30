@@ -1,0 +1,12 @@
+# What a random flight in Gazebo is drawn from (surprise.py, docs/surprises.md): the mock's worlds
+# and surprises (eval/configs/route_follow_surprise.yaml, set random_4), half as long again. `turn` and
+# `weak` stay in the mock: Gazebo cannot swing PX4's compass or tire its motors half way through a
+# flight without changing what else it flies on.
+episode_length_s: 45.0
+route: {arch_prob: 0.3, pinch_prob: 0.2, pinch_frac: [0.7, 0.9], branches: 2, branch_prob: 0.3,
+        climb_deg: [-20.0, 20.0], sharp_turn_prob: 0.15, half_turn_frac: 0.2}
+surprise:
+  events: [4, 5]
+  shift_m: [0.0, 0.3]
+  kinds: [jump, slide, silence, freeze, door, blast, knock, beam_dead, beam_stuck, beam_block,
+          beam_long, fog]

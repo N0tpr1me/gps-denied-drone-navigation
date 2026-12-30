@@ -26,6 +26,7 @@ from sim2real.route_follow.walls import RouteWalls, left_of
 NUM_OBS = 38
 NUM_PUSH = 2  # more, for a policy trained with cfg.push
 NUM_RANGES = 5
+FOG_SHORT, FOG_SHORT_FRAC = 0.2, (0.1, 0.9)  # envs/route_follow/surprise.py
 # The beams, body FLU: forward, left, right, up, down (envs/route_follow/config.py RANGE_DIRS).
 RANGE_DIRS = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
 ROUTE_FIELDS = ("waypoints", "tunnel", "half_width", "half_height", "radius", "speed", "accel",
@@ -197,16 +198,53 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
     ])).astype(np.float32)
 
 
+class BeamFaults:
+    """What a random flight's surprises do to the rangefinders (``envs/route_follow/surprise.py``
+    ``Surprises.beams`` for one drone). ``events`` is ``Events.listed``'s list."""
+
+    def __init__(self, events: list[dict[str, Any]], seed: int = 0) -> None:
+        self.events = events
+        self.rng = np.random.default_rng([int(seed), 0x5B2])
+        self.stuck = np.full(NUM_RANGES, math.nan)
+
+    def _worst(self, kind: str, t: float, size: float | None = None) -> np.ndarray:
+        """(5,): the size of the largest such event going on at each beam, 0 without one."""
+        out = np.zeros(NUM_RANGES)
+        for e in self.events:
+            if e["kind"] == kind and 0 <= t - e["at_s"] < e["duration_s"]:
+                out[e["beam"]] = max(out[e["beam"]], e["size"] if size is None else size)
+        return out
+
+    def __call__(self, r: np.ndarray, t: float) -> np.ndarray:
+        r = r + self._worst("beam_long", t)
+        block = self._worst("beam_block", t)
+        r = np.where(block > 0, r * block, r)
+        stuck = self._worst("beam_stuck", t, 1.0) > 0
+        self.stuck = np.where(stuck, np.where(np.isnan(self.stuck), r, self.stuck), math.nan)
+        r = np.where(stuck, self.stuck, r)
+        lost = self._worst("fog", t).max()
+        if lost > 0:
+            u = self.rng.random((NUM_RANGES, 3))
+            lo, hi = FOG_SHORT_FRAC
+            r = np.where(u[:, 1] < FOG_SHORT, r * (lo + (hi - lo) * u[:, 2]), r)
+            r = np.where(u[:, 0] < lost, math.inf, r)
+        return np.where(self._worst("beam_dead", t, 1.0) > 0, math.inf, r)
+
+
 class Beams:
     """The five rangefinders on the TRUE pose, against the route's exact walls, with the mock's
-    noise and stray readings (``RouteFollowEnv._sample_ranges``; no dust here)."""
+    noise and stray readings (``RouteFollowEnv._sample_ranges``; no dust here) and a random
+    flight's faults."""
 
-    def __init__(self, walls: RouteWalls, cfg: dict[str, Any], seed: int, present: bool = True):
+    def __init__(self, walls: RouteWalls, cfg: dict[str, Any], seed: int, present: bool = True,
+                 events: list[dict[str, Any]] | None = None):
         self.walls, self.cfg, self.present = walls, cfg, present
         self.rng = np.random.default_rng([int(seed), 0x7A6])
+        self.faults = BeamFaults(events, seed) if events else None
 
-    def sample(self, pos: np.ndarray, quat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """(readings, usable), each (5,)."""
+    def sample(self, pos: np.ndarray, quat: np.ndarray, t: float = 0.0
+               ) -> tuple[np.ndarray, np.ndarray]:
+        """(readings, usable), each (5,), ``t`` seconds into the route."""
         c = self.cfg
         if not self.present:
             return np.zeros(NUM_RANGES), np.zeros(NUM_RANGES, dtype=bool)
@@ -216,6 +254,8 @@ class Beams:
         u = self.rng.random((NUM_RANGES, 2))
         r = np.where(u[:, 0] < c["outlier_prob"],
                      c["min_m"] + u[:, 1] * (c["max_m"] - c["min_m"]), r)
+        if self.faults is not None:
+            r = self.faults(r, t)
         return r, np.isfinite(r) & (r >= c["min_m"]) & (r <= c["max_m"])
 
 

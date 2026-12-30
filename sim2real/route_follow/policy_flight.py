@@ -185,7 +185,8 @@ class Flyer:
         push = self.env.get("push") or {}  # a policy older than the input has no such entry
         if push.get("enabled"):
             v.push = observe.PushFilter(push["tau_s"])
-        self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges)
+        self.beams = observe.Beams(self.walls, self.env["ranges"], seed, present=ranges,
+                                   events=self.meta.get("events"))
         centre = self.env.get("centre") or {}
         self.centre = (observe.CentreFilter(centre) if centre.get("enabled") and ranges
                        else None)
@@ -206,7 +207,7 @@ class Flyer:
         if now - self.last_range >= self.range_period - 1e-3:
             since = min(now - self.last_range, 3 * self.range_period)
             self.last_range = now
-            self.ranges = self.beams.sample(*self.truth.get())
+            self.ranges = self.beams.sample(*self.truth.get(), t)
             if self.centre is not None:
                 s, speed = self.walls.target(t)
                 self.centre.update(

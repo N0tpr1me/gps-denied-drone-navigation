@@ -35,6 +35,9 @@ the same score; its window runs from the moment the target starts moving to the 
 ``--no-ranges`` flies it without its rangefinders, ``--centre`` / ``--no-centre`` with or without
 the filter that keeps its position estimate to the middle of the tunnel.
 
+``--routes random`` flies another route on every seed, with things going wrong on the way
+(``surprise.py``, docs/surprises.md); they are listed under ``events`` in its ``config.yaml``.
+
 Each flight writes ``runs/<time>_sitl_route_<route>_<profile>_<commit>/`` (``config.yaml``,
 ``world.sdf``, ``mission.json``, the wind and estimate files and their verification as
 ``sim2real.estimate_bridge.run_estimate``, ``summary.json`` from the flight, ``flight.ulg``,
@@ -80,6 +83,7 @@ from sim2real.gazebo.run_scenario import (
     params_summary,
 )
 from sim2real.gazebo.verify_trace import verify as verify_wind
+from sim2real.route_follow.surprise import RANDOM, random_world, with_faults, with_gusts
 from sim2real.route_follow.world import (
     BENCHMARK,
     RouteWorld,
@@ -128,6 +132,14 @@ def rtf_of(run_dir: Path) -> dict[str, Any]:
             "rtf_min": min(vals) if vals else math.nan, "rtf_n": len(vals)}
 
 
+def world_for(name: str, seed: int | None = None) -> RouteWorld:
+    """A route file's world (with the seed's wind, when one is given) or the seed's random one."""
+    if name == RANDOM:
+        return random_world(seed or 0)
+    rw = load_route_world(name)
+    return rw if seed is None else rw.with_seed(seed)
+
+
 def mission_json(rw: RouteWorld) -> dict[str, Any]:
     """What ``mission_flight.py`` flies: the waypoints as latitude, longitude and height
     above home (the take-off point on the floor, z = 0)."""
@@ -168,7 +180,8 @@ def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = N
     settings = {"history": meta["input"]["history"], "env_cfg": env_cfg,
                 "max_thrust_n": cfg.quad.max_thrust,
                 "hover_thrust_n": cfg.quad.mass * GRAVITY,
-                "thrust_cmd_range": list(cfg.actuation.thrust_cmd_range)}
+                "thrust_cmd_range": list(cfg.actuation.thrust_cmd_range),
+                **({} if rw.events is None else {"events": rw.events.listed()})}
     pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from)
     return settings
 
@@ -296,11 +309,15 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
     prof = load_profile(profile).with_seed(seed).with_anchor_altitude(rw.takeoff_alt_m)
     if prof.rangefinder is not None:
         raise ValueError("route profiles have no wall rangefinder")
+    wind, events = rw.wind(), None
+    if rw.events is not None:
+        events = rw.events.listed()
+        prof = with_faults(prof, events)
+        wind = with_gusts(wind, rw.events)
     px4_params = px4_params_for(prof, params_path)
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(runs_dir, f"{stamp}_sitl_route_{rw.name}_{prof.name}_{commit}")
-    wind = rw.wind()
     write_params(out / "wind_params.txt", wind)
     (out / "estimate_config.yaml").write_text(yaml.safe_dump(prof.to_dict(), sort_keys=False))
     (out / "world.sdf").write_text(world_sdf(rw))
@@ -312,7 +329,8 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
               "world": rw.world_name, "spawn": rw.spawn_pose,
               "waypoints": rw.waypoints.tolist(), "speed_mps": rw.speed,
               "contact_radius_m": contact_radius_m, "disturbance": params_summary(wind),
-              "controller": controller_name(policy, ranges, centre)}
+              "controller": controller_name(policy, ranges, centre),
+              **({} if events is None else {"events": events})}
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     flight = None
     if policy is not None:
@@ -458,7 +476,7 @@ def rescore(batch_dir: Path, contact_radius_m: float) -> dict[str, Any]:
     for old in batch["rows"]:
         out = REPO_ROOT / old["run"]
         report = json.loads((out / "route_summary.json").read_text())
-        rw = load_route_world(old["route"])  # the walls; the wind seed plays no part here
+        rw = world_for(old["route"], old["seed"])
         if (out / "flight.ulg").exists():
             scored = score_flight(out, rw, contact_radius_m)
             report["metrics"] = scored["metrics"]
@@ -543,8 +561,7 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
 
     def one(flight: tuple[str, int]) -> None:
         name, seed = flight
-        rw = load_route_world(name)
-        rw = rw.with_seed(seed) if args.scenario_seed_from_seed else rw
+        rw = world_for(name, seed if args.scenario_seed_from_seed or name == RANDOM else None)
         slot, cpuset = free.get()
         when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
         try:
@@ -588,7 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rescore", type=Path, metavar="BATCH_DIR",
                     help="score a flown batch again from its ulogs and exit")
     ap.add_argument("--routes", nargs="+", default=None,
-                    help=f"route worlds, of {route_world_names()} (default: the benchmark's "
+                    help=f"route worlds, of {route_world_names()}, or '{RANDOM}': another "
+                         "route with other surprises on every seed (default: the benchmark's "
                          f"four, {', '.join(BENCHMARK)})")
     ap.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
     ap.add_argument("--profile", default=DEFAULT_PROFILE, help="estimate profile name or path")
@@ -626,7 +644,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.label or not args.params:
         ap.error("--label and --params are required unless --rescore is given")
     args.routes = args.routes or list(BENCHMARK)
-    worlds = [load_route_world(name) for name in args.routes]  # fail before any flight
+    # Fail before any flight.
+    worlds = [world_for(n, s) for n in args.routes
+              for s in (args.seeds if n == RANDOM else [None])]
     load_profile(args.profile)
     read_params(args.params)
     if args.dry_run:
