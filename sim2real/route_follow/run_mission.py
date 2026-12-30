@@ -33,7 +33,8 @@ take-off from the floor (where the clearance is zero) is not judged.
 link instead of the Mission (``policy_flight.py``), on the same routes, wind and estimate and with
 the same score; its window runs from the moment the target starts moving to the landing.
 ``--no-ranges`` flies it without its rangefinders, ``--centre`` / ``--no-centre`` with or without
-the filter that keeps its position estimate to the middle of the tunnel.
+the filter that keeps its position estimate to the middle of the tunnel, ``--guard`` /
+``--no-guard`` the one that does not believe a position that leaps or freezes.
 
 ``--routes random`` flies another route on every seed, with things going wrong on the way
 (``surprise.py``, docs/surprises.md); they are listed under ``events`` in its ``config.yaml``.
@@ -162,21 +163,23 @@ def policy_window(events: dict[str, float], log_start_s: float) -> tuple[float, 
     return (events["route_start_boot_s"] - log_start_s, events["route_end_boot_s"] - log_start_s)
 
 
-def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = None
-                 ) -> dict[str, Any]:
+def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = None,
+                 guard: bool | None = None) -> dict[str, Any]:
     """Pack the policy and the route for ``policy_flight.py``; returns the settings it flies
     with. The airframe the policy asks thrust of is its training env's. ``centre``: the centre
-    filter on or off (``envs/route_follow/centre.py``; None: as the policy's file says)."""
+    filter on or off (``envs/route_follow/centre.py``; None: as the policy's file says);
+    ``guard``: the same for ``envs/estimate/guard.py``."""
     from envs.route_follow import RouteFollowConfig
     from envs.sims.torch_quad import GRAVITY
     from sim2real.px4.tools.export_policy_header import parse_mlp
     from sim2real.route_follow.observe import pack
 
     meta = json.loads(onnx.with_suffix(".json").read_text())
-    if centre is not None:
-        meta["env_cfg"]["centre"] = {**(meta["env_cfg"].get("centre") or {}), "enabled": centre}
+    for key, on in (("centre", centre), ("guard", guard)):
+        if on is not None:
+            meta["env_cfg"][key] = {**(meta["env_cfg"].get(key) or {}), "enabled": on}
     cfg = RouteFollowConfig.from_dict(meta["env_cfg"])
-    env_cfg = {**meta["env_cfg"], "centre": asdict(cfg.centre)}
+    env_cfg = {**meta["env_cfg"], "centre": asdict(cfg.centre), "guard": asdict(cfg.guard)}
     settings = {"history": meta["input"]["history"], "env_cfg": env_cfg,
                 "max_thrust_n": cfg.quad.max_thrust,
                 "hover_thrust_n": cfg.quad.mass * GRAVITY,
@@ -250,14 +253,16 @@ def score_route(t: np.ndarray, pos: np.ndarray, rw: RouteWorld, window: tuple[fl
     }
 
 
-def controller_name(policy: Path | None, ranges: bool = True, centre: bool | None = None) -> str:
+def controller_name(policy: Path | None, ranges: bool = True, centre: bool | None = None,
+                    guard: bool | None = None) -> str:
     if policy is None:
         return "stock PX4 Mission mode"
-    if centre is None:
-        env = json.loads(policy.with_suffix(".json").read_text())["env_cfg"]
-        centre = bool((env.get("centre") or {}).get("enabled"))
+    env = json.loads(policy.with_suffix(".json").read_text())["env_cfg"]
+    on = {key: bool((env.get(key) or {}).get("enabled")) if want is None else want
+          for key, want in (("centre", centre), ("guard", guard))}
     return f"policy {policy.stem}" + (
-        " without rangefinders" if not ranges else " with the centre filter" if centre else "")
+        " without rangefinders" if not ranges else " with the centre filter" if on["centre"]
+        else "") + (" and the estimate guard" if on["guard"] else "")
 
 
 def docker_command(image: str, out: Path, rw: RouteWorld, name: str, env: dict[str, str],
@@ -303,8 +308,8 @@ def score_flight(out: Path, rw: RouteWorld, contact_radius_m: float) -> dict[str
 
 def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: str,
             runs_dir: Path, container: str, cpuset: str | None, contact_radius_m: float,
-            policy: Path | None = None, ranges: bool = True, centre: bool | None = None
-            ) -> dict[str, Any]:
+            policy: Path | None = None, ranges: bool = True, centre: bool | None = None,
+            guard: bool | None = None) -> dict[str, Any]:
     """One flight: write its files, fly it in the image, verify and score it."""
     prof = load_profile(profile).with_seed(seed).with_anchor_altitude(rw.takeoff_alt_m)
     if prof.rangefinder is not None:
@@ -329,12 +334,12 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
               "world": rw.world_name, "spawn": rw.spawn_pose,
               "waypoints": rw.waypoints.tolist(), "speed_mps": rw.speed,
               "contact_radius_m": contact_radius_m, "disturbance": params_summary(wind),
-              "controller": controller_name(policy, ranges, centre),
+              "controller": controller_name(policy, ranges, centre, guard),
               **({} if events is None else {"events": events})}
     (out / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     flight = None
     if policy is not None:
-        write_policy(out / "policy.npz", policy, rw, centre)
+        write_policy(out / "policy.npz", policy, rw, centre, guard)
         flight = ["policy_flight.py", "--policy", "/out/policy.npz", "--seed", str(seed),
                   *([] if ranges else ["--no-ranges"])]
     cmd = docker_command(image, out, rw, container, to_environment(px4_params), cpuset, flight)
@@ -549,7 +554,7 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
                              "seeds": list(args.seeds), "host": host_label(len(slots)),
                              "jobs": len(slots), "rows": [],
                              "controller": controller_name(args.policy, not args.no_ranges,
-                                                           args.centre),
+                                                           args.centre, args.guard),
                              "gps": "off" if load_profile(args.profile).gps is None else "on"}
     flights = [(name, seed) for name in args.routes for seed in args.seeds]
     order = {f: i for i, f in enumerate(flights)}
@@ -567,7 +572,7 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
         try:
             report = fly_one(rw, args.profile, seed, params, args.image, args.runs_dir,
                              f"px4-route-{stamp}-{slot}", cpuset, args.contact_radius_m,
-                             args.policy, not args.no_ranges, args.centre)
+                             args.policy, not args.no_ranges, args.centre, args.guard)
         except Exception as exc:
             print(f"{name} seed {seed}: {type(exc).__name__}: {exc}", flush=True)
             return
@@ -617,6 +622,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--centre", action=argparse.BooleanOptionalAction, default=None,
                     help="with --policy: the centre filter on or off (default: as the policy's "
                          "file says; envs/route_follow/centre.py)")
+    ap.add_argument("--guard", action=argparse.BooleanOptionalAction, default=None,
+                    help="with --policy: the guard against a leaping or frozen estimate on or "
+                         "off (default: as the policy's file says; envs/estimate/guard.py)")
     ap.add_argument("--no-scenario-seed", dest="scenario_seed_from_seed", action="store_false",
                     help="keep each route file's wind seed instead of the flight's seed")
     ap.add_argument("--image", default=DEFAULT_IMAGE)

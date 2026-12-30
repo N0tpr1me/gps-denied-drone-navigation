@@ -109,3 +109,15 @@ def test_torch_and_numpy_agree_and_drones_do_not_mix():
             for a, b in zip(got, want, strict=True):
                 np.testing.assert_allclose(a[s].numpy(), b, atol=1e-9)
     assert float(many.size.max()) > 0.5
+
+
+def test_ekf2_without_a_position_is_flown_through_too():
+    g = PositionGuard(CFG, 1, DT, np)
+    x = np.array([[1.0, 0.0, 0.0]])
+    for k in range(600):
+        t = k * DT
+        lost = t > 4.0  # what it said last stays there
+        p, _, alone, _ = g.step(x * min(t, 4.0), x, x * k, np.array([False]), 0.0 * x, DT,
+                                np.array([lost]))
+        assert abs(p[0, 0] - t) < 0.02 or t < 4.05
+    assert alone[0]

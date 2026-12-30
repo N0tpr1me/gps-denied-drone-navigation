@@ -91,12 +91,14 @@ class PositionGuard:
         self.coasting[ids] = False
         # The new drone has no past: it starts where it is now (step fills it in).
 
-    def step(self, pos: Any, vel: Any, fix: Any, stale: Any, dv: Any, dt: float
-             ) -> tuple[Any, Any, Any, Any]:
+    def step(self, pos: Any, vel: Any, fix: Any, stale: Any, dv: Any, dt: float,
+             lost: Any = None) -> tuple[Any, Any, Any, Any]:
         """EKF2's ``pos`` and ``vel`` (N, 3), the camera's last position ``fix`` (N, 3), whether
         it is ``stale`` (N,) and the speed gained since the last step by the accelerometer ``dv``
-        (N, 3). Returns the position and the velocity to fly on, whether they are dead reckoned
-        (N,) and for how long already (N,) s."""
+        (N, 3). ``lost`` (N,): EKF2 has stopped giving a position altogether, as it does once the
+        camera has been silent for 5 s; the same dead reckoning takes over. Returns the position
+        and the velocity to fly on, whether they are dead reckoned (N,) and for how long already
+        (N,) s."""
         c, xp = self.cfg, self.xp
         p, v, dv = pos[:, :2], vel[:, :2], dv[:, :2]
         first = self.seen == 0
@@ -115,6 +117,7 @@ class PositionGuard:
         self.last_fix = xp.where(same[:, None], self.last_fix, fix)
         self.same_s = xp.where(same, self.same_s + dt, 0.0 * self.same_s)
         frozen = self.same_s >= c.frozen_s
+        frozen = frozen if lost is None else frozen | (lost & ~first)
 
         # A leap: more than the drone can have flown since the last step.
         step = p - self.last_pos - v * dt
