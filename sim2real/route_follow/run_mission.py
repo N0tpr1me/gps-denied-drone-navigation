@@ -56,6 +56,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import queue
 import statistics
 import subprocess
@@ -573,8 +574,10 @@ def run_batch(args: argparse.Namespace) -> dict[str, Any]:
         when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
         try:
             report = fly_one(rw, args.profile, seed, params, args.image, args.runs_dir,
-                             f"px4-route-{stamp}-{slot}", cpuset, args.contact_radius_m,
-                             args.policy, not args.no_ranges, args.centre, args.guard)
+                             # the process too: two batches can start in the same second
+                             f"px4-route-{stamp}-{os.getpid()}-{slot}", cpuset,
+                             args.contact_radius_m, args.policy, not args.no_ranges,
+                             args.centre, args.guard)
         except Exception as exc:
             print(f"{name} seed {seed}: {type(exc).__name__}: {exc}", flush=True)
             return

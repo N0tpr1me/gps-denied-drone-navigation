@@ -16,7 +16,8 @@ EKF2's position, its velocity, the camera's own messages and the accelerometer:
 
 - A step in the position larger than ``leap_m`` beyond what the velocity explains is taken out again
   (``offset``). After a gap in the camera's messages a step is EKF2 putting its own dead reckoning
-  right, and is let through up to what that can have gathered (``imu_mps2``).
+  right, and is let through up to what that can have gathered (``imu_mps2``); after ``blind_s``
+  without a camera the camera is believed whatever it says, since nothing else is left to go by.
 - If the position later creeps back the way it leapt while the velocity says the drone does not
   move that way, the offset is given back as it goes.
 - If the camera's position has not changed at all for ``frozen_s`` (a live one always has noise on
@@ -44,7 +45,8 @@ class GuardConfig:
     enabled: bool = False
     leap_m: float = 0.2  # a step this much larger than the velocity explains is a leap
     gap_s: float = 1.0  # for so long after the camera was silent a step may be a correction,
-    imu_mps2: float = 0.3  # as large as an accelerometer error of this can explain
+    imu_mps2: float = 0.3  # as large as an accelerometer error of this can explain,
+    blind_s: float = 3.0  # and after a silence this long as large as it likes
     frozen_s: float = 0.12  # the camera's position unchanged for this long: frozen
     agree_m: float = 0.5  # EKF2 is back when it is this near the dead reckoning
     agree_s: float = 0.2  # for this long,
@@ -52,7 +54,7 @@ class GuardConfig:
     blend_s: float = 1.0  # what is left between the two then fades with this time constant
 
     def __post_init__(self) -> None:
-        if min(self.leap_m, self.gap_s, self.frozen_s, self.agree_m, self.agree_s,
+        if min(self.leap_m, self.gap_s, self.blind_s, self.frozen_s, self.agree_m, self.agree_s,
                self.give_up_s, self.blend_s) <= 0 or self.imu_mps2 < 0:
             raise ValueError("guard's distances and times must be positive")
 
@@ -79,6 +81,7 @@ class PositionGuard:
         self.seen = z(n)  # steps since the reset, for the first one's sake
         self.same_s = z(n)  # how long the camera's position has not changed
         self.gap, self.since_gap = z(n), z(n) + 1e3  # the last silence: how long, how long ago
+        self.blind = z(n) > 0  # it was longer than blind_s
         self.p, self.v = z(n, 2), z(n, 2)  # the dead reckoning
         self.coast_s, self.live_s, self.near_s = z(n), z(n), z(n)
         self.coasting = z(n) > 0
@@ -89,7 +92,7 @@ class PositionGuard:
                   self.v, self.coast_s, self.live_s, self.near_s):
             x[ids] = 0.0
         self.since_gap[ids] = 1e3
-        self.coasting[ids] = False
+        self.coasting[ids] = self.blind[ids] = False
         # The new drone has no past: it starts where it is now (step fills it in).
 
     def step(self, pos: Any, vel: Any, fix: Any, stale: Any, dv: Any, dt: float,
@@ -115,6 +118,7 @@ class PositionGuard:
         self.gap = xp.where(stale, xp.where(self.since_gap > 0, 0.0 * self.gap, self.gap) + dt,
                             self.gap)
         self.since_gap = xp.where(stale, 0.0 * self.since_gap, self.since_gap + dt)
+        self.blind = (stale & (self.gap >= c.blind_s)) | (self.blind & (self.since_gap < c.gap_s))
         same = (fix == self.last_fix).all(-1) & ~stale & ~first
         self.last_fix = xp.where(same[:, None], self.last_fix, fix)
         self.same_s = xp.where(same, self.same_s + dt, 0.0 * self.same_s)
@@ -126,7 +130,7 @@ class PositionGuard:
         self.last_pos = 1.0 * p
         far = xp.sqrt((step * step).sum(-1))
         allowed = c.leap_m + (self.since_gap < c.gap_s) * (0.5 * c.imu_mps2 * self.gap * self.gap)
-        leap = (far > allowed) & ~self.coasting & ~frozen & ~first
+        leap = (far > allowed) & ~self.blind & ~self.coasting & ~frozen & ~first
         # Creeping back the way it came: the same, bit by bit.
         length = xp.sqrt((self.offset * self.offset).sum(-1))
         way = self.offset / (length + 1e-9)[:, None]
@@ -169,6 +173,7 @@ class PositionGuard:
         # another place, which is a leap.
         far = (off * off).sum(-1) > (c.leap_m + c.agree_m + 0.5 * c.imu_mps2 * self.coast_s
                                      * self.coast_s) ** 2
+        far = far & ~self.blind
         self.offset = xp.where((done & home)[:, None], 0.0 * self.offset, self.offset)
         moved = (done & far)[:, None]
         self.offset = xp.where(moved, self.offset + off, self.offset)

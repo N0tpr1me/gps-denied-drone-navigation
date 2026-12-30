@@ -81,12 +81,14 @@ class CentreFilter:
         self.wall_dir, self.wall_at = z(num_envs, 3), z(num_envs) + math.nan
         self.wall_m = z(num_envs)  # flown toward it since then, m
         self.width = z(num_envs, 2)  # the passage across and up, m; 0: not measured yet
+        self.widest = z(num_envs)  # across, the widest it has been
         self.new_width, self.new_for = z(num_envs, 2), z(num_envs, 2)  # a new one, seen for m
         self.last = z(num_envs, 2, 5) + math.inf  # the two readings before; inf: no return
         self.open_s = z(num_envs)  # how long there has been no roof, s
 
     def reset(self, ids: torch.Tensor) -> None:
-        for x in (self.offset, self.rate, self.width, self.new_width, self.new_for, self.open_s):
+        for x in (self.offset, self.rate, self.width, self.widest, self.new_width, self.new_for,
+                  self.open_s):
             x[ids] = 0.0
         self.was_stale[ids] = False
         self.mark_last[ids] = self.wall_at[ids] = math.nan
@@ -173,6 +175,7 @@ class CentreFilter:
             self.width[:, i] = torch.where(seen, width, self.width[:, i])
             self.new_width[:, i] = torch.where(seen, new, self.new_width[:, i])
             self.new_for[:, i] = torch.where(seen, belief, self.new_for[:, i])
+        self.widest = torch.maximum(self.widest, self.width[:, 0])
         solid = self._solid(moved, pos, body, r, ok)
         down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
                            solid)
@@ -245,8 +248,12 @@ class CentreFilter:
                            hw * torch.sqrt((1.0 - rho2).clamp(min=0.0)))
         miss = hit[:, 0] - room
         # A wall that is too near counts whatever the passage's width is doing (the last of a
-        # tunnel narrows), by as much as that leaves; one too far only while it is steady.
-        slack = c.ahead_slack_m + torch.where(sure, 0.0, 0.5 * other[:, 0])
+        # tunnel narrows), by as much as that leaves; one too far only while it is steady, and by
+        # what it is too far for the widest the passage has been: past the turn at the end of a
+        # narrow stretch it may be that wide again.
+        far = 0.5 * (self.widest - self.width[:, 0]) / torch.sin(ang).clamp(min=0.1)
+        slack = c.ahead_slack_m + torch.where(
+            miss > 0, far, torch.where(sure, 0.0, 0.5 * other[:, 0]))
         short = miss.sign() * (miss.abs() - slack).clamp(min=0.0)
         short = torch.where(corner, short, short.clamp(max=0.0))  # a tunnel may go on past the end
         short = torch.where(down & solid & (ang > c.corner_rad[0]), short, torch.zeros_like(short))

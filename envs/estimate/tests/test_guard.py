@@ -56,6 +56,15 @@ def test_after_a_silence_a_step_is_a_correction():
     np.testing.assert_allclose(p, t, atol=0.03)
 
 
+def test_after_a_long_silence_the_camera_is_believed_whatever_it_says():
+    """EKF2's tilt was 4 deg off, so 3.5 s without a camera took it 4.8 m away (Gazebo, random seed
+    20): the way back is no leap, and taken for one it left the drone 5 m off for good."""
+    silent = lambda t: 4.0 < t < 7.5  # noqa: E731
+    t, p, _, _ = fly(12.0, lambda t: t - (0.4 * (t - 4.0) ** 2 if silent(t) else 0.0),
+                     stale=silent)
+    np.testing.assert_allclose(p[t > 7.6], t[t > 7.6], atol=0.03)
+
+
 def test_a_frozen_picture_is_flown_through_on_the_accelerometer():
     """EKF2 stands still from 4 to 7 s, as the camera does; the drone is speeding up."""
     speed = lambda t: 1.0 + 0.1 * max(t - 4.0, 0.0)  # noqa: E731

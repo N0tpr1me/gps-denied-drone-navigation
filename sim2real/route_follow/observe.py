@@ -108,6 +108,7 @@ class CentreFilter:
         self.wall_dir, self.wall_at, self.wall_m = np.zeros(3), math.nan, 0.0
         self.marks: list[tuple[np.ndarray, float, float] | None] = [None] * 3
         self.width, self.new_width, self.new_for = np.zeros(2), np.zeros(2), np.zeros(2)
+        self.widest = 0.0
         self.last = np.full((2, NUM_RANGES), math.inf)
         self.open_s = 0.0
 
@@ -167,6 +168,7 @@ class CentreFilter:
             self.rate = self.rate - (gains[i][1] * share * err * across if stale or near and i == 0
                                      else forget(across))
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
+        self.widest = max(self.widest, float(self.width[0]))
         solid = self._solid(moved, pos, body, r, ok)
         down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
                            solid)
@@ -217,7 +219,8 @@ class CentreFilter:
                 round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
                 room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
             miss = hit[0] - room
-            slack = c.ahead_slack_m + (0.0 if sure else 0.5 * other[0])
+            far = 0.5 * (self.widest - self.width[0]) / max(math.sin(ang), 0.1)
+            slack = c.ahead_slack_m + (far if miss > 0 else 0.0 if sure else 0.5 * other[0])
             err = math.copysign(max(abs(miss) - slack, 0.0), miss)
             err = err if corner else min(err, 0.0)
         across = float(body[:, 1] @ frame[:, 1])

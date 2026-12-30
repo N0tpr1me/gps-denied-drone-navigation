@@ -146,6 +146,16 @@ def test_a_turn_whose_far_wall_is_too_far_off_is_further_on():
     assert float(p.fly(3.0)[0]) == pytest.approx(-(1.0 - 0.2), abs=0.06)
 
 
+def test_a_turn_at_the_end_of_a_narrow_stretch_is_no_further_on():
+    """Its far wall stands as far out as the passage was wide before (found in Gazebo, a mine
+    drift: the drone turned 0.4 m late, docs/surprises.md)."""
+    p = Passage(turn=math.radians(60.0))
+    p.end = 20.0
+    p.wall = p.end + HALF / math.sin(p.turn)
+    p.fly(8.0)
+    assert abs(float(p.fly(8.0, left=0.7 * HALF, right=0.7 * HALF)[0])) < 0.02
+
+
 def test_a_forward_beam_that_hangs_moves_nothing():
     p = Passage()
     p.fly(3.0)
