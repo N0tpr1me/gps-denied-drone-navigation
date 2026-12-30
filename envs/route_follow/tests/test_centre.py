@@ -110,6 +110,11 @@ def test_a_passage_that_opens_to_one_side_only_moves_nothing(beam):
     p = Passage()
     p.fly(3.0)
     assert p.fly(9.0, **{beam: HALF + 2.3}).abs().max() < 0.02
+    # Right again only when the drone has come to rest: what was seen before is not believed on
+    # the strength of readings that say otherwise (Gazebo, random seed 3: 1 m short of the end).
+    p.fly(1.0, speed=0.0, **{beam: HALF + 2.3})
+    assert p.fly(3.0, speed=0.0).abs().max() < 0.02
+    assert p.f.width[0].tolist() == pytest.approx([2 * HALF] * 2, abs=0.05)
 
 
 def test_one_stray_reading_moves_nothing():

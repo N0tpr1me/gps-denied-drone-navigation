@@ -146,7 +146,7 @@ class CentreFilter:
             near = (now - width).abs() <= c.same_m
             # The line runs down the middle of the new width too, or it is no passage's width.
             fits = (wall_a + wall_b).abs() <= 2.0 * c.start_max_m
-            take = (belief >= need) & ((new - width).abs() > c.same_m) & fits
+            take = again & (belief >= need) & ((new - width).abs() > c.same_m) & fits
             eased = width + (now - width) * moved.clamp(max=1.0)
             width = torch.where(take, new, torch.where(near, eased, width))
             err_a, err_b = wall_a - 0.5 * width, wall_b + 0.5 * width
