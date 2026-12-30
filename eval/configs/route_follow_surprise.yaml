@@ -25,7 +25,7 @@ params:
     episode_length_s: 30.0
     contact_radius_m: 0.40
     push: {enabled: true}
-    ranges: {present_prob: 1.0, outlier_prob: 0.01}
+    ranges: {present_prob: 1.0, outlier_prob: 0.01, hung_s: 0.3}
     centre: {enabled: true}
     guard: {enabled: true}
     wait: {enabled: true}
@@ -71,5 +71,5 @@ smoke:
     episode_length_s: 10.0
     contact_radius_m: 0.40
     push: {enabled: true}
-    ranges: {present_prob: 1.0}
+    ranges: {present_prob: 1.0, hung_s: 0.3}
     centre: {enabled: true}

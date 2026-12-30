@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,6 +23,8 @@ from sim2real.route_follow.surprise import (
     with_gusts,
 )
 from sim2real.route_follow.world import world_sdf
+
+V3 = Path(__file__).resolve().parents[3] / "training/policies/route_follow_v3.json"
 
 
 def event(kind: str, at: float = 3.0, seconds: float = 2.0, size: float = 1.0, beam: int = 1,
@@ -108,6 +111,18 @@ def test_the_rangefinders_fail_as_in_the_mock() -> None:
         want = s.beams(torch.as_tensor(r)[None], torch.tensor([t], dtype=torch.float64))[0]
         np.testing.assert_allclose(ours(r, t), want.numpy())
     assert ours(np.ones(5), 0.5).tolist() == [1.0] * 5
+
+
+def test_a_beam_that_hangs_is_not_used() -> None:
+    cfg = json.loads(V3.read_text())["env_cfg"]["ranges"] | {"outlier_prob": 0.0}
+    world = random_world(101)
+    beams = observe.Beams(world.walls, cfg, 1, events=[event("beam_stuck", 1.0, 2.0, 1.0, 1)])
+    at = world.walls.point_at(1.0)
+    ok = {round(t, 2): beams.sample(at, np.array([1.0, 0.0, 0.0, 0.0]), t)[1].tolist()
+          for t in np.arange(0.0, 4.0, 0.05)}
+    hung = [t for t, good in ok.items() if not good[1]]
+    assert 1.25 < min(hung) < 1.45 and 2.9 < max(hung) < 3.05
+    assert all(good[2] for good in ok.values())
 
 
 def test_fog_loses_as_many_readings_as_it_says() -> None:

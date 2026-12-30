@@ -130,6 +130,23 @@ def test_rangefinders():
     assert 0.4 < lost < 0.6 and 0.14 < short < 0.26
 
 
+def test_a_beam_that_hangs_is_not_used():
+    """The same reading again and again for hung_s; a live one has noise on it."""
+    env = RouteFollowEnv(RouteFollowConfig.from_dict(
+        {**BASE, "ranges": {"present_prob": 1.0, "hung_s": 0.3}, "surprise": {"events": 1}}), 2)
+    env.surprises = one("beam_stuck", at=1.0, seconds=2.0)
+    pd = RoutePd(env)
+    obs, _ = env.get_observations()
+    used = {}
+    for _ in range(round(4.0 / env.dt)):
+        obs, *_ = env.step(pd(obs))
+        used[round(float(env.episode_time[0]), 3)] = env.range_input()[1][0, 1:].tolist()
+    used = {t: ok for t, ok in used.items() if t > 0.1}  # from the first reading on
+    hung = [t for t, ok in used.items() if not ok[0]]
+    assert 1.25 < min(hung) < 1.45 and 2.9 < max(hung) < 3.1
+    assert all(all(ok[1:]) for ok in used.values())
+
+
 def test_a_knock_changes_the_speed_by_its_size():
     cfg = SurpriseConfig(events=(1, 1), kinds=("knock",))
     ev = draw(cfg, 5, np.full(5, 20.0), np.random.default_rng(0))

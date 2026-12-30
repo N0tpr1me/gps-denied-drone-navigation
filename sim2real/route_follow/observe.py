@@ -161,8 +161,9 @@ class CentreFilter:
             self.rate -= gains[i][1] * stale * err * across
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
         solid = self._solid(moved, pos, body, r, ok)
-        self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok, solid)
-        self._marks(gain, rate_gain, pos, body, r, ok, (stale, lone, lone))
+        down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
+                           solid)
+        self._marks(gain, rate_gain, pos, body, r, ok, (stale and down, lone, lone))
         self.open_s = self.open_s + dt if ok[4] and not ok[3] else 0.0
         if self.open_s > c.open_after_s:
             self.offset *= math.exp(-dt / c.open_tau_s)
@@ -187,10 +188,10 @@ class CentreFilter:
 
     def _ahead(self, gain: float, rate_gain: float, pos: np.ndarray, line: np.ndarray,
                frame: np.ndarray, left: float, turn: float, body: np.ndarray, r: np.ndarray,
-               ok: np.ndarray, solid: bool) -> None:
+               ok: np.ndarray, solid: bool) -> bool:
         c = self.cfg
         if not (self.width > 0).all():
-            return
+            return False
         other = np.abs(self.new_width - self.width)
         sure = bool(((other <= c.same_m) & (self.new_for >= c.narrow_m)).all())
         hw, hh = 0.5 * np.maximum(self.width, 1e-3)
@@ -199,19 +200,19 @@ class CentreFilter:
         off = (pos + self.offset - line) @ frame
         off[0] -= left
         err = 0.0
-        if solid and ang > c.corner_rad[0]:
-            beam = (body[:, 0] @ frame) * r[0]
-            hit = off + beam
-            rho2 = (hit[1] / hw) ** 2 + (hit[2] / hh) ** 2
-            if rho2 < c.ahead_frac ** 2 and beam[0] > c.ahead_cos * r[0]:
-                room = hw * math.sqrt(1.0 - rho2)
-                if corner:
-                    round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
-                    room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
-                miss = hit[0] - room
-                slack = c.ahead_slack_m + (0.0 if sure else 0.5 * other[0])
-                err = math.copysign(max(abs(miss) - slack, 0.0), miss)
-                err = err if corner else min(err, 0.0)
+        beam = (body[:, 0] @ frame) * (r[0] if ok[0] else 0.0)
+        hit = off + beam
+        rho2 = (hit[1] / hw) ** 2 + (hit[2] / hh) ** 2
+        down = bool(ok[0] and rho2 < c.ahead_frac ** 2 and beam[0] > c.ahead_cos * r[0])
+        if down and solid and ang > c.corner_rad[0]:
+            room = hw * math.sqrt(1.0 - rho2)
+            if corner:
+                round_hw = hw * math.sqrt(1.0 - (hit[2] / hh) ** 2)
+                room = (round_hw + hit[1] * side * math.cos(turn)) / max(math.sin(ang), 0.1)
+            miss = hit[0] - room
+            slack = c.ahead_slack_m + (0.0 if sure else 0.5 * other[0])
+            err = math.copysign(max(abs(miss) - slack, 0.0), miss)
+            err = err if corner else min(err, 0.0)
         across = float(body[:, 1] @ frame[:, 1])
         beside = r[1] if (turn > 0) == (across > 0) else r[2]
         if sure and corner and abs(across) > c.ahead_cos and abs(
@@ -223,7 +224,7 @@ class CentreFilter:
             self.offset -= gain * err * frame[:, 0]
             self.wall_at -= gain * err * float(frame[:, 0] @ self.wall_dir)
             self.rate -= rate_gain * err * frame[:, 0]
-
+        return down
 
     def _marks(self, gain: float, rate_gain: float, pos: np.ndarray, body: np.ndarray,
                r: np.ndarray, ok: np.ndarray, use: tuple[bool, bool, bool]) -> None:
@@ -335,6 +336,7 @@ class Beams:
         self.walls, self.cfg, self.present = walls, cfg, present
         self.rng = np.random.default_rng([int(seed), 0x7A6])
         self.faults = BeamFaults(events, seed) if events else None
+        self.raw, self.same_s = np.full(NUM_RANGES, math.nan), np.zeros(NUM_RANGES)
 
     def sample(self, pos: np.ndarray, quat: np.ndarray, t: float = 0.0
                ) -> tuple[np.ndarray, np.ndarray]:
@@ -350,6 +352,10 @@ class Beams:
                      c["min_m"] + u[:, 1] * (c["max_m"] - c["min_m"]), r)
         if self.faults is not None:
             r = self.faults(r, t)
+        if c.get("hung_s"):  # a policy older than the setting has no such entry
+            self.same_s = np.where(r == self.raw, self.same_s + 1.0 / c["rate_hz"], 0.0)
+            self.raw = r
+            r = np.where(self.same_s >= c["hung_s"], math.inf, r)
         return r, np.isfinite(r) & (r >= c["min_m"]) & (r <= c["max_m"])
 
 

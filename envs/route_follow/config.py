@@ -167,6 +167,9 @@ class RouteRanges:
     max_m: float = 8.0
     obs_max_m: float = 4.0
     trace_iters: int = 40  # sphere-tracing steps per beam (envs/route_follow/geometry.py)
+    # A rangefinder whose reading has not changed at all for this long hangs, and is not used until
+    # it moves again: a live one always has noise on it (docs/surprises.md). 0: not looked at.
+    hung_s: float = 0.0
 
     def __post_init__(self) -> None:
         _pairs(self)
@@ -178,8 +181,8 @@ class RouteRanges:
             raise ValueError("dust_short_frac must lie in (0, 1]")
         if self.rate_hz <= 0 or not 0 < self.min_m < self.max_m or self.obs_max_m <= 0:
             raise ValueError("need rate_hz > 0, 0 < min_m < max_m and obs_max_m > 0")
-        if self.trace_iters < 1:
-            raise ValueError("trace_iters must be >= 1")
+        if self.trace_iters < 1 or self.hung_s < 0:
+            raise ValueError("need trace_iters >= 1 and hung_s >= 0")
 
     @property
     def active(self) -> bool:

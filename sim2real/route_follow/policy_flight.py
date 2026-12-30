@@ -184,6 +184,12 @@ class Truth:
             return self.pose
 
 
+TRACE = ("boot_s", "route_s", "pace", "stale", "gap_s", "ekf_x", "ekf_y", "ekf_z", "ekf_vx",
+         "ekf_vy", "ekf_vz", "x", "y", "z", "vx", "vy", "vz", "qw", "qx", "qy", "qz", "off_x",
+         "off_y", "off_z", "rate_x", "rate_y", "rate_z", "front", "left", "right", "down", "up",
+         "cmd_wx", "cmd_wy", "cmd_wz", "cmd_thrust")
+
+
 class Flyer:
     """One tick after another: observation, network, command."""
 
@@ -214,6 +220,7 @@ class Flyer:
         self.ticks: list[float] = []
         self.worst_error = 0.0
         self.stale_ticks = 0
+        self.trace: list[np.ndarray] = []  # what it flew on, tick by tick (TRACE)
 
     def tick(self, t: float) -> float:
         """One command ``t`` seconds after the route started; returns the distance from the
@@ -258,6 +265,12 @@ class Flyer:
                                                  self.hover_cmd))
         error = float(np.linalg.norm(pos - self.walls.point_at(self.walls.target_s(on_route))))
         self.worst_error = max(self.worst_error, error)
+        none = np.zeros(3)
+        self.trace.append(np.concatenate([
+            [self.v.boot_at(now), on_route, pace, stale, gap], self.v.pos, self.v.vel, pos, vel,
+            self.v.quat, *((none, none) if self.centre is None
+                           else (self.centre.offset, self.centre.rate)),
+            np.where(self.ranges[1], self.ranges[0], math.nan), self.action]))
         return error
 
 
@@ -344,6 +357,8 @@ def fly(args: argparse.Namespace) -> dict:
                       "worst_gap_ms": round(float(gaps.max() * 1e3), 1),
                       "late_ticks": int(np.sum(gaps > 2 * dt)),
                       "stale_ticks": flyer.stale_ticks, "alone_ticks": flyer.alone_ticks}
+    np.savez_compressed(args.out.with_name("policy_trace.npz"), names=np.array(TRACE),
+                        trace=np.array(flyer.trace, dtype=np.float32))
     result["waited_s"] = round(flyer.clock.now - flyer.clock.t, 2)
     result["worst_error_on_estimate_m"] = round(flyer.worst_error, 3)
     v.command(mavlink.MAV_CMD_NAV_LAND, 0, 0, 0, nan, nan, nan, nan)

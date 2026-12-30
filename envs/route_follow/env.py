@@ -190,6 +190,8 @@ class RouteFollowEnv:
         self.range_present = torch.zeros(n, NUM_RANGES, dtype=torch.bool, device=dev)
         self.range_meas = torch.full((n, NUM_RANGES), math.inf, dtype=dt, device=dev)
         self.range_sampled = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.range_raw = torch.full_like(self.range_meas, math.nan)  # as it came, and for how
+        self.range_same_s = torch.zeros_like(self.range_meas)  # long it has not changed
         self.range_dusty = torch.zeros(n, dtype=torch.bool, device=dev)
         self.global_step = 0
         self.term_reason = torch.zeros(n, dtype=torch.long, device=dev)
@@ -321,6 +323,7 @@ class RouteFollowEnv:
             self.centre.reset(env_ids)
         self.range_meas[env_ids] = math.inf
         self.range_sampled[env_ids] = False
+        self.range_raw[env_ids] = math.nan
         if cfg.ambient.active:
             self._draw_ambient(env_ids)
         self._update_target()
@@ -355,6 +358,7 @@ class RouteFollowEnv:
             self.guard.reset(ids)
         self.range_meas[:] = math.inf
         self.range_sampled[:] = False
+        self.range_raw[:] = math.nan
         self._observe()
 
     # ------------------------------------------------------------ sensors and air
@@ -388,6 +392,11 @@ class RouteFollowEnv:
                             torch.full_like(r, math.inf), r)
         if self.surprises is not None:
             r = self.surprises.beams(r, self.episode_time)
+        if rc.hung_s > 0:
+            self.range_same_s = torch.where(
+                r == self.range_raw, self.range_same_s + self.range_period_steps * self.dt, 0.0)
+            self.range_raw = r
+            r = torch.where(self.range_same_s >= rc.hung_s, math.inf, r)
         self.range_meas = r
         self.range_sampled[:] = True
         if self.centre is not None:

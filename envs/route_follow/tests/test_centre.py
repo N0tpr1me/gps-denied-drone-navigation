@@ -24,6 +24,7 @@ class Passage:
         self.true, self.drift = torch.zeros(3), torch.zeros(3)
         self.turn, self.left, self.half, self.silent = turn, left, half, False
         self.wall, self.end = math.inf, math.nan  # where a wall ahead and the segment's end are
+        self.nose = 0.0  # up, rad
 
     def fly(self, seconds: float, speed: float = 1.0, **beams: float) -> torch.Tensor:
         """Fly on and return the error left in the corrected position. ``beams`` replace a
@@ -32,9 +33,12 @@ class Passage:
         for _ in range(round(seconds / DT)):
             self.true[0] += speed * DT
             y, z = float(self.true[1]), float(self.true[2])
-            r = dict(zip(names, (self.wall - float(self.true[0]), HALF - y, HALF + y, HALF - z,
-                                 HALF + z), strict=True))
+            sin, cos = math.sin(self.nose), math.cos(self.nose)
+            roof = (HALF - z if sin > 0 else HALF + z) / max(abs(sin), 1e-6)
+            r = dict(zip(names, (min((self.wall - float(self.true[0])) / cos, roof), HALF - y,
+                                 HALF + y, (HALF - z) / cos, (HALF + z) / cos), strict=True))
             r |= beams
+            body = torch.tensor([[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]])
             est = self.true + self.drift
             line = torch.tensor([float(self.true[0]), 0.0, 0.0])
             reading = torch.tensor([[r[k] for k in names]])
@@ -42,7 +46,7 @@ class Passage:
             self.f.update(DT, torch.tensor([speed * DT]), est[None], line[None],
                           torch.eye(3)[None], torch.tensor([[self.half, math.inf]]),
                           torch.tensor([left]), torch.tensor([self.turn]),
-                          torch.eye(3)[None], reading, reading < 8.0,
+                          body[None], reading, reading < 8.0,
                           torch.tensor([self.silent]))
         return self.drift + self.f.offset[0]
 
@@ -150,7 +154,9 @@ def test_with_the_camera_silent_the_walls_put_the_speed_right():
         p.drift += torch.tensor([0.15, -0.15, 0.0]) * i * DT * DT
         left = p.fly(DT)
     assert p.drift[0] > 1.1 and left.abs().max() < 0.2
-    assert p.f.rate[0].tolist() == pytest.approx([-0.6, 0.6, 0.0], abs=0.12)
+    # 0.6 m/s too fast by now; on an error that grows, critically damped, the rest of it (4 tau
+    # times 0.15 m/s^2) is in the offset.
+    assert p.f.rate[0].tolist() == pytest.approx([-0.36, 0.36, 0.0], abs=0.04)
     # The camera is back and the estimate is right again: what was learned goes.
     p.silent, p.drift = False, torch.zeros(3)
     assert p.fly(DT).abs().max() < 1e-3 and p.f.rate.abs().max() < 1e-3
@@ -164,6 +170,19 @@ def test_a_silent_camera_and_a_beam_that_hangs():
     assert float(p.fly(2.0, forward=3.0)[0]) > -0.8
     p.fly(DT)
     assert float(p.f.offset[0, 1]) == 0.0
+
+
+def test_a_nose_that_goes_up_to_brake_is_no_wall_ahead():
+    """Braking, the forward beam ends on the roof, and its end comes nearer and goes away as the
+    nose goes up and down. Taken for a wall ahead that moves (Gazebo, 2026-12-30) it took the
+    estimate metres along."""
+    p = Passage()
+    p.fly(3.0)
+    p.silent = True
+    for k in range(120):
+        p.nose = 0.45 * math.sin(math.pi * k / 120)
+        p.fly(DT, speed=0.0)
+    assert p.fly(1.0, speed=0.0)[0].abs() < 0.02
 
 
 @pytest.mark.parametrize("turn,beside", [(90.0, "left"), (-90.0, "right")])

@@ -158,8 +158,10 @@ class CentreFilter:
             self.new_width[:, i] = torch.where(seen, new, self.new_width[:, i])
             self.new_for[:, i] = torch.where(seen, belief, self.new_for[:, i])
         solid = self._solid(moved, pos, body, r, ok)
-        self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok, solid)
-        self._marks(gain, rate_gain, pos, body, r, ok, torch.stack([stale, lone, lone], -1))
+        down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
+                           solid)
+        self._marks(gain, rate_gain, pos, body, r, ok,
+                    torch.stack([stale & down, lone, lone], -1))
         # Out in the open (the floor still there and no roof) a GPS fix takes over from the drift
         # the offset stood for, so it is let go. The ground stays no nearer than the passage's
         # floor was: EKF2 steps its height by up to a metre when that fix comes, and with no roof
@@ -196,12 +198,13 @@ class CentreFilter:
 
     def _ahead(self, gain: float, rate_gain: torch.Tensor, pos: torch.Tensor, line: torch.Tensor,
                frame: torch.Tensor, left: torch.Tensor, turn: torch.Tensor, body: torch.Tensor,
-               r: torch.Tensor, ok: torch.Tensor, solid: torch.Tensor) -> None:
+               r: torch.Tensor, ok: torch.Tensor, solid: torch.Tensor) -> torch.Tensor:
         """How far along the drone is, from the one thing the walls say about it: the route does
         not go through them. A wall ahead nearer than the route's next turn or its end allows:
         the drone is further on than it thinks. A wall still beside it where the route should
         have opened to that side, or a turn's far wall that is too far off: not as far. At the
-        route's end more room says nothing, since the tunnel may go on."""
+        route's end more room says nothing, since the tunnel may go on. Returns whether the
+        forward beam runs down the passage (N,), and not into its side, floor or roof."""
         c = self.cfg
         hw, hh = 0.5 * self.width[:, 0].clamp(min=1e-3), 0.5 * self.width[:, 1].clamp(min=1e-3)
         other = (self.new_width - self.width).abs()
@@ -244,14 +247,16 @@ class CentreFilter:
         self.offset -= gain * err
         self.wall_at -= gain * (err * self.wall_dir).sum(-1)
         self.rate -= rate_gain[:, None] * err  # one-sided: only while it has to
+        return down
 
     def _marks(self, gain: float, rate_gain: float, pos: torch.Tensor, body: torch.Tensor,
                r: torch.Tensor, ok: torch.Tensor, use: torch.Tensor) -> None:
         """While the camera is silent, what a beam hits is a mark that stands still: the forward
-        beam's always, the side beams' (``use``, (N, 3)) once the drone waits and the two walls
-        cannot be paired. If the mark seems to move, it is the estimate that does. A beam that
-        suddenly reads something else gets a new mark; one that would mean more than the
-        accelerometer can have gone wrong by (a beam that hangs) is not believed."""
+        beam's while it runs down the passage (with the nose up to brake it ends on the roof,
+        and that place moves with the nose), the side beams' once the drone waits and the two
+        walls cannot be paired (``use``, (N, 3)). If the mark seems to move, it is the estimate
+        that does. A beam that suddenly reads something else gets a new mark; one that would mean
+        more than the accelerometer can have gone wrong by (a beam that hangs) is not believed."""
         c = self.cfg
         dirs = torch.stack([body[:, :, 0], body[:, :, 1], -body[:, :, 1]], 1)  # (N, 3, 3)
         level = torch.cat([dirs[..., :2], torch.zeros_like(dirs[..., :1])], -1)
