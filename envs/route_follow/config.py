@@ -301,7 +301,8 @@ class CentreInput:
     # The velocity is put right as well (centre.py):
     rate_gain: float = 1.0  # while the camera is silent (1: critically damped),
     live_gain: float = 1.0  # by this share of it while it is not (a camera that slides away),
-    live_s: float = 3.0  # forgotten with this time constant where the walls say nothing,
+    live_s: float = 0.3  # forgotten with this time constant where the walls say nothing (a slow
+    # one carries the last leg's correction round the corner, where it is a speed along the route),
     max_rate_mps: float = 1.0  # by no more than this
     # While the camera is silent (centre.py "The camera is silent"):
     mark_jump_m: float = 0.2  # a beam that moves this much between readings hits something else
