@@ -18,7 +18,8 @@ line down its middle they belong at plus and minus half of it.
 
 Both are one rule: the correction is the middle one of (left wall's error, right wall's error,
 0). No threshold decides what a side passage is. A passage that really is wider or narrower now
-is believed once it has been so for ``wide_m`` or ``narrow_m`` of flight.
+is believed once it has been so for ``wide_m`` or ``narrow_m`` of flight, if the line is still near
+its middle: room on one side alone is a chamber, or a beam that reads too far.
 
 The very first reading has no such history, so there it takes the passage to be as wide as the two
 readings say while they differ by no more than ``start_max_m`` allows, and twice the nearer wall
@@ -143,7 +144,9 @@ class CentreFilter:
             belief = belief.clamp(0.0, c.wide_m)
             need = torch.where(new < width, c.narrow_m, c.wide_m)
             near = (now - width).abs() <= c.same_m
-            take = (belief >= need) & ((new - width).abs() > c.same_m)
+            # The line runs down the middle of the new width too, or it is no passage's width.
+            fits = (wall_a + wall_b).abs() <= 2.0 * c.start_max_m
+            take = (belief >= need) & ((new - width).abs() > c.same_m) & fits
             eased = width + (now - width) * moved.clamp(max=1.0)
             width = torch.where(take, new, torch.where(near, eased, width))
             err_a, err_b = wall_a - 0.5 * width, wall_b + 0.5 * width

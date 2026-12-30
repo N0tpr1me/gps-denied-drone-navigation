@@ -150,7 +150,8 @@ class CentreFilter:
             belief = self.new_for[i] + (moved if again else -c.wide_m / c.narrow_m * moved)
             new = now if belief < 0 else self.new_width[i]
             belief = min(max(belief, 0.0), c.wide_m)
-            if abs(new - width) > c.same_m and belief >= (
+            fits = abs(wall_a + wall_b) <= 2.0 * c.start_max_m
+            if fits and abs(new - width) > c.same_m and belief >= (
                     c.narrow_m if new < width else c.wide_m):
                 width = new
             elif abs(now - width) <= c.same_m:

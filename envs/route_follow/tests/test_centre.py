@@ -103,6 +103,15 @@ def test_a_passage_that_stays_wider_is_believed():
     assert float(p.f.width[0, 0]) == pytest.approx(5.0, abs=0.05)
 
 
+@pytest.mark.parametrize("beam", ["right", "up", "down"])
+def test_a_passage_that_opens_to_one_side_only_moves_nothing(beam):
+    """The route runs down the middle: a long chamber on one side, or a beam that reads too far
+    for a while (glass, water), is no reason to go and fly in the middle of the two."""
+    p = Passage()
+    p.fly(3.0)
+    assert p.fly(9.0, **{beam: HALF + 2.3}).abs().max() < 0.02
+
+
 def test_one_stray_reading_moves_nothing():
     p = Passage()
     p.fly(3.0)
