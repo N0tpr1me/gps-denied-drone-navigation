@@ -11,6 +11,9 @@ the tuned PX4 Mission 7) and the drone stays within 0.11 m of the line instead o
 narrow pipe it is 0.12 m instead of 0.29 m, tighter than v2's 0.22 m. Every pass mark is met, and the
 other five routes are tighter too. v3's network is unchanged, and still tracked, not released.
 
+*On 2026-12-30 the filter got new rules for a silent camera, beams that hang or read too far, and doors on
+the barometer: `docs/surprises.md`. The numbers on this page are from before them.*
+
 ## Why
 
 Both are the same thing. v3 flies where its position estimate says the line is, and the estimate is
