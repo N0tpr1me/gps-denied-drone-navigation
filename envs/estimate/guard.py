@@ -23,7 +23,8 @@ EKF2's position, its velocity, the camera's own messages and the accelerometer:
   it), the guard goes back to just before that and carries on with the accelerometer alone, telling
   the controller that the fix is stale. EKF2 is believed again once it agrees with that for
   ``agree_s``, or ``give_up_s`` after the camera is back; what is then between them is a
-  correction or, if the accelerometer cannot have gone so wrong, a leap.
+  correction or, if the accelerometer cannot have gone so wrong, a leap. An earlier leap may be
+  undone by then: EKF2 is taken as it is or less its leaps, whichever agrees better.
 
 Horizontal only: the height rests on the barometer. NumPy or torch, whichever module is passed as
 ``xp``: the mock flies it for many drones at once and the flight script in Gazebo for one, with the
@@ -81,7 +82,7 @@ class PositionGuard:
         self.p, self.v = z(n, 2), z(n, 2)  # the dead reckoning
         self.coast_s, self.live_s, self.near_s = z(n), z(n), z(n)
         self.coasting = z(n) > 0
-        self.past: deque = deque(maxlen=self.steps)  # (position, velocity, speed gained)
+        self.past: deque = deque(maxlen=self.steps)  # (position, velocity, speed gained, offset)
 
     def reset(self, ids: Any) -> None:
         for x in (self.offset, self.size, self.soft, self.seen, self.same_s, self.gap, self.p,
@@ -105,8 +106,9 @@ class PositionGuard:
         if bool(first.any()):
             f = first[:, None]
             self.last_pos = xp.where(f, p, self.last_pos)
-            self.past = deque(((xp.where(f, p, a), xp.where(f, v, b), xp.where(f, 0.0 * dv, d))
-                               for a, b, d in self.past), maxlen=self.steps)
+            self.past = deque(((xp.where(f, p, a), xp.where(f, v, b), xp.where(f, 0.0 * dv, d),
+                                xp.where(f, 0.0 * o, o)) for a, b, d, o in self.past),
+                              maxlen=self.steps)
         self.seen = self.seen + 1
 
         # The camera: silent, or saying the same again?
@@ -137,22 +139,28 @@ class PositionGuard:
         self.size = xp.where(leap, xp.sqrt((self.offset * self.offset).sum(-1)), self.size)
 
         # A frozen picture: from just before it, on the accelerometer.
-        self.past.append((1.0 * p, 1.0 * v, 1.0 * dv))
+        self.past.append((1.0 * p, 1.0 * v, 1.0 * dv, 1.0 * self.offset))
         begin = frozen & ~self.coasting
         if bool(begin.any()):
-            (q, u, _), *rest = self.past
-            for _, _, gained in rest:
+            (q, u, _, o), *rest = self.past
+            for _, _, gained, _ in rest:
                 q = q + (u + 0.5 * gained) * dt
                 u = u + gained
             b = begin[:, None]
             self.p, self.v = xp.where(b, q, self.p), xp.where(b, u, self.v)
+            self.offset = xp.where(b, o, self.offset)
             self.coasting = self.coasting | begin
         go = (self.coasting & ~begin)[:, None]
         self.p = xp.where(go, self.p + (self.v + 0.5 * dv) * dt, self.p)
         self.v = xp.where(go, self.v + dv, self.v)
         self.coast_s = xp.where(self.coasting, self.coast_s + dt, 0.0 * self.coast_s)
         live = self.coasting & ~frozen & ~stale
+        # What is between the two: with the leaps still in EKF2's position, or with the camera
+        # back where it was before them, whichever is the smaller.
         off = self.p - p
+        undone = off + self.offset
+        home = (undone * undone).sum(-1) < (off * off).sum(-1)
+        off = xp.where(home[:, None], undone, off)
         near = live & ((off * off).sum(-1) < c.agree_m ** 2)
         self.live_s = xp.where(live, self.live_s + dt, 0.0 * self.live_s)
         self.near_s = xp.where(near, self.near_s + dt, 0.0 * self.near_s)
@@ -161,6 +169,7 @@ class PositionGuard:
         # another place, which is a leap.
         far = (off * off).sum(-1) > (c.leap_m + c.agree_m + 0.5 * c.imu_mps2 * self.coast_s
                                      * self.coast_s) ** 2
+        self.offset = xp.where((done & home)[:, None], 0.0 * self.offset, self.offset)
         moved = (done & far)[:, None]
         self.offset = xp.where(moved, self.offset + off, self.offset)
         self.size = xp.where(done & far, xp.sqrt((self.offset * self.offset).sum(-1)), self.size)

@@ -65,3 +65,65 @@ Written before the scoring flights (mock: seed 7900, never looked at before; Gaz
 | Gazebo, random flights | at most half the wall contacts of tuned PX4's Mission mode, and more flights that reach the end |
 | Gazebo, the fixed routes | no wall contact, and p95 no more than 10 % looser than on 2026-12-29 |
 | Gazebo, random faults on the wall hold (seeds 1 to 16) | v24 touches the wall in at most 1 flight, and in at most half as many as tuned PX4 |
+
+## In the mock
+
+Seed 7900, 256 flights a set, every controller on the same flights with the same surprises. A crash
+is a wall contact, or ending up 3 m from the target.
+
+| Set | Crashed, before | Crashed, now | Reached the end, before | now | Off the line p95, before | now |
+| --- | --- | --- | --- | --- | --- | --- |
+| no surprise | 0.4 % | 0.4 % | 94 % | 99 % | 0.21 m | 0.20 m |
+| camera jumps | 12.5 % | 1.2 % | 60 % | 95 % | 0.44 m | 0.21 m |
+| camera slides away | 27.3 % | 23.8 % | 50 % | 53 % | 0.57 m | 0.57 m |
+| camera silent | 39.5 % | 10.5 % | 55 % | 89 % | 0.44 m | 0.32 m |
+| picture frozen | 78.5 % | 6.2 % | 19 % | 93 % | 0.40 m | 0.29 m |
+| compass swung | 3.5 % | 1.2 % | 88 % | 98 % | 0.27 m | 0.24 m |
+| door on the barometer | 23.4 % | 11.3 % | 74 % | 87 % | 0.51 m | 0.40 m |
+| blast of air | 2.3 % | 0.8 % | 95 % | 98 % | 0.26 m | 0.23 m |
+| knock | 2.3 % | 1.2 % | 94 % | 98 % | 0.24 m | 0.23 m |
+| less thrust | 3.1 % | 1.6 % | 89 % | 98 % | 0.23 m | 0.22 m |
+| a beam dies | 2.0 % | 0.8 % | 95 % | 98 % | 0.22 m | 0.19 m |
+| a beam hangs | 2.0 % | 0.8 % | 91 % | 99 % | 0.25 m | 0.21 m |
+| a beam blocked | 3.9 % | 0.8 % | 86 % | 93 % | 0.30 m | 0.30 m |
+| a beam reads too far | 2.3 % | 2.3 % | 89 % | 94 % | 0.28 m | 0.24 m |
+| fog on all beams | 0.8 % | 0.4 % | 95 % | 100 % | 0.22 m | 0.19 m |
+| passage beside the plan | 1.6 % | 1.6 % | 88 % | 92 % | 0.34 m | 0.34 m |
+| **`random_2`: one or two of any kind** | 24.2 % | 7.0 % | 66 % | 91 % | 0.33 m | 0.27 m |
+| **`random_4`: three or four** | 47.7 % | 19.1 % | 39 % | 74 % | 0.54 m | 0.43 m |
+| **`storm`: the same on a bad day** | 49.2 % | 27.7 % | 27 % | 44 % | 0.57 m | 0.51 m |
+
+**Against the marks.** All met. With no surprise 0.4 % crash, as before, and p95 is 0.20 m against 0.21 m.
+With three or four surprises 19.1 % crash against 47.7 %, under the half that was asked for. No kind got
+worse.
+
+The hand-written PD controller gains as much, so nearly all of this is the code around the policy
+and not the policy. On `random_2` and `random_4` the PD with all of it crashes as rarely as v3; v3 flies
+closer to the line and holds up better in the storm:
+
+| Set | PD, estimate only | PD with everything new | v3 before | v3 now |
+| --- | --- | --- | --- | --- |
+| no surprise | 5.5 % | 0.8 % | 0.4 % | 0.4 % |
+| `random_2` | 35.2 % | 7.0 % | 24.2 % | 7.0 % |
+| `random_4` | 66.4 % | 19.1 % | 47.7 % | 19.1 % |
+| `storm` | 77.0 % | 35.9 % | 49.2 % | 27.7 % |
+
+## What still goes wrong
+
+One flight in five with three or four surprises still crashes in the mock. Every crash of 256 more
+such flights (seeds 7701 to 7704) was looked at:
+
+- **The camera slides away slowly**, 0.1 to 0.4 m/s for several seconds (27 % before, 24 % now, the one
+  kind that hardly moved). Across the tunnel the walls catch it. Along a straight tunnel nothing on
+  board says it is happening: the camera and the drone's idea of itself agree. It then turns a corner
+  a metre early or late. A second source along the tunnel (optical flow, marks on the wall, a
+  forward beam with a longer reach) would see it.
+- **The camera is silent for more than about 5 s.** The drone waits, but it hovers on an
+  accelerometer, and with no wall ahead within 8 m it drifts 1 to 3 m along the tunnel. An
+  accelerometer error of 0.1 m/s^2 is assumed; a better one drifts less.
+- **Two at once that hide each other:** a dead beam and a sliding camera, a beam that hangs while the
+  camera is silent.
+- **Two weak motors' worth of thrust gone** (a third or more): the drone sinks.
+- **A door in the same second as a corner.** The mock's height jumps with the pressure; the real EKF2 is
+  held by the camera's height and hardly moves (`height-from-range.md`), so this one is likely the
+  mock's own.

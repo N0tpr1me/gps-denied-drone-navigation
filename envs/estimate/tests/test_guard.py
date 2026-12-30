@@ -82,6 +82,18 @@ def test_an_estimate_that_stays_away_is_believed_only_if_it_can_be_right(off, en
     assert p[-1] == pytest.approx(t[-1] + end, abs=0.05)
 
 
+@pytest.mark.parametrize("still_off", [0.0, 1.2])
+def test_a_leap_can_be_undone_while_the_picture_is_frozen(still_off):
+    """The camera finds its place again behind a frozen picture (Gazebo, random seed 1: the
+    offset of a leap that was no longer there put the drone 0.9 m off). Or it does not."""
+    frozen = lambda t: 5.0 <= t < 6.2  # noqa: E731
+    t, p, _, alone = fly(15.0, lambda t: 5.0 + 1.2 if frozen(t) else
+                         t + (0.0 if t < 4.0 else 1.2 if t < 5.0 else still_off),
+                         fix=lambda t: 5.0 if frozen(t) else t)
+    np.testing.assert_allclose(p[t > 5.2], t[t > 5.2], atol=0.05)
+    assert not alone[t > 6.2 + CFG.agree_s + 2 * DT].any()
+
+
 def test_torch_and_numpy_agree_and_drones_do_not_mix():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(2)
