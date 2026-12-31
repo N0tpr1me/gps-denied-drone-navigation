@@ -31,7 +31,7 @@ standard by standard, so a reviewer can judge the gap rather than take our word 
 | Software parts list (SBOM), CycloneDX 1.6 JSON | `sim2real/assurance/sbom.cdx.json` | Generated from the build files, checked by CI |
 | Statement of origin | Section 3 below | Written; company fields for Zain to fill |
 | Standards mapping | Section 4 below | Written from the standards' published scopes |
-| Safety manual and failure table (FMEA) | `docs/safety-manual.md`, sign-off in its section 8 | v1.18, signed by the owner on 2026-12-26 |
+| Safety manual and failure table (FMEA) | `docs/safety-manual.md`, sign-off in its section 8 | v1.20, signed by the owner on 2026-12-31 |
 | Interface spec | `docs/integration-guide.md` | Current, pinned to the module by tests |
 | How to report a vulnerability | `.github/SECURITY.md` | In place |
 | Flight test plan for a partner's drone | `docs/partner-pack.md` | Ready, no flight yet |
@@ -147,11 +147,12 @@ outside the owner's country.
 The safety manual (`docs/safety-manual.md`) is the safety case: the operating envelope, the
 do-not-use list, the safety layers, every pilot message, and the failure table with a test
 behind each row. Zain signed version 1.17 on 2026-12-25 and version 1.18, which follows the
-module fixes of 2026-12-25 and 2026-12-26, on 2026-12-26 (section 8). Version 1.19 follows the
-backup hover's fix of 2026-12-31 and is not signed yet. A partner's reviewer can add their own signature in the
-same table. Signing confirms the manual matches what was built and tested at the commit it
-names, and accepts its open items for simulation and a partner's supervised test flights;
-it does not certify the mode for unsupervised or commercial use.
+module fixes of 2026-12-25 and 2026-12-26, on 2026-12-26. Zain signed version 1.20, which
+follows the two module fixes of 2026-12-31 (the backup hover in dust and the frozen camera) and
+covers version 1.19, on 2026-12-31 (section 8, Approved by, owner). A partner's reviewer can add
+their own signature in the same table. Signing confirms the manual matches what was built and
+tested at the commit it names, and accepts its open items for simulation and a partner's
+supervised test flights; it does not certify the mode for unsupervised or commercial use.
 
 Its pilot messages and parameter defaults are checked against the module by
 `sim2real/px4/tests/test_safety_manual.py`, so the signed copy cannot silently drift from
@@ -160,8 +161,8 @@ the code. Any change to its sections 2 to 6 makes a new version that is signed a
 ## 6. Before sending, and next steps
 
 1. Fill the three company fields in section 3 (Zain).
-2. The safety manual, section 8: version 1.19 waits for Zain's signature; the last signed one
-   is 1.18 (2026-12-26).
+2. The safety manual, section 8: signed by Zain for version 1.20 (2026-12-31). A newer
+   version is signed again.
 3. Make a stamped parts list for the delivery (`--release`) and send it with this file.
 4. Have a lawyer read section 3 and the EU and export rows of section 4 before the first
    EU or export sale.
