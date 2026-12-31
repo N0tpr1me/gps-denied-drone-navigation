@@ -60,4 +60,46 @@ Written down, not marked: how far each drifts along the wall on water, and what 
 
 ## Results
 
-To come.
+2026-12-31, 48 flights in Gazebo, all of them clean; 20 more lost too much of the IMU to a busy machine and were
+flown again, for both controllers. With no camera to correct it, EKF2 never recovers from samples it missed
+on the ground, so here the 2 % limit of `docs/metrics.md` counts from the start of the log, take-off
+included. The distances are the 95 % error in the distance to the wall (true position, mean of eight seeds)
+over the 60 s from the engage, whatever mode flies.
+
+| Floor | v24 | | | Tuned PX4 | | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | distance error | closest | touched | distance error | closest | touched |
+| `flow` | **0.20 m** | 0.77 m | **0 of 8** | 0.55 m | 0.17 m | 1 of 8 |
+| `flow_blank` | **0.52 m** | 0.66 m | **0 of 8** | 1.93 m | 0.15 m | 4 of 8 |
+| `flow_water` | **0.18 m** | 0.67 m | **0 of 8** | in the wall | in the wall | 8 of 8 |
+
+Against the marks:
+
+1. **Met**: v24 touched nothing in 24 flights. Tuned PX4 touched the wall in 13 of 24 and ended on the ground
+   in 12 of those.
+2. **Met**: 0.20 m on the `flow` floor, and closer to its distance than tuned PX4 on all three.
+3. **Met**: nothing tripped on the `flow` floor, 8 of 8.
+4. **Met**: along the wall v24 drifted 0.67 m in the median flight, tuned PX4 0.58 m. Neither can do better.
+
+**On water both follow the river.** In a minute v24 drifts 17 m along the wall (that is what 0.3 m/s
+comes to) and stays at its distance, because its rangefinder sees the wall and the flow sensor does not
+have a say in it. Tuned PX4 believes the floor stands still, so the 0.05 m/s toward the wall carries it in: the first
+touch came 6 to 21 s after the hover began. The pilot of a drone like this has to know that "holding" over running
+water means drifting with it. The simulated wall is 20 m wide and the simulated beam goes on seeing
+it past its edge, so the last 7 m of that drift are kinder than a real wall's end.
+
+**Six blank seconds end the hold.** PX4 gives up on a position with no measurement for about 5 s, and the module trips on
+that (`estimate_invalid`, 25 to 26 s after the engage, 8 of 8) and hands back to Structure Hover, which holds on the
+rangefinder alone. About 3 s later the floor is back, PX4 has a position again and the hover goes on with it.
+That is the design, and it is looser: the hover follows a position that walks, with only the
+wall guard at 0.70 m under it, so the error grows to 0.52 m, most of it away from the wall.
+
+## What this means for a drone maker
+
+- Structure Hold works on a drone with a flow sensor and no camera, **if it has the forward rangefinder**.
+  Without one there is nothing that knows where the wall is.
+- It keeps the distance to the wall, not the place along it.
+- The safety manual still asks for a VIO. Allowing a flow-only drone would be a change to its envelope,
+  which is Zain's to make, and the flow sensor's errors here are assumed: a log from a real one comes first.
+
+Raw results: `experiments/LOG.md`, 2026-12-31, `flow_*`.
