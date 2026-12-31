@@ -328,7 +328,8 @@ rule gives 11. **Part of mark 1 is missed:** seed 8 in the dark came to 0.60 m, 
 stayed at 0.86. Its VIO had run off on the floor before take-off and was 4.5 m wrong in the air (the
 pre-arm check would not have let it arm), so only the range input held the distance, swaying about
 0.3 m either way. It now sways about the 1.0 m asked for; before, a wrong step had put it about
-1.3 m out, which hid the sway.
+1.3 m out, which hid the sway. (2026-12-31: that one flight was lucky. Flown 13 times more, this recording
+puts the drone into the wall on 9; `docs/slow-drift.md`, "Nothing else moves".)
 
 What is left in dust: seed 3's step of 0.2 m toward the wall, held off by the guard's 0.7 m, and a
 step outward of 0.4 to 0.6 m on 2 of 16 flights.

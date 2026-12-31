@@ -342,6 +342,11 @@ table are checked against the module by `sim2real/px4/tests/test_safety_manual.p
   an error that swings by more than about 0.1 deg/s within half a minute, from heat or shake, could
   raise a false alarm. With a 2 cm piece gone from a propeller it read 0.52 of its 0.8 m/s. Look at
   `vio_slow_dv` in the logs of the first flights on a new drone.
+- **A wall guard at its cap has no way out (F7, F37).** When the camera has walked off by more than `SH_SHIFT_MAX`
+  (3 m) the hold point stops moving back, the pilot is told, and only the range input still keeps the distance.
+  On one recording of a real VIO that had run off on the floor (which the pre-arm check, F47, refuses) the
+  drone swayed into the wall 24 to 42 s after that message on 5 of 7 flights, and on 4 of 6 with the module before 1.19.
+  Take over at the message. A hand-over to Structure Hover by itself is not built.
 - A frozen picture was flown on one wall and one wind, with GPS off and the compass as the heading. A picture
   that freezes while a stock mode flies is not touched by the module: that is stock PX4 on a frozen camera.
 - When the camera goes silent, PX4's own failsafe can act in the same instant as the module's
