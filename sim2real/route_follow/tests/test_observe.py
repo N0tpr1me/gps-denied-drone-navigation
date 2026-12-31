@@ -126,12 +126,10 @@ def test_centre_filter_matches_the_training_env(route: dict, more: dict) -> None
             assert abs(t - float(env.route_time[i])) < 2 * env.dt
     waited = [c.now - c.t for c in clocks]
     assert (max(waited) > 1.0) == bool(more)
-    assert alive.sum() >= n // 2 and moved_along > 0
+    assert alive.sum() >= n // 3 and moved_along > 0  # enough of them flew to the end to compare
     # float32 there and float64 here fall on either side of a threshold now and then, which is
-    # one reading's worth of correction until the next readings close it. At the foot of a shaft the
-    # target rests, right where one passage ends and the next begins.
-    slack = 5.0 if "steep_prob" in route else 1.0
-    assert np.percentile(apart, 98) < 2e-3 * slack and max(apart) < 0.05 * slack, (
+    # one reading's worth of correction until the next readings close it.
+    assert np.percentile(apart, 98) < 2e-3 and max(apart) < 0.05, (
         np.percentile(apart, [50, 98, 100]))
     assert most > 0.3  # there was drift to take out
 

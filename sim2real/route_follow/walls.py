@@ -30,6 +30,7 @@ STOP_TURN_DEG = 100.0  # routes.py; tests/test_walls.py holds the two together
 SHORT_LEG_M, SHORT_TURN_DEG = 2.0, 45.0
 TURN_RATE_DPS = 45.0
 RETRACE_COS = -0.95
+STRAIGHT_TAN = 1e-3  # as in RouteGeometry
 STEEP_DEG, STEEP_REST_S, PLUMB_COS = 30.0, 1.0, 0.02
 
 
@@ -250,8 +251,9 @@ class RouteWalls:
                              0.0 if x0 @ x1 < RETRACE_COS else math.tan(0.5 * abs(c1 - c0))])
 
         before, after = tan_half(k - 1), tan_half(k)
-        room = np.stack([a / np.maximum(before, 1e-6), (n - a) / np.maximum(after, 1e-6)])
-        half = np.where(np.stack([before, after]) > 1e-6, room, math.inf).min(0)
+        room = np.stack([a / np.maximum(before, STRAIGHT_TAN),
+                         (n - a) / np.maximum(after, STRAIGHT_TAN)])
+        half = np.where(np.stack([before, after]) > STRAIGHT_TAN, room, math.inf).min(0)
         turn = math.pi
         if k < len(length) - 1 and not (self.steep[k] or self.steep[k + 1]):
             h, h1 = self.seg_h[k], self.seg_h[k + 1]

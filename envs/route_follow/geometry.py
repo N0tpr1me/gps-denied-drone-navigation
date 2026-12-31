@@ -48,6 +48,7 @@ import torch
 from envs.route_follow.routes import RETRACE_COS, Routes, headings, steep
 
 _Z = (0.0, 0.0, 1.0)
+STRAIGHT_TAN = 1e-3  # a joint that turns by less is straight on: float32 makes 2e-4 out of none
 
 
 def _unit(v: torch.Tensor, eps: float = 1e-9) -> torch.Tensor:
@@ -419,8 +420,8 @@ class RouteGeometry:
         way = torch.stack([a, self.seg_len[rows, k] - a], -1)
         far = torch.full_like(before, math.inf)
         half = torch.minimum(
-            torch.where(before > 1e-6, way[:, :1] / before.clamp(min=1e-6), far),
-            torch.where(after > 1e-6, way[:, 1:] / after.clamp(min=1e-6), far))
+            torch.where(before > STRAIGHT_TAN, way[:, :1] / before.clamp(min=STRAIGHT_TAN), far),
+            torch.where(after > STRAIGHT_TAN, way[:, 1:] / after.clamp(min=STRAIGHT_TAN), far))
         x0, x1 = head[:, :-1], head[:, 1:]
         turn = torch.atan2(x0[..., 0] * x1[..., 1] - x0[..., 1] * x1[..., 0], (x0 * x1).sum(-1))
         # At the end of a steep segment, or where one begins, all the walls say is that there is
