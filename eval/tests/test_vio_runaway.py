@@ -140,6 +140,19 @@ def test_one_limit_per_vehicle_gives_what_each_limit_alone_gives():
     assert trips[0] and not trips[2] and not trips[3]  # they do differ
 
 
+def test_the_level_is_the_highest_limit_that_would_have_tripped():
+    """What a log says about the limit: one slot over it is not a trip, two in a row are."""
+    samples = stream(runaway_at=6.0, accel=0.35)
+    f = RunawayFix(1, 0.0)
+    for kind, t, xyz, counter in samples:
+        v = np.asarray(xyz, float)[None]
+        f.inertial(t, v) if kind == "i" else f.fix(t, v, counter)
+    level = float(f.level[0])
+    assert 0.5 < level < 1.5
+    assert any(r for _, r in replay_python(samples, level - 1e-6))
+    assert not any(r for _, r in replay_python(samples, level))
+
+
 def test_sweep_says_when_each_limit_trips_and_how_wrong_the_vio_truly_was():
     """A steady 0.35 m/s^2 runaway from 6 s: a low limit trips and a high one does not, and against
     the truth the VIO's velocity error changed by 1.05 m/s in 3 s."""

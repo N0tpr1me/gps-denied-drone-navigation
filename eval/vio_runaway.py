@@ -69,6 +69,8 @@ class RunawayFix:
         self.head = np.zeros(n, dtype=np.int64)
         self.count = np.zeros(n, dtype=np.int64)
         self.over = np.zeros(n, dtype=np.int64)
+        self.last = np.zeros(n)  # the slot before's disagreement
+        self.level = np.zeros(n)  # not in the module: the highest limit that would have tripped
         self.disagreement = np.zeros(n)
         self.runaway = np.zeros(n, dtype=bool)
         self.counter = np.zeros(n, dtype=np.int64)
@@ -77,6 +79,7 @@ class RunawayFix:
     def _restart(self, m: np.ndarray) -> None:
         self.count[m] = 0
         self.over[m] = 0
+        self.last[m] = 0.0
         self.slot_n[m] = 0
         self.slot[m] = 0.0
         self.fix_t[m] = 0
@@ -132,6 +135,9 @@ class RunawayFix:
         scale = np.where(span > WINDOW_US, WINDOW_US / np.maximum(span, 1), 1.0)
         d = scale * np.linalg.norm(self.ring[full, newest] - o, axis=1)
         self.disagreement[full] = d
+        # TRIP_SLOTS (2) in a row over the limit: the lower of the two is what the limit must beat.
+        self.level[full] = np.maximum(self.level[full], np.minimum(self.last[full], d))
+        self.last[full] = d
         over = (self.limit[full] > 0) & (d > self.limit[full])
         self.over[full] = np.where(over, self.over[full] + 1, 0)
         self.runaway[full] |= self.over[full] >= TRIP_SLOTS
@@ -324,10 +330,11 @@ def sweep(imu_t: np.ndarray, accel: np.ndarray, fix_t: np.ndarray, vel: np.ndarr
           counter: np.ndarray, limits: list[float],
           v_true: np.ndarray | None = None) -> dict[str, Any]:
     """The check at every limit over one flight's IMU and fixes (sample times in microseconds):
-    when each would have tripped (its sample time in seconds, None: never) and the largest
-    disagreement. With the vehicle's true velocity at each fix, also the largest change of the
-    VIO's true velocity error over the same 3 s, which is what the check tries to see: a trip
-    with a large one is no false alarm."""
+    when each would have tripped (its sample time in seconds, None: never), the largest
+    disagreement and the highest limit that would have tripped (``trip_level_mps``). With the
+    vehicle's true velocity at each fix, also the largest change of the VIO's true velocity error
+    over the same 3 s, which is what the check tries to see: a trip with a large one is no false
+    alarm."""
     n = len(limits)
     f, real = RunawayFix(n, limits), RunawayFix(1, 0.0)
     trip: list[float | None] = [None] * n
@@ -353,7 +360,8 @@ def sweep(imu_t: np.ndarray, accel: np.ndarray, fix_t: np.ndarray, vel: np.ndarr
             out["max_dv_mps"], out["max_dv_at_s"] = d, s
         trip = [s if b is None and r else b for b, r in zip(trip, f.runaway, strict=True)]
         series.append((s, d, e))
-    return {**out, "limits_mps": list(limits), "trip_at_s": trip, "series": series}
+    return {**out, "trip_level_mps": float(f.level[0]), "limits_mps": list(limits),
+            "trip_at_s": trip, "series": series}
 
 
 def replay_ulog(path: str, limits: list[float]) -> dict[str, Any]:
