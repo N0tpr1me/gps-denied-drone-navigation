@@ -157,22 +157,30 @@ class RunawayFix:
 
 class SlowRunaway(RunawayFix):
     """``CleanInertial.hpp`` for the mock: how steadily the VIO's velocity runs off over 6 s from
-    an IMU nothing corrects, less half of what it did in the 6 s before. ``inertial`` takes the
-    acceleration before EKF2's correction; what EKF2 held that correction to be (its level and
-    accelerometer bias, ``ekf``) counts as it was, averaged, when the window began, and the
-    attitude carried on from there turns by ``gyro_error`` (rad/s: what is wrong with EKF2's
-    gyro bias, as the lean it makes north and east)."""
+    an IMU nothing corrects, less part of what it did over the 6 s before and of what the check
+    usually reads. ``inertial`` takes the acceleration before EKF2's correction; what EKF2 held
+    that correction to be (its level and accelerometer bias, ``ekf``) counts as it was,
+    averaged, when the window began, and the attitude carried on from there turns by
+    ``gyro_error`` (rad/s: what is wrong with EKF2's gyro bias, as the lean it makes north and
+    east)."""
 
     window = 24
     slots = 2 * window
     window_us = 6_000_000
-    prior = 0.5
+    prior, usual_part, usual_tau_s = 0.5, 0.7, 20.0
 
     def __init__(self, n: int, limit_mps: Any, gyro_error: np.ndarray | None = None):
         super().__init__(n, limit_mps)
         self.correction: np.ndarray | None = None
         self.ring_c = np.zeros((n, self.slots + 1, 3))
         self.gyro_error = np.zeros((n, 3)) if gyro_error is None else gyro_error
+        self.read = np.zeros((n, self.window, 3))
+        self.reads = np.zeros(n, dtype=np.int64)
+        self.usual = np.zeros((n, 3))
+
+    def _restart(self, m: np.ndarray) -> None:
+        super()._restart(m)
+        self.reads[m] = 0
 
     def ekf(self, correction: np.ndarray, dt: float) -> None:
         if self.correction is None:
@@ -193,10 +201,18 @@ class SlowRunaway(RunawayFix):
 
         def slope(part: slice) -> np.ndarray:
             w = h[:, part] - h[:, part].mean(1, keepdims=True)
-            return (w * e[:, part]).sum(1) / (w * w).sum(1)
+            return self.window_us * 1e-6 * (w * e[:, part]).sum(1) / (w * w).sum(1)
 
-        return self.window_us * 1e-6 * (slope(slice(self.window, None))
-                                        - self.prior * slope(slice(self.window + 1)))
+        d = slope(slice(self.window, None)) - self.prior * slope(slice(self.window + 1))
+        k = self.reads[full]
+        older = self.read[full, k % self.window]  # the reading of a window ago
+        old = k - self.window + 1  # how many there are that old
+        ready = (old > 0)[:, None]
+        gain = np.maximum(1.0 / np.maximum(old, 1), 0.25 / (self.usual_tau_s + 0.25))[:, None]
+        self.usual[full] += np.where(ready, gain * (older - self.usual[full]), 0.0)
+        self.read[full, k % self.window] = d
+        self.reads[full] += 1
+        return np.where(ready, d - self.usual_part * self.usual[full], 0.0)
 
 
 def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,

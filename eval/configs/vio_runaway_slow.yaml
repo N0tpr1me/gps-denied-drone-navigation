@@ -74,30 +74,30 @@ params:
     - name: heavy_dust_8ms
       env: {estimate: {pos_noise_std_m: 0.081, vel_noise_std_mps: 0.309,
                        bias_walk_std_m_per_sqrt_s: 0.15, bias_max_m: 2.0}}
-    # Runaways from 20 s into the hold, along the wall (ENU +y), with the dust's noise.
+    # Runaways from 25 s into the hold, along the wall (ENU +y), with the dust's noise.
     - name: runaway_0.15
       num_envs: 256
-      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 25.0,
                        runaway_accel_mps2: 0.15}}
     - name: runaway_0.2
       num_envs: 256
-      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 25.0,
                        runaway_accel_mps2: 0.2}}
     - name: runaway_0.3
       num_envs: 256
-      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 25.0,
                        runaway_accel_mps2: 0.3}}
     - name: runaway_0.4
       num_envs: 256
-      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 25.0,
                        runaway_accel_mps2: 0.4}}
 smoke:
   num_envs: 8
-  episode_length_s: 30.0
+  episode_length_s: 35.0
   sets:
     - name: dust_8ms
       env: {estimate: {pos_noise_std_m: 0.054, vel_noise_std_mps: 0.206,
                        bias_walk_std_m_per_sqrt_s: 0.1, bias_max_m: 2.0}}
     - name: runaway_0.3
-      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 25.0,
                        runaway_accel_mps2: 0.3}}

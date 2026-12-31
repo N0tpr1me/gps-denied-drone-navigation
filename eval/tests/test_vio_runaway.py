@@ -171,7 +171,7 @@ def test_sweep_says_when_each_limit_trips_and_how_wrong_the_vio_truly_was():
     assert r["max_true_dv_mps"] == pytest.approx(1.05, abs=0.1)
 
 
-def slow_stream(seconds=28.0, accel=0.0, at=16.0, seed=3):
+def slow_stream(seconds=36.0, accel=0.0, at=24.0, seed=3):
     """A vehicle swinging in gusts whose EKF2 follows its VIO: what the IMU measures (with a
     constant bias), what EKF2 holds to be wrong with it, and the VIO's velocity, at 100 Hz."""
     rng = np.random.default_rng(seed)
@@ -210,11 +210,10 @@ def test_slow_check_sees_what_ekf2_explains_away():
     assert slow > 0.95
 
 
-def test_slow_check_is_quiet_on_a_healthy_vio_and_a_little_gyro_error():
+def test_slow_check_is_quiet_on_a_healthy_vio_and_a_constant_gyro_error():
     assert both_checks(slow_stream())[1] < 0.35
-    # 0.1 deg/s for 6 s leans the frame by 0.6 deg at the end: 0.31 m/s.
-    off = both_checks(slow_stream(), gyro_error=np.radians(0.1))[1]
-    assert 0.2 < off < 0.6
+    # 0.1 deg/s reads 0.45 m/s in every window: most of it is what the check usually reads.
+    assert both_checks(slow_stream(), gyro_error=np.radians(0.1))[1] < 0.35
 
 
 @pytest.fixture(scope="module")

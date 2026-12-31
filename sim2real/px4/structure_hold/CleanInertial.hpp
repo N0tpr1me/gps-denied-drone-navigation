@@ -16,22 +16,23 @@
  *     dv = R(slot) (V_now - V_slot) + g t
  *
  *   - fix() asks how steadily the VIO's velocity has run off from that over the last WINDOW: the
- *     slope of the difference (least squares, so that dust does little), as m/s over the 6 s. A
- *     level that is wrong at the slot makes a slope as well, but it made the same one in the 6 s
- *     before: PRIOR of that is taken off (all of it would bring in twice the gyro's bias), and
- *     until there is such a window, 13 s from the start or a restart, it says nothing: EKF2's
- *     biases may not have settled either. A runaway of a m/s^2 shows as a times 6 s, about six
- *     seconds after it began, and fades as the slots before it go. Past the limit for two slots
- *     in a row it is a runaway, until the VIO reports a restart or the vehicle disarms (as
- *     RunawayFix).
+ *     slope of the difference (least squares, so that dust does little), as m/s over the 6 s. What
+ *     EKF2 has a little wrong makes a slope as well, but not only now. Two things are taken off
+ *     for that: PRIOR of the same slope over the window before, seen from the same slot (a level
+ *     wrong at that slot), and USUAL of what the readings came to on average up to a window ago
+ *     (a level or a gyro bias wrong all along). So for 19 s from the start or a restart there is
+ *     no reading, and EKF2's biases have had time to settle. A runaway of a m/s^2 shows as a
+ *     times 6 s, about six seconds after it began, and fades as the slots before it go. Past the
+ *     limit for two slots in a row it is a runaway, until the VIO reports a restart or the
+ *     vehicle disarms (as RunawayFix).
  *   - hold() is called when an alarm has come, from whichever check: the oldest slot kept, from
  *     before the runaway, stays the reference. velocity() then says how the vehicle really moves,
  *     and lean() puts right the level PX4 leans it by, which is EKF2's and still wrong. The error
  *     grows with the gyro's bias (0.03 deg/s makes 0.25 m/s in 10 s and 1 m/s in 20 s), so both
  *     count for less with time, and after a minute it lets go.
  *
- * What bounds it: a gyro bias EKF2 has wrong by 0.1 deg/s is 0.45 m/s. A VIO that drifts off with
- * less than about 0.17 m/s^2 stays under the limit.
+ * What bounds it: an EKF2 whose level or gyro bias changes, as it does in dust and after a bad
+ * start. A VIO that drifts off with less than about 0.15 m/s^2 stays under the limit.
  *
  * Plain C++, no PX4 headers, no heap: tests/test_clean_inertial.cpp.
  */
@@ -51,7 +52,9 @@ public:
 	static constexpr uint64_t SLOT_US = 250000;
 	static constexpr int SLOTS = 24;                // the window
 	static constexpr float WINDOW_S = 6.f;
-	static constexpr float PRIOR = 0.5f;            // of the window before it, taken off
+	static constexpr float PRIOR = 0.5f;
+	static constexpr float USUAL = 0.7f;
+	static constexpr float USUAL_TAU_S = 20.f;
 	static constexpr uint64_t IMU_GAP_US = 50000;   // a longer gap loses the rotation in it
 	static constexpr uint64_t FIX_GAP_US = 2000000; // the VIO was lost: the window starts over
 	static constexpr int TRIP_SLOTS = 2;
@@ -204,7 +207,8 @@ public:
 	}
 
 	bool runaway() const { return _runaway; }
-	/** How far the VIO's velocity ran off over the latest window, m/s (0 until there are two). */
+	/** How far the VIO's velocity ran off over the latest window, m/s (0 until there is one to
+	 * compare it with). */
 	float disagreement() const { return _disagreement; }
 
 	/** An alarm: from here on the reference is the oldest slot, and nothing of EKF2's comes in
@@ -354,7 +358,7 @@ private:
 
 	void restart()
 	{
-		_count = _head = _over = _n = 0;
+		_count = _head = _over = _n = _reads = 0;
 		_fix_t = 0;
 		_level_t = 0;
 		_t_sum = 0.f;
@@ -453,18 +457,29 @@ private:
 		}
 
 		if (_count < KEEP) {
-			return;  // no window yet, or none before it to compare with
+			return;  // no window yet, or none before it
 		}
 
 		float d[3], before[3];
 		runOff(0, d);
 		runOff(SLOTS, before);
+		float (&older)[3] = _read[_reads % SLOTS];  // the reading of a window ago
+		const int old = _reads - SLOTS + 1;         // how many there are that old
+		float sum = 0.f;
 
 		for (int i = 0; i < 3; i++) {
 			d[i] -= PRIOR * before[i];
+
+			if (old > 0) {
+				// All of them count the same until there are enough.
+				_usual[i] += std::fmax(1.f / static_cast<float>(old), 0.25f / (USUAL_TAU_S + 0.25f)) * (older[i] - _usual[i]);
+				sum += (d[i] - USUAL * _usual[i]) * (d[i] - USUAL * _usual[i]);
+			}
 		}
 
-		_disagreement = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		copy3(older, d);
+		++_reads;
+		_disagreement = std::sqrt(sum);
 		_over = (_limit > 0.f && _disagreement > _limit) ? _over + 1 : 0;
 
 		if (_over >= TRIP_SLOTS) {
@@ -505,6 +520,11 @@ private:
 	Slot _ring[KEEP] {};
 	int _head{0};
 	int _count{0};
+
+	// The latest window's readings, the next to go at _reads modulo SLOTS, and their average.
+	float _read[SLOTS][3] {};
+	int _reads{0};
+	float _usual[3] {0.f, 0.f, 0.f};
 
 	int _over{0};
 	float _disagreement{0.f};
