@@ -27,7 +27,19 @@ computer changes nothing but the time it takes: about four minutes for a flight 
 samples add up to the flight, that a fix comes back late by the delay and in the world's frame, and that
 there is one picture every 0.05 s.
 
+**In Gazebo** the same camera flies beside PX4 itself. A profile with a `camera` block
+(`sim2real/estimate_bridge/profiles/camera_*.yaml`) sends PX4 no made-up estimate at all: the bridge hands
+the drone's true pose and Gazebo's own IMU to a server on the host (`eval/vio_live/server.py`), which draws
+the pictures, runs Basalt and sends the fix back, and the bridge gives it to EKF2 0.1 s of simulated time
+after the picture. The computer cannot draw that fast, so Gazebo runs at a quarter of real time and the
+flight scripts' clock with it (`sim2real/docker/slow_clock.py`); PX4 goes by simulated time and flies as
+it does at full speed. About seven minutes a flight. `camera.csv` in the flight's folder has every fix.
+The bridge counts the fixes that came later than 0.1 s; `sim2real/estimate_bridge/tests/test_camera.py`
+checks both ends with a tracker that is always right.
+
 ## Pass marks, written before the first scored flight
+
+In the mock:
 
 `eval/configs/vio_live.yaml`: 60 s, 1.0 m from the wall, 4 m/s of wind with gusts, six scenes (clear, a dust
 cloud from 20 s on, the drone's own lamp in a glossy wall, water running down it, people walking past,
@@ -40,6 +52,15 @@ drifting smoke), four seeds, v24 with its rangefinder and the PD yardstick on th
 3. **Closing the loop makes nothing run away**: in no scene is the mean worst fix error more than twice what
    the same scene gave as a recording (`docs/camera-scenes.md`), plus 0.1 m.
 4. **v24 is tighter than the PD** on the mean 95 % hold error over all scenes.
+
+In Gazebo: the clear scene and the two that hurt v24 most in the mock's loop, `wall1m_wind_4ms` for 60 s,
+v24 with its rangefinder against tuned PX4, four seeds each (24 flights). A flight counts if fewer than 1 %
+of its fixes came late.
+
+5. **v24 touches nothing** (0.40 m, true position), whatever it hands back to.
+6. **In the clear scene** its distance to the wall is within 0.30 m (95 %, mean) and the fix is never more
+   than 0.3 m wrong.
+7. **v24 keeps its distance better than tuned PX4** in each scene, on the mean.
 
 If the third fails, the recorded tracks have been too kind and the Gazebo flights on them have to be read
 again with that in mind.
