@@ -74,3 +74,17 @@ where the 6 s come from; nothing had been flown with the new code. Seeds, profil
 5. **The random faults again** (seeds 1 to 16): no more touches than the released module, no alarm on a seed without a runaway.
 6. **Nothing else moves**: a healthy hold as tight as today, the acceptance flight passes on PX4 v1.16.2, v1.17.0 and v1.18.0, and
    the fmu-v6x build fits.
+
+## The wind that takes the drone into the wall after a standard mode takes over
+
+`docs/frozen-camera.md` left one thing over: 13 of 24 drones were in the wall 8 to 10 s after the switch to Position mode with
+nobody on the sticks. Looked at again here, and **not changed**, because it is not the module that flies then:
+
+- Position mode without a position becomes PX4's Altitude mode, which holds the drone level and lets the wind move it. In the
+  tests a script asked for Position mode and then did nothing; the module never makes that switch itself while the
+  rangefinder sees the wall (it stays in Structure Hover).
+- A mode that the pilot picks has to be the pilot's. Taking the drone back out of it, or holding the switch up, would be worse than
+  the wind, and there is no position to hold it with.
+
+So it stays a rule for the pilot, in the safety manual since 1.20 (section 7): stay in Structure Hover until you are on the
+sticks, then back off at once. What this change does for it is time: the hover now slides a few metres instead of 38, so there is more of it.
