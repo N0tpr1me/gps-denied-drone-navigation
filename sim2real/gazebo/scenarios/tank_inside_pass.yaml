@@ -1,0 +1,19 @@
+# Along the inside of a tank 12 m across (docs/uneven-faces.md): engaged square to the wall 1 m
+# off it, 3 m to the right. The wall curves into the path: flown straight, it ends 0.17 m from it.
+# Almost still air, a draught along the wall.
+name: tank_inside_pass
+world: tank_inside
+seed: 1
+spawn: {x: -1.0, y: 0.0, z: 0.0, yaw_deg: 0.0}
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}
+wind_heading_deg: -90.0
+disturbance:
+  mean_speed: 2.0
+  num_gusts: 2
+  gust_start: [66.0, 78.0]
+  gust_duration: [1.0, 2.0]
+  gust_speed: [1.0, 2.0]
+  turb_sigma: 0.5
+  turb_tau: 1.0
+hover: {altitude: 2.5, hover_s: 30.0}
+pass: {length_m: 3.0, speed_mps: 0.5, start_s: 3.0, engage_at_s: 60.0}
