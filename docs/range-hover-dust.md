@@ -173,7 +173,8 @@ the frozen-fix trip EKF2 still fuses the camera, whose height never changes and 
 together they outvote the barometer. After a runaway the module takes the camera out of EKF2 (`SH_WD_EV_CUT`);
 after a frozen picture it does not. Doing the same there is the likely fix, a change of flight code of its own
 with its own flights. `field_freeze`, which every earlier flight used, gives the camera back after 5 s, so it
-never showed. Until then: take over at once after an `estimate_frozen` alarm, and do not trust the height shown.
+never showed. *(Done the same day,
+`docs/frozen-camera.md`: the height holds, and Position mode no longer crashes on a frozen picture.)*
 
 ## Limits
 

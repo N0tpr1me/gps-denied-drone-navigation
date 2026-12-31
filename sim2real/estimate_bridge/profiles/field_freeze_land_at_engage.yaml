@@ -1,0 +1,11 @@
+# Field-failure profile (docs/frozen-camera.md): the picture freezes for good while the module's
+# Structure Land takes the drone down. The hold runner's own sequence (hold 60 s, disengage,
+# re-engage, trip, hover) lands 73.4 to 74.2 s after the engage; the freeze comes just after.
+name: field_freeze_land_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: freeze, at_s: 74.5, duration_s: 300.0}

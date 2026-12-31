@@ -1,0 +1,11 @@
+# Field-failure profile (docs/frozen-camera.md): field_freeze, but the picture never comes back.
+# The estimate keeps arriving on time with the last position and no speed; EKF2 goes on fusing it.
+# This copy is for the hold runner (keyed to the engage); the _at_hover twin differs only in its anchor.
+name: field_freeze_long_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: freeze, at_s: 20.0, duration_s: 300.0}

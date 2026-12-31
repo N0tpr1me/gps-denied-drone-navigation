@@ -384,7 +384,8 @@ had already ended (a tilt, or a PD wall contact in the dust-like noise) before t
 - The coast above. And `SH_WD_EV_CUT` writes an EKF2 parameter in flight; PX4 saves it like
   any other, and the module puts it back on the VIO restart, on disarm and when it stops.
   A power loss in between would leave EKF2 without vision on the next boot (its preflight
-  check then fails, loudly).
+  check then fails, loudly). Since 2026-12-31 it does the same for a frozen fix, in two steps
+  (`docs/frozen-camera.md`).
 - One scenario, two seeds, one runaway setting in Gazebo.
 
 ### Before take-off: a VIO that runs on the ground (2026-11-09)
@@ -566,7 +567,8 @@ What this says, in plain words:
   `docs/fault-rates.md`, "The Gazebo half": one v22 contact in dust and fog (degrade, seed 8).
 - The frozen-fix trip over more seeds and a longer freeze, with and without `SH_HB_RANGE`. *(Flown
   2026-12-31 with a picture that never comes back: the height walks, because EKF2 goes on fusing it;
-  `docs/range-hover-dust.md`, "What else the flights showed".)*
+  `docs/range-hover-dust.md`, "What else the flights showed". Fixed the same day,
+  `docs/frozen-camera.md`.)*
 - The range hover (`SH_HB_RANGE`, now on by default) over seeds 5 to 8 and longer silences.
 - `field_degrade` over more seeds and a harsher setting (longer losses, a faster walk, a
   denser cloud with agreeing short returns) to find where the module's own trips take over

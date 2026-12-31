@@ -441,6 +441,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--land", choices=("structure", "stock"), default="structure",
                     help="end the sequence in Structure Land (wall guard to touchdown) or "
                          "stock Land")
+    ap.add_argument("--land-after-hold", action="store_true",
+                    help="end after the hold with stock Land, whatever mode flies then "
+                         "(a pilot's answer to an alarm; docs/frozen-camera.md)")
     ap.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs")
     ap.add_argument("--container-name", default="px4-sitl-hold")
     ap.add_argument("--cpuset", help="host CPUs for this flight's container, e.g. 0-3 "
@@ -460,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
         # later than the trapezoid says; the hold after it is there to absorb that.
         flight_args = [*sc.surface_pass.flight_args(), "--pass-slack-s",
                        str(max(args.hold_s - sc.surface_pass.start_s - 12.0, 2.0))]
+    if args.land_after_hold:
+        flight_args.append("--land-after-hold")
     prof = load_profile(args.profile)
     if args.seed is not None:
         prof = prof.with_seed(args.seed)

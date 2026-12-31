@@ -219,7 +219,7 @@ a warning (`ParamLimits.hpp`). "Reboot" means the change applies after a reboot.
 | `SH_WD_TILT` | 45.0 | 10 to 80 | deg | Watchdog: this much tilt trips |
 | `SH_WD_FRZ_T` | 1.0 | 0 to 10 | s | A VIO fix that has not moved for this long trips. 0 off |
 | `SH_WD_VIO_DV` | 0.8 | 0 to 10 | m/s | VIO runaway: the VIO's velocity change over 3 s may differ from the IMU's by this much. Checks only an ODOMETRY velocity in `MAV_FRAME_LOCAL_NED` or `MAV_FRAME_BODY_FRD` (`LOCAL_FRD` is not checked). Replay your own healthy logs first (`python -m eval.vio_runaway replay <ulog>`) and keep it at least twice their largest value. 0 off |
-| `SH_WD_EV_CUT` | 1 | 0 or 1 | | On a VIO runaway caught while a Structure mode flies or hands back, clear `EKF2_EV_CTRL`'s position and velocity bits (yaw kept) so EKF2 stops fusing the VIO, which it otherwise follows with its attitude; the old value goes back when the VIO restarts (`reset_counter`) or on disarm. The change is a normal parameter write, so PX4 saves it; if the module stops mid-flight it puts it back. 0 leaves EKF2 alone |
+| `SH_WD_EV_CUT` | 1 | 0 or 1 | | On a VIO runaway caught while a Structure mode flies or hands back, clear `EKF2_EV_CTRL`'s position and velocity bits (yaw kept) so EKF2 stops fusing the VIO, which it otherwise follows with its attitude; the old value goes back when the VIO restarts (`reset_counter`) or on disarm. On a frozen fix (`SH_WD_FRZ_T`) it clears the height and velocity bits at once, so the barometer holds the height, and the horizontal position bit 0.5 s after anything but Structure Hover on the rangefinder flies; the old value goes back when the fix has been moving for 1 s, or on disarm (`docs/frozen-camera.md`). The change is a normal parameter write, so PX4 saves it; if the module stops mid-flight it puts it back, but a power cut in flight leaves the cut value saved: check `EKF2_EV_CTRL` after one. 0 leaves EKF2 alone |
 | `SH_WD_GND_V` | 0.3 | 0 to 5 | m/s | Pre-arm VIO check: with the vehicle disarmed and at rest (the land detector's `at_rest`, IMU only), a VIO whose velocity averages more than this over 1 s, 2 s in a row, blocks arming in every mode through an arming check the module registers with commander (no mode attached, name "Structure Hold VIO"), with a critical message repeated every 15 s. Any velocity frame is checked (a speed is the same in all). Arming is allowed again after 10 s under the limit at rest, or 5 s after the VIO goes silent; a runaway caught by `SH_WD_VIO_DV` while disarmed blocks and clears the same way. Never acts once armed. 0 = off |
 | `SH_RST_HOLD` | 0.0 | 0 to 60 | s | Refuse an engage this long after an EKF2 xy reset. 0 off |
 | `SH_GCS_PER` | 10.0 | 0 to 60 | s | Period of the one-line status sent to the ground station while a mode flies (`docs/pilot-status.md`). 0 off; the engage line and near-limit warnings are sent regardless |
@@ -266,6 +266,7 @@ Inspector).
 | Critical | `Structure Hover: position lost, holding <d> m from the wall on the rangefinder` | `SH_HB_RANGE` 1 only |
 | Critical | `Structure Hold: VIO velocity ran <v> m/s from the IMU's (SH_WD_VIO_DV), VIO not trusted until it restarts` | The VIO runaway check, in any mode and on the ground |
 | Critical | `Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL <a> to <b>) until it restarts or disarm` | `SH_WD_EV_CUT` 1, a runaway caught while a Structure mode flies or hands back |
+| Critical | `Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL <a> to <b>) until it moves again or disarm` | `SH_WD_EV_CUT` 1, a frozen fix caught while a Structure mode flies or hands back; sent a second time when the position goes out too |
 | Critical | `Structure Hold: arming blocked, the VIO reports motion with the vehicle on the ground (SH_WD_GND_V)` | The pre-arm VIO check, disarmed only; repeated every 15 s while it lasts |
 | Warning | `Structure Hold: wall guard moved the hold point <s> m back, to <d> m from the wall` | The guard pushed the hold point |
 | Info | `Structure Hold: wall guard has room again, hold point going back <s> m toward the wall` | The guard gives it back (`SH_WALL_BACK`); the drone moves toward the wall and stops where it was |
@@ -279,7 +280,7 @@ Inspector).
 | Info | `Structure Hold: locked out until disarm` | After a latched trip |
 | Info | `Structure Hold: handing back to <mode>` | Each handback target in turn |
 | Info | `Structure Hover: position back, holding on the estimate` | `SH_HB_RANGE` 1 only: the estimate has been fresh, with its speed toward the wall within 0.3 m/s of the rangefinder's, for 2 s |
-| Info | `Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL <a>)` | The VIO restarted or the vehicle disarmed after the cut |
+| Info | `Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL <a>)` | The VIO restarted (runaway) or moved again (frozen fix), or the vehicle disarmed after the cut |
 | Info | `Structure Hold: arming allowed again, the VIO is still or silent` | The pre-arm block lifted |
 
 | Severity | Message | When |

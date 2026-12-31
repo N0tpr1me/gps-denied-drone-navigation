@@ -60,6 +60,12 @@ guarded hover 0.68 m) and v1.17.0 (0.63 m); on v1.18.0 it passed 3 of 5 and miss
 1 and 4 cm on the other two, the SIH matter below. That hover flies on the position estimate; the new code flies
 only when the estimate is gone, which none of these flights does, so on v1.16.2 and v1.18.0 it is built and not flown.
 
+Later on 2026-12-31 it was done again with the frozen camera taken out of EKF2 (`docs/frozen-camera.md`, `VisionCut`). It
+builds on all three releases without a change to the source. The acceptance flight passes on each, 23 of 23. `--wall
+--range-faults` passes on v1.16.2 and v1.18.0, 32 of 32, and misses only the hover's limit on v1.17.0 (0.52 m for 0.55), the
+SIH matter below. The new code acts on a frozen camera, which SIH does not have, so it has flown on v1.17.0 only, in
+Gazebo; on the other two it relies on `EKF2_EV_CTRL` meaning the same, which it does (bits 0 to 3 in both).
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each

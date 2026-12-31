@@ -96,7 +96,7 @@ PARAM_DEFINE_FLOAT(SH_WD_FRZ_T, 1.0f);
 PARAM_DEFINE_FLOAT(SH_WD_VIO_DV, 0.8f);
 
 /**
- * Stop EKF2 fusing a VIO that ran away
+ * Stop EKF2 fusing a VIO that ran away or froze
  *
  * EKF2 keeps fusing a runaway VIO (SH_WD_VIO_DV) and turns its own attitude estimate to
  * agree with it, so the drone physically accelerates with the runaway even in a mode that
@@ -105,7 +105,15 @@ PARAM_DEFINE_FLOAT(SH_WD_VIO_DV, 0.8f);
  * one of the module's modes flies or hands back, the module clears EKF2_EV_CTRL's position
  * and velocity bits (yaw kept) so EKF2 stops fusing the VIO, and puts the old value back
  * when the VIO reports a restart (ODOMETRY reset_counter) or the vehicle disarms. Not while
- * another mode flies with the module on standby, nor in Structure Land. 0: EKF2 untouched.
+ * another mode flies with the module on standby, nor in Structure Land.
+ *
+ * The same for a VIO that has frozen (SH_WD_FRZ_T): it repeats its last height and no speed,
+ * which outvotes the barometer, and the true height walks by metres while EKF2 reports a
+ * steady one (docs/frozen-camera.md). Its height and velocity go at once, in Structure Land
+ * too; its horizontal position stays while Structure Hover flies on the rangefinder, where
+ * it only steadies EKF2's tilt, and goes half a second after anything else flies. The old
+ * value comes back once the VIO has been moving for a second, or on disarm. 0: EKF2
+ * untouched.
  *
  * @boolean
  * @group Structure Hold
