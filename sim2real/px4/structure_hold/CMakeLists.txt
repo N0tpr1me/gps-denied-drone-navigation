@@ -39,6 +39,7 @@ px4_add_module(
 		KeepOut.hpp
 		Handback.hpp
 		RangeHover.hpp
+		VisionCut.hpp
 		ParamLimits.hpp
 		PassPath.hpp
 		HoldController.hpp

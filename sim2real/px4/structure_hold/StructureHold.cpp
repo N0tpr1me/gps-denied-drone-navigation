@@ -22,7 +22,7 @@ StructureHold::StructureHold() :
 
 StructureHold::~StructureHold()
 {
-	cutVision(false);  // never leave EKF2 without its VIO after the module stops
+	setVisionUse(VisionUse::All);  // never leave EKF2 without its VIO after the module stops
 	perf_free(_loop_perf);
 	perf_free(_tick_perf);
 }
@@ -65,32 +65,54 @@ void StructureHold::updatePreArm(const hrt_abstime now)
 	_prearm_warned = blocked;
 }
 
-void StructureHold::cutVision(bool cut)
+void StructureHold::updateVisionCut(const hrt_abstime now)
 {
-	if (_param_ev_ctrl == PARAM_INVALID || cut == (_ev_ctrl_saved >= 0)) {
+	// In Structure Hold and while it hands back the position stays for the hover that may
+	// follow; VisionCut takes it out once something else has flown for half a second.
+	const bool leaving = _state == structure_hold_status_s::STATE_ENGAGED
+			     || _state == structure_hold_status_s::STATE_HANDBACK;
+
+	VisionCut::Input in{};
+	in.now_us = now;
+	in.enabled = _param_wd_ev_cut.get() != 0;
+	in.armed = _armed;
+	in.in_charge = leaving || _state == structure_hold_status_s::STATE_HOVER;
+	in.landing = _state == structure_hold_status_s::STATE_LANDING;
+	in.on_range = leaving || rangeHoverWanted(now);
+	in.runaway = fixRunaway();
+	in.frozen = fixFrozen();
+	in.moving = _fix_frozen_s < FROZEN_SKIP_S && _stale_s < FIX_MOVING_STALE_S;
+	setVisionUse(_vision_cut.update(in));
+}
+
+void StructureHold::setVisionUse(const VisionUse use)
+{
+	if (_param_ev_ctrl == PARAM_INVALID || use == _vision_use) {
 		return;
 	}
 
-	if (cut) {
-		int32_t now_ctrl = 0;
-		param_get(_param_ev_ctrl, &now_ctrl);
-		// Bits 0 to 2: horizontal position, vertical position, velocity; bit 3 (yaw) stays.
-		const int32_t cut_ctrl = now_ctrl & ~int32_t(7);
+	int32_t now_ctrl = 0;
+	param_get(_param_ev_ctrl, &now_ctrl);
 
-		if (cut_ctrl == now_ctrl) {
-			return;  // EKF2 fuses no VIO position or velocity: nothing to take out
-		}
-
+	if (_vision_use == VisionUse::All) {
 		_ev_ctrl_saved = now_ctrl;
-		param_set(_param_ev_ctrl, &cut_ctrl);
-		mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL %d to %d) until it restarts or disarm",
-				     (int)now_ctrl, (int)cut_ctrl);
+	}
+
+	_vision_use = use;
+	const int32_t ctrl = visionControl(_ev_ctrl_saved, use);
+
+	if (ctrl == now_ctrl) {
+		return;  // EKF2 fuses no VIO position or velocity: nothing to take out
+	}
+
+	param_set(_param_ev_ctrl, &ctrl);
+
+	if (use == VisionUse::All) {
+		mavlink_log_info(&_mavlink_log_pub, "Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL %d)", (int)ctrl);
 
 	} else {
-		const int32_t back = _ev_ctrl_saved;
-		_ev_ctrl_saved = -1;
-		param_set(_param_ev_ctrl, &back);
-		mavlink_log_info(&_mavlink_log_pub, "Structure Hold: EKF2 fuses the VIO again (EKF2_EV_CTRL %d)", (int)back);
+		mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL %d to %d) until it %s or disarm",
+				     (int)now_ctrl, (int)ctrl, fixRunaway() ? "restarts" : "moves again");
 	}
 }
 
@@ -1436,11 +1458,11 @@ void StructureHold::publishTrajectorySetpoint(float z_ned, const Vector3f &veloc
 
 bool StructureHold::estimateGood() const
 {
-	// Valid, finite, fresh, not frozen and not run away: what the range hover and the wind
-	// feed-forward trust.
+	// Valid, finite, fresh, not frozen and not run away, and in EKF2: what the range hover and
+	// the wind feed-forward trust.
 	return _local_position.xy_valid && _local_position.v_xy_valid && PX4_ISFINITE(_local_position.x)
 	       && PX4_ISFINITE(_local_position.y) && PX4_ISFINITE(_local_position.vx) && PX4_ISFINITE(_local_position.vy)
-	       && _stale_s < RANGE_HOVER_STALE_S && !fixFrozen() && !fixRunaway();
+	       && _stale_s < RANGE_HOVER_STALE_S && !fixFrozen() && !fixRunaway() && _vision_use == VisionUse::All;
 }
 
 bool StructureHold::fixFrozen() const
@@ -1975,19 +1997,9 @@ void StructureHold::Run()
 
 	updatePreArm(now);
 
-	// SH_WD_EV_CUT: a runaway caught while the module is in charge (or handing back) takes
-	// the VIO out of EKF2, which otherwise turns its attitude to follow it; it goes back in
-	// when the VIO restarts or on disarm (the runaway clears then).
-	const bool in_charge = _state == structure_hold_status_s::STATE_ENGAGED
-			       || _state == structure_hold_status_s::STATE_HANDBACK
-			       || _state == structure_hold_status_s::STATE_HOVER;
-
-	if (fixRunaway() && in_charge && _param_wd_ev_cut.get() != 0) {
-		cutVision(true);
-
-	} else if (!fixRunaway()) {
-		cutVision(false);
-	}
+	// SH_WD_EV_CUT: a runaway or a frozen fix caught while the module flies goes out of EKF2,
+	// which otherwise turns its attitude to follow the one and holds its height on the other.
+	updateVisionCut(now);
 
 	const bool mode_active = _vehicle_status.nav_state == _active_mode_id;
 	const bool land_selected = _land_mode_id != -1 && _vehicle_status.nav_state == _land_mode_id;

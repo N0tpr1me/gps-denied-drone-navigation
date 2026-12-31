@@ -560,6 +560,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--wall-s", type=float, default=15.0, help="time after the wall jump, s")
     p.add_argument("--land", choices=("structure", "stock"), default="structure",
                    help="land through Structure Land (ext2) or stock Land")
+    p.add_argument("--land-after-hold", action="store_true",
+                   help="end after the hold with stock Land, from whatever mode flies then: "
+                        "a pilot's answer to an alarm in the hold (docs/frozen-camera.md)")
     p.add_argument("--land-wall-m", type=float, default=0.8,
                    help="with --wall: wall distance at the land command, m")
     p.add_argument("--land-creep-m", type=float, default=0.6,
@@ -746,6 +749,14 @@ def fly(args: argparse.Namespace) -> dict:
     checks["position_held"] = max(samples.hold_drift) <= args.drift_tol
     checks["altitude_held"] = max(samples.hold_alt_err) <= args.drift_tol
     pilot_view_hold(v, args, t_engage, result)
+    if args.land_after_hold:
+        result["mode_after_hold"] = mode_name(v)
+        result["land_ack"] = v.command(mavlink.MAV_CMD_NAV_LAND, 0, 0, 0, nan, nan, nan, nan)
+        result["land_s"] = round(v.wait_for(lambda: v.tel.landed, 60, "touchdown"), 1)
+        v.wait_for(lambda: not v.tel.armed, 30, "auto-disarm")
+        checks["landed_and_disarmed"] = True
+        result["wall_s"] = round(time.monotonic() - start, 1)
+        return result
     # A pass that already met the buttress or the pole has used the once-per-engage guard
     # messages these two steps look for.
     if args.wall and not (args.pass_len and args.pass_wall_step_m > 0):

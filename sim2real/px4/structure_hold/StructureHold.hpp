@@ -91,6 +91,7 @@
 #include "PilotStatus.hpp"
 #include "PolicyController.hpp"
 #include "RangeHover.hpp"
+#include "VisionCut.hpp"
 #include "WallGuard.hpp"
 #include "Watchdog.hpp"
 
@@ -142,6 +143,7 @@ public:
 	static constexpr float RANGE_HOVER_SPEED_OK = 0.3f;  // m/s: the estimate against the range
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good
 	static constexpr float FROZEN_SKIP_S = 0.2f;  // not moved this long: not a velocity either
+	static constexpr float FIX_MOVING_STALE_S = 0.5f;  // a fix older than this is not moving either
 	// Run() is woken by vehicle_angular_velocity, which a flight controller can publish at
 	// 1 to 8 kHz; the control tick is 10 ms, so wake-ups closer than this are skipped.
 	static constexpr hrt_abstime WAKE_INTERVAL = 2_ms;
@@ -300,11 +302,14 @@ private:
 	hrt_abstime _prearm_warned_us{0};
 	bool preArmBlocked() const { return !_armed && _param_wd_gnd_v.get() > 0.f && _still_fix.moving(); }
 	void updatePreArm(hrt_abstime now);
-	// SH_WD_EV_CUT: EKF2_EV_CTRL as it was before the module cleared its position and
-	// velocity bits on a runaway VIO; -1 while EKF2 is untouched.
+	// SH_WD_EV_CUT: what EKF2 may still fuse of a VIO that ran away or froze (VisionCut.hpp),
+	// and EKF2_EV_CTRL as it was before the module cleared bits of it.
+	structure_hold::VisionCut _vision_cut{};
+	structure_hold::VisionUse _vision_use{structure_hold::VisionUse::All};  // as last set
 	param_t _param_ev_ctrl{PARAM_INVALID};
-	int32_t _ev_ctrl_saved{-1};
-	void cutVision(bool cut);
+	int32_t _ev_ctrl_saved{0};
+	void updateVisionCut(hrt_abstime now);
+	void setVisionUse(structure_hold::VisionUse use);
 	float _last_estimate_age_s{0.f};
 
 	// Surface pass (SH_PASS_LEN, PassPath.hpp): the path, how far it has moved the hold
