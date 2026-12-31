@@ -45,6 +45,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | The same faults during a 5 m pass, and two faults at once (nine tests) | touched the wall in **0 of 72** flights; the hardest of the nine (dust, then no camera) flown 16 times more on the module of today: no touch (2 light ones before its last fix) | 22 of 72 | `docs/combined-faults.md` |
 | A whole inspection job: take off, three 5 m rows with stops for photos, land | landed **8 of 8**, no touch | landed 6 of 8, 2 hit the wall | `docs/whole-job.md` |
 | Warehouse racking, front of posts, beams and gaps | **0.21 m**, never too close in 24 flights | 0.33 m | `docs/racking.md` |
+| Passes round a pier, inside a tank, past a column and along ribs, error in the distance to the surface | **0.12 to 0.41 m**, touched nothing in 32 flights | 0.33 to 1.28 m, and into the wall in the tank; closer than its props allow in 11 of 32 | `docs/uneven-faces.md` |
 | Between two bridges, 7 m/s with strong up and down gusts | **0.18 m**, 0 crashes | 0.35 m | `docs/wind-by-place.md` |
 | 5 m pass into a 12 m/s jet at a corner or in a gap, error in the distance to the wall | **0.15 to 0.16 m** | 0.42 m | `docs/wind-by-place.md` |
 | A chipped propeller, a weak motor, or a load hung to one side, 8 m/s wind | **0.19 to 0.20 m**, as on a healthy drone, 0 crashes in 32 | 0.33 to 0.34 m | `docs/damaged-prop.md` |
