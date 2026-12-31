@@ -190,7 +190,8 @@ Seed 3 is where this work began: a runaway of 0.39 m/s^2 that reached 0.80 on th
   **One hit the wall**, dust in the dark, seed 8, next paragraph.
 - **A drifting compass**: 8 of 8 held for the 60 s, as v22 did (`docs/heading-error.md`), but one came to 0.39 m, the reach of the props (0.40 m); tuned PX4 hit
   the wall on 4 of 8 there.
-- @BUILD@
+- **Builds**: the module builds on PX4 v1.16.2, v1.17.0 and v1.18.0 and passes the acceptance flight on each (`docs/px4-versions.md`). The fmu-v6x build is at 99.75 %
+  of flash (1,961,104 bytes), about 5 KB spare, after three shell tools nobody needs in flight were left out of it.
 
 **The flight that hit the wall is an old weakness, not a new one.** On seed 8 the recorded camera had run off on the floor before the flight and walks 5 m
 in the hold, away from the wall. The pre-arm check would not let it arm (`SH_WD_GND_V`); the replay starts at the engage, so here nothing asks.
@@ -207,7 +208,7 @@ drone's and does not run away: neither check speaks before the contact, the new 
 3. **It catches what 0.8 misses: met**, 8 of 8 at 0.2, 0.3 and 0.4 m/s^2.
 4. **It helps: met**, 4.7 m for 37.8 m, 4.6 m for 57.3 m, 3.4 m for 30.5 m; no touch in either.
 5. **The random faults: met**, 0 touches for 1, alarms only on the four flights with a runaway.
-6. **Nothing else moves: @M6@**
+6. **Nothing else moves: met**, the hold as tight, the acceptance flight 23 of 23 on the three PX4 releases, the fmu-v6x build fits.
 
 ## Limits
 

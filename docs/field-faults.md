@@ -333,6 +333,10 @@ Position mode included, and while still on the ground.
   0 of 8 touched, closest 0.53 m, 29 to 57 m along the wall in 25 s (the two of November: 22 and
   32 m; until 2026-12-26 this line said 24 to 41 m, which is the first 20 s). It is still a coast
   that the pilot has to stop.
+- *Solved on 2026-12-31* (`docs/slow-drift.md`). What was wrong was EKF2's level, not the idea. The raw gyro and accelerometer,
+  held to the level EKF2 had 8 s before the alarm, say which way the drone really moves; the hover brakes on that for a few seconds and slides 3 m in the
+  median at 0.5 m/s^2 (8 m at most) instead of 24 to 53 m.
+
 - *One repeated time stamp blinded it (2026-12-26).* A VIO message with the same sample time as
   the one before, or a little older, counted as a restarted clock and wiped the 3 s window. On a
   recorded Basalt runaway that happened as the VIO ran off, and the drone followed it 3 km
