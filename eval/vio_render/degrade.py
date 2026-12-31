@@ -16,6 +16,8 @@ range per pixel), so the two renderers differ only in how the clean scene looks.
   exposes for it: longer exposure up to a limit (more motion blur), then analogue gain
   (more noise); photon shot noise, read noise and 8-bit quantisation make the image.
 
+Glare, flicker, tiles, wet walls, patchy smoke and people are in ``hazards.py``.
+
 Everything random comes from generators seeded per condition and frame, so a dataset is
 reproducible bit for bit.
 """
@@ -29,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from eval.vio_render.camera import RigConfig
+from eval.vio_render.hazards import Hazards
 
 APERTURE_M = 1.25e-3  # a 2.5 mm f/2 VIO lens
 FOCUS_M = 2.0
@@ -50,6 +53,32 @@ class Condition:
     # (flight time), then the full amount over dust_ramp_s. Default: there from the start.
     dust_start_s: float = 0.0
     dust_ramp_s: float = 0.0
+    # Things in the scene (hazards.py says what each one does). Radiances as a share of a white
+    # surface in full light, positions in the world (the wall is x = 0, the drone at negative x).
+    tile_m: float | None = None  # glazed tiles this big in place of the concrete
+    tile_tone: float = 0.015  # how much one tile differs from the next
+    wet: float = 0.0  # water running down the wall: 1 = soaked, 0 = dry
+    wet_mps: tuple[float, ...] = (0.1, 0.35)  # how fast its layers run
+    glare: float = 0.0  # brightness of a lamp mirrored in the wall
+    glare_deg: float = 5.0  # how far the wall's gloss smears it
+    glare_veil: float = 0.0  # what it scatters inside the lens
+    lamp_m: tuple[float, float, float] = (-4.0, 0.7, 1.0)  # where it hangs
+    lamp_on_drone: bool = False  # lamp_m is then measured from the camera
+    flicker_hz: float = 0.0  # drops of a bad lamp a second, 0 = none
+    flicker_s: tuple[float, float] = (0.05, 0.4)
+    flicker_light: tuple[float, float] = (0.1, 0.5)  # its light in a drop
+    people_every_s: float = 0.0  # someone walks past this often, 0 = nobody
+    people_mps: float = 1.2
+    people_off_wall_m: float = 0.45
+    floor_z_m: float = -2.0
+    smoke_visibility_m: float | None = None  # in the thickest patches, None = no smoke
+    smoke_patch_m: float = 0.6
+    smoke_drift_mps: tuple[float, float, float] = (0.1, 0.4, 0.2)
+
+    @property
+    def has_hazards(self) -> bool:
+        return bool(self.tile_m or self.smoke_visibility_m or max(
+            self.wet, self.glare, self.glare_veil, self.flicker_hz, self.people_every_s) > 0)
 
     def dust_share(self, t: float) -> float:
         """How much of the dust (grains and haze) is in the air at flight time ``t``."""
@@ -222,15 +251,21 @@ class DustCloud:
 
 def apply(cond: Condition, radiance: np.ndarray, rng_m: np.ndarray, *,
           dust: DustCloud | None, rig: RigConfig, rot_wc: np.ndarray, centre: np.ndarray,
-          t: float) -> np.ndarray:
+          t: float, hazards: Hazards | None = None) -> np.ndarray:
     """Scene radiance at light 1 -> radiance reaching the lens under the condition."""
     light = cond.light_level
+    if hazards is not None:
+        light *= hazards.light(t)
+        radiance, rng_m = hazards.surfaces(radiance, rng_m, rot_wc, centre, t)
     out = radiance * light
     share = cond.dust_share(t)
     if cond.haze_visibility_m is not None and share > 0:
         out = fog(out, rng_m, cond.haze_visibility_m / share, 0.6 * cond.fog_airlight * light)
     if cond.fog_visibility_m is not None:
         out = fog(out, rng_m, cond.fog_visibility_m, cond.fog_airlight * light)
+    if cond.smoke_visibility_m is not None and hazards is not None:
+        keep = np.exp(-hazards.smoke_depth(rng_m, rot_wc, centre, t))
+        out = out * keep + cond.fog_airlight * light * (1.0 - keep)
     if dust is not None:
         out = dust.draw(out, rng_m, rig, rot_wc, centre, t, light)
     return out

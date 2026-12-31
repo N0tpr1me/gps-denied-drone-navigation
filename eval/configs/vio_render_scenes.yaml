@@ -1,0 +1,46 @@
+# Harder scenes for the camera (docs/camera-scenes.md): the hold flights of vio_render_flown.yaml with
+# glare, a lamp that flickers, tiles, a wet wall, smoke in patches and people walking past
+# (eval/vio_render/hazards.py), each through Basalt. One seed per run, then all of them into one
+# track file for Gazebo:
+#   python -m training.launch --config eval/configs/vio_render_scenes.yaml --device cpu \
+#       --set "params.seeds=[1]"
+#   python -m eval.vio_render.tracks runs/<seed 1 run> ... --out-name basalt_scenes \
+#       --conditions clear glare own_lamp flicker tiles wet people smoke
+name: vio_render_scenes
+entrypoint: eval.vio_render.render
+seed: 1
+expected_hours: 0.5  # one seed x 8 conditions on 4 free cores
+gpus: 1
+params:
+  renderer: raster
+  seeds: [1]
+  workers: auto
+  keep_images: false
+  scene: {kind: wall, width_m: 10.0, height_m: 5.0, floor_z_m: -2.0, contrast: 0.6}
+  rig: {width: 640, height: 480, hfov_deg: 90.0, baseline_m: 0.08, pitch_deg: 10.0}
+  flight: {hold_dist_m: 1.5, wind_mps: [4.0, 0.0], ground_s: 3.0, approach_s: 6.0,
+           hold_s: 70.0}
+  camera: {}
+  conditions:
+    - {name: clear}
+    # A work lamp on a stand behind the drone, mirrored in a glossy wall.
+    - {name: glare, glare: 8.0, glare_veil: 0.3}
+    # The drone's own lamp, 15 cm above the camera: its mirror image never moves in the picture.
+    - {name: own_lamp, glare: 8.0, glare_veil: 0.3, lamp_on_drone: true, lamp_m: [0.0, 0.0, 0.15]}
+    - {name: flicker, flicker_hz: 1.5}
+    - {name: tiles, tile_m: 0.2}
+    - {name: wet, wet: 1.0}
+    - {name: people, people_every_s: 6.0}
+    - {name: smoke, smoke_visibility_m: 3.0}
+  basalt: {run: true, image: dronenav-basalt}
+  fit: {skip_start_s: 10.0, hover_speed_max_mps: 0.3, walk_match_s: 20.0,
+        cap_horizon_s: 60.0}
+smoke:
+  seeds: [1]
+  flight: {hold_dist_m: 1.5, wind_mps: [4.0, 0.0], ground_s: 3.0, approach_s: 6.0,
+           hold_s: 15.0}
+  conditions:
+    - {name: clear}
+    - {name: own_lamp, glare: 8.0, glare_veil: 0.3, lamp_on_drone: true, lamp_m: [0.0, 0.0, 0.15]}
+    - {name: people, people_every_s: 6.0}
+  fit: {skip_start_s: 10.0, walk_match_s: 5.0, cap_horizon_s: 10.0}
