@@ -370,6 +370,8 @@ had already ended (a tilt, or a PD wall contact in the dust-like noise) before t
 - A slow runaway hides. EKF2 takes a runaway into its attitude with about a 2.5 s
   period, so the disagreement over 3 s plateaus near 2.6 times the runaway's acceleration:
   below about 0.3 m/s^2 it stays under 0.8 m/s (0.25 m/s^2 caught on 1 % of flights).
+  Stricter limits were tested on 2026-12-31 (`docs/runaway-limit.md`): 0.6 catches 0.3 m/s^2 but
+  raises false alarms in heavy dust, so 0.8 stays.
 - A silent slow drift is not a runaway. Basalt in heavy dust drifted 0.2 to 0.3 m a
   minute without flagging it (PR #152): that is 5 mm/s, far under what any IMU comparison
   over seconds can see. The rangefinder guard covers it on the wall axis (F7, F36); along

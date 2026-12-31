@@ -225,6 +225,7 @@ What the flights say:
   0.4 m/s^2 hides is a known limit (`field-faults.md`, "Its limits, plainly"; the check catches 0.5 and
   misses 0.25). The drone went along at 2.3 m/s, came to 0.26 m from the wall, tipped past 45 degrees and
   handed back. Lowering the limit is a change to the signed safety manual, so it is left to Zain.
+  Tested on 2026-12-31 (`docs/runaway-limit.md`): 0.6 catches this one, and raises a false alarm on seed 1.
 - **A runaway that is caught still costs distance along the wall.** All four seeds with one (2, 3, 8, 11)
   slid, 18 to 111 m by the end of the hold. With no position there is nothing to stop it but the pilot
   (`field-faults.md`, "What is left is a coast").

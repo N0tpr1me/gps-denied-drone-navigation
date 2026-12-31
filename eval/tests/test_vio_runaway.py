@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from eval.vio_runaway import RunawayFix, describe, poisson_upper
+from eval.vio_runaway import RunawayFix, describe, poisson_upper, sweep
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -121,3 +121,51 @@ def test_describe_counts_false_trips_and_catches():
     assert d["caught"] == 2 and d["time_to_trip_s"]["median"] == pytest.approx(4.0)
     assert d["ended_early"] == 1 and d["end_reasons"] == {"box": 1}
     assert poisson_upper(5) == pytest.approx(10.51, abs=0.05)
+
+
+def test_one_limit_per_vehicle_gives_what_each_limit_alone_gives():
+    """The limits are compared on one flight, copied once per limit."""
+    samples, limits = stream(runaway_at=6.0, accel=0.35), [0.3, 0.6, 1.5, 0.0]
+    alone = [[r for _, r in replay_python(samples, lim)] for lim in limits]
+    f, together = RunawayFix(4, limits), []
+    for kind, t, xyz, counter in samples:
+        v = np.tile(np.asarray(xyz, float), (4, 1))
+        if kind == "i":
+            f.inertial(t, v)
+        else:
+            f.fix(t, v, counter)
+            together.append(f.runaway.copy())
+    assert np.array(together).T.tolist() == alone
+    trips = [r[-1] for r in alone]
+    assert trips[0] and not trips[2] and not trips[3]  # they do differ
+
+
+def test_the_level_is_the_highest_limit_that_would_have_tripped():
+    """What a log says about the limit: one slot over it is not a trip, two in a row are."""
+    samples = stream(runaway_at=6.0, accel=0.35)
+    f = RunawayFix(1, 0.0)
+    for kind, t, xyz, counter in samples:
+        v = np.asarray(xyz, float)[None]
+        f.inertial(t, v) if kind == "i" else f.fix(t, v, counter)
+    level = float(f.level[0])
+    assert 0.5 < level < 1.5
+    assert any(r for _, r in replay_python(samples, level - 1e-6))
+    assert not any(r for _, r in replay_python(samples, level))
+
+
+def test_sweep_says_when_each_limit_trips_and_how_wrong_the_vio_truly_was():
+    """A steady 0.35 m/s^2 runaway from 6 s: a low limit trips and a high one does not, and against
+    the truth the VIO's velocity error changed by 1.05 m/s in 3 s."""
+    imu, fix, truth = [], [], []
+    for kind, t, xyz, counter in stream(runaway_at=6.0, accel=0.35, noise=0.02, bias=0.0):
+        (imu if kind == "i" else fix).append((t, xyz, counter))
+    for t, _, _ in fix:
+        s = (t - 1_000_000) * 1e-6
+        truth.append([0.4 * np.sin(2 * s), 0.5 / 2.6 * np.cos(2.6 * s), 0.1 * s])
+    r = sweep(np.array([t for t, _, _ in imu]), np.array([x for _, x, _ in imu]),
+              np.array([t for t, _, _ in fix]), np.array([x for _, x, _ in fix]),
+              np.array([c for _, _, c in fix]), [0.4, 0.8, 2.0], v_true=np.array(truth))
+    assert r["trip_at_s"][0] < r["trip_at_s"][1] and r["trip_at_s"][2] is None
+    assert 7.0 + 1.1 < r["trip_at_s"][0] < 7.0 + 2.5  # the stream's clock starts at 1 s
+    assert r["max_dv_mps"] == pytest.approx(1.05, abs=0.1)
+    assert r["max_true_dv_mps"] == pytest.approx(1.05, abs=0.1)
