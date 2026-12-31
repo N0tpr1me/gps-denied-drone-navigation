@@ -1,0 +1,103 @@
+# The check for a slow runaway (SH_WD_SLOW_DV, CleanInertial.hpp) beside the one for a fast one:
+# false alarms per flight hour and what each catches (docs/slow-drift.md). The flights of
+# eval/configs/vio_runaway_limits.yaml, with dust half as heavy again and slower runaways added,
+# and an IMU with a gyro bias EKF2 has wrong by 0.05 deg/s (one sigma, each axis).
+#   python -m training.launch --config eval/configs/vio_runaway_slow.yaml --smoke --device cpu
+#   python -m training.launch --config eval/configs/vio_runaway_slow.yaml --device cpu
+name: vio_runaway_slow
+entrypoint: eval.vio_runaway
+seed: 7112  # unused: the sets' seeds are params.seeds
+expected_hours: 0.8
+gpus: 1
+params:
+  limits_mps: [0.8]
+  slow_limits_mps: [0.8, 0.9, 1.0, 1.2]
+  gyro_error_dps: 0.05
+  fix_rate_hz: 50.0
+  imu_bias_mps2: 0.1
+  imu_noise_mps2: 0.05
+  ekf_tau_s: 2.5
+  seeds: [7112]  # outside the Gate 1 held-out block (9000-9999)
+  num_envs: 1024
+  controllers:
+    - name: v24
+      policy: training/policies/structure_hold_v24.onnx
+  base_env:
+    airframe: gz_x500_sitl
+    contact_radius_m: 0.40
+    episode_length_s: 60.0
+    hold_distance: 1.0
+    hold_height: 2.4
+    start_offset_std_m: 0.0
+    start_yaw_std_rad: 0.0
+    range: {present_prob: 1.0, rate_hz: 20.0, noise_std_m: 0.01, noise_frac: 0.005,
+            scale_error: [-0.02, 0.02], outlier_prob: 0.01, dropout_rate_hz: 0.05,
+            dropout_s: [0.2, 2.0], latch_reference: true}
+    # vio_default (sim2real/estimate_bridge/profiles), stated in full.
+    estimate:
+      delay_min_s: 0.05
+      delay_max_s: 0.15
+      pos_noise_std_m: 0.02
+      vel_noise_std_mps: 0.05
+      bias_walk_std_m_per_sqrt_s: 0.01
+      bias_max_m: 0.3
+      jump_rate_hz: 0.02
+      jump_min_m: 0.1
+      jump_max_m: 2.0
+      jump_decay_s: 5.0
+      dropout_rate_hz: 0.02
+      dropout_min_s: 0.2
+      dropout_max_s: 3.0
+      dropout_mode: dead_reckon
+      dropout_accel_bias_mps2: 0.3
+    disturbance:
+      num_gusts: 2
+      gust_start: [15.0, 40.0]
+      gust_duration: [1.0, 2.0]
+      turb_tau: 1.0
+      mean_speed: 8.0
+      mean_heading_deg: 0.0
+      gust_speed: [2.0, 4.0]
+      turb_sigma: 1.0
+  sets:
+    # No runaway: every trip is a false alarm.
+    - name: healthy_8ms
+    - name: healthy_12ms
+      env: {disturbance: {mean_speed: 12.0}}
+    # Gate 1's stress corruption: jumps and dropouts five times as often.
+    - name: stress_8ms
+      env: {estimate: {jump_rate_hz: 0.1, dropout_rate_hz: 0.1}}
+    # Dust without a runaway: field_degrade's VIO (5 cm and 0.2 m/s more noise), and half again.
+    - name: dust_8ms
+      env: {estimate: {pos_noise_std_m: 0.054, vel_noise_std_mps: 0.206,
+                       bias_walk_std_m_per_sqrt_s: 0.1, bias_max_m: 2.0}}
+    - name: heavy_dust_8ms
+      env: {estimate: {pos_noise_std_m: 0.081, vel_noise_std_mps: 0.309,
+                       bias_walk_std_m_per_sqrt_s: 0.15, bias_max_m: 2.0}}
+    # Runaways from 20 s into the hold, along the wall (ENU +y), with the dust's noise.
+    - name: runaway_0.15
+      num_envs: 256
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+                       runaway_accel_mps2: 0.15}}
+    - name: runaway_0.2
+      num_envs: 256
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+                       runaway_accel_mps2: 0.2}}
+    - name: runaway_0.3
+      num_envs: 256
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+                       runaway_accel_mps2: 0.3}}
+    - name: runaway_0.4
+      num_envs: 256
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+                       runaway_accel_mps2: 0.4}}
+smoke:
+  num_envs: 8
+  episode_length_s: 30.0
+  sets:
+    - name: dust_8ms
+      env: {estimate: {pos_noise_std_m: 0.054, vel_noise_std_mps: 0.206,
+                       bias_walk_std_m_per_sqrt_s: 0.1, bias_max_m: 2.0}}
+    - name: runaway_0.3
+      env: {estimate: {vel_noise_std_mps: 0.206, runaway_at_s: 20.0,
+                       runaway_accel_mps2: 0.3}}

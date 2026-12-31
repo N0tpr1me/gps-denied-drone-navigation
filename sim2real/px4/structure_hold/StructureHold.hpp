@@ -55,11 +55,14 @@
 #include <uORB/topics/arming_check_request.h>
 #include <uORB/topics/debug_array.h>
 #include <uORB/topics/distance_sensor.h>
+#include <uORB/topics/estimator_selector_status.h>
+#include <uORB/topics/estimator_sensor_bias.h>
 #include <uORB/topics/hover_thrust_estimate.h>
 #include <uORB/topics/obstacle_distance.h>
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/register_ext_component_reply.h>
 #include <uORB/topics/register_ext_component_request.h>
+#include <uORB/topics/sensor_combined.h>
 #include <uORB/topics/structure_hold_status.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/unregister_ext_component.h>
@@ -83,6 +86,7 @@
 #define SH_HAS_SETPOINT_CONFIG 0
 #endif
 
+#include "CleanInertial.hpp"
 #include "Handback.hpp"
 #include "HoldController.hpp"
 #include "KeepOut.hpp"
@@ -183,7 +187,10 @@ private:
 	float measuredWall(const hrt_abstime now, const matrix::Dcmf &r) const;
 	bool estimateGood() const;
 	bool fixFrozen() const;  // SH_WD_FRZ_T on and the fix has not moved for that long
-	bool fixRunaway() const { return _runaway_fix.runaway(); }  // SH_WD_VIO_DV tripped
+	// SH_WD_VIO_DV or SH_WD_SLOW_DV tripped
+	bool fixRunaway() const { return _runaway_fix.runaway() || _clean.runaway(); }
+	float brakeVelocity(float v_ned[2]) const;
+	void updateInertial();
 	void publishAccelerationSetpoint(float ax_ned, float ay_ned);
 	void updateWindFeedForward(const hrt_abstime now);
 	void publishTrajectorySetpoint(float z_ned, const matrix::Vector3f &velocity_ned);
@@ -215,6 +222,9 @@ private:
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 	uORB::Subscription _local_position_sub{ORB_ID(vehicle_local_position)};
 	uORB::Subscription _attitude_sub{ORB_ID(vehicle_attitude)};
+	uORB::Subscription _sensor_combined_sub{ORB_ID(sensor_combined)};
+	uORB::Subscription _sensor_bias_sub{ORB_ID(estimator_sensor_bias)};  // of the EKF2 instance in use
+	uORB::Subscription _selector_status_sub{ORB_ID(estimator_selector_status)};
 	uORB::Subscription _hover_thrust_sub{ORB_ID(hover_thrust_estimate)};
 	uORB::Subscription _visual_odometry_sub{ORB_ID(vehicle_visual_odometry)};
 	uORB::Subscription _land_detected_sub{ORB_ID(vehicle_land_detected)};
@@ -293,6 +303,8 @@ private:
 	structure_hold::BlindClose _blind_close{};  // no fix, and the wall measured inside the standoff
 	bool _too_close_blind{false};
 	structure_hold::RunawayFix _runaway_fix{};  // the fix's velocity against the IMU's
+	structure_hold::CleanInertial _clean{};     // the same over 6 s, against the raw gyro and accelerometer
+	uint32_t _imu_ids[2] {0, 0};                // the gyro and accelerometer its biases are for
 	bool _runaway_warned{false};
 	// SH_WD_GND_V: the VIO's speed while the vehicle is disarmed and at rest; while it says
 	// moving, arming is refused in every mode (replyToArmingCheck).
@@ -351,6 +363,7 @@ private:
 	structure_hold::WallTrack _wall_track{};  // the wall in front, kept up in every module mode
 	structure_hold::WindFeedForward _wind_ff{};
 	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
+	float _clean_v[2] {NAN, NAN};               // CleanInertial's after a runaway, last tick
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
 	hrt_abstime _range_hover_step_us{0};
@@ -396,6 +409,7 @@ private:
 		(ParamFloat<px4::params::SH_WD_TILT>) _param_wd_tilt,
 		(ParamFloat<px4::params::SH_WD_FRZ_T>) _param_wd_frz_t,
 		(ParamFloat<px4::params::SH_WD_VIO_DV>) _param_wd_vio_dv,
+		(ParamFloat<px4::params::SH_WD_SLOW_DV>) _param_wd_slow_dv,
 		(ParamInt<px4::params::SH_WD_EV_CUT>) _param_wd_ev_cut,
 		(ParamFloat<px4::params::SH_WD_GND_V>) _param_wd_gnd_v,
 		(ParamFloat<px4::params::SH_RST_HOLD>) _param_rst_hold,

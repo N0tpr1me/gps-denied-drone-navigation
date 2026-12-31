@@ -22,6 +22,9 @@ Per set (``params.sets``, each an ``env`` override on ``params.base_env``) and c
 
     python -m training.launch --config eval/configs/vio_runaway.yaml --device cpu
 
+``params.slow_limits_mps`` adds the module's second check to the same flights: ``SlowRunaway``
+below is ``CleanInertial.hpp`` (``SH_WD_SLOW_DV``, docs/slow-drift.md) as the mock can know it.
+
 ``params.limits_mps`` judges several limits on the same flights (``eval/configs/
 vio_runaway_limits.yaml``, docs/runaway-limit.md), and ``replay`` runs them over a flight's log:
 
@@ -48,12 +51,16 @@ WINDOW_US = 3_000_000
 IMU_GAP_US = 500_000
 FIX_GAP_US = 2_000_000
 TRIP_SLOTS = 2
+LEVEL_TAU_S = 3.0  # CleanInertial.hpp's average of EKF2's level
 
 
 class RunawayFix:
     """``Watchdog.hpp`` ``RunawayFix`` for ``n`` vehicles at once; times in integer
     microseconds, one call per stream sample with a mask of the vehicles it applies to.
     ``limit_mps`` is one limit, or one per vehicle (a flight copied once per limit)."""
+
+    slots = SLOTS
+    window_us = WINDOW_US
 
     def __init__(self, n: int, limit_mps: Any):
         self.n = n
@@ -64,8 +71,8 @@ class RunawayFix:
         self.slot = np.zeros((n, 3))
         self.slot_n = np.zeros(n, dtype=np.int64)
         self.slot_t = np.zeros(n, dtype=np.int64)
-        self.ring = np.zeros((n, SLOTS + 1, 3))
-        self.ring_t = np.zeros((n, SLOTS + 1), dtype=np.int64)
+        self.ring = np.zeros((n, self.slots + 1, 3))
+        self.ring_t = np.zeros((n, self.slots + 1), dtype=np.int64)
         self.head = np.zeros(n, dtype=np.int64)
         self.count = np.zeros(n, dtype=np.int64)
         self.over = np.zeros(n, dtype=np.int64)
@@ -124,16 +131,16 @@ class RunawayFix:
         self.ring_t[idx, self.head[idx]] = self.slot_t[idx]
         self.slot[idx] = 0.0
         self.slot_n[idx] = 0
-        self.head[idx] = (self.head[idx] + 1) % (SLOTS + 1)
-        self.count[idx] = np.minimum(self.count[idx] + 1, SLOTS + 1)
-        full = idx[self.count[idx] > SLOTS]
+        self.head[idx] = (self.head[idx] + 1) % (self.slots + 1)
+        self.count[idx] = np.minimum(self.count[idx] + 1, self.slots + 1)
+        full = idx[self.count[idx] > self.slots]
         if full.size == 0:
             return
-        o = self.ring[full, self.head[full]]
-        newest = (self.head[full] - 1) % (SLOTS + 1)
+        newest = (self.head[full] - 1) % (self.slots + 1)
         span = self.ring_t[full, newest] - self.ring_t[full, self.head[full]]
-        scale = np.where(span > WINDOW_US, WINDOW_US / np.maximum(span, 1), 1.0)
-        d = scale * np.linalg.norm(self.ring[full, newest] - o, axis=1)
+        scale = np.where(span > self.window_us, self.window_us / np.maximum(span, 1), 1.0)
+        change = self.ring[full, newest] - self.ring[full, self.head[full]]
+        d = scale * np.linalg.norm(change + self._known(full, span * 1e-6), axis=1)
         self.disagreement[full] = d
         # TRIP_SLOTS (2) in a row over the limit: the lower of the two is what the limit must beat.
         self.level[full] = np.maximum(self.level[full], np.minimum(self.last[full], d))
@@ -142,15 +149,53 @@ class RunawayFix:
         self.over[full] = np.where(over, self.over[full] + 1, 0)
         self.runaway[full] |= self.over[full] >= TRIP_SLOTS
 
+    def _known(self, full: np.ndarray, span_s: np.ndarray) -> Any:
+        """What of the change over the window is not the VIO's: nothing, for this check."""
+        return 0.0
+
+
+class SlowRunaway(RunawayFix):
+    """``CleanInertial.hpp`` for the mock: the same slots over 6 s, against an IMU nothing
+    corrects. ``inertial`` takes the acceleration before EKF2's correction; what EKF2 held that
+    correction to be (its level and accelerometer bias, ``ekf``) counts as it was over the
+    seconds before the window began, and the attitude carried on from there turns by
+    ``gyro_error`` (rad/s: what is wrong with EKF2's gyro bias, as the lean it makes north and
+    east)."""
+
+    slots = 24
+    window_us = 6_000_000
+
+    def __init__(self, n: int, limit_mps: Any, gyro_error: np.ndarray | None = None):
+        super().__init__(n, limit_mps)
+        self.correction: np.ndarray | None = None
+        self.ring_c = np.zeros((n, self.slots + 1, 3))
+        self.gyro_error = np.zeros((n, 3)) if gyro_error is None else gyro_error
+
+    def ekf(self, correction: np.ndarray, dt: float) -> None:
+        if self.correction is None:
+            self.correction = np.array(correction, dtype=np.float64)
+        self.correction += (correction - self.correction) * dt / (LEVEL_TAU_S + dt)
+
+    def _close(self, m: np.ndarray) -> None:
+        self.ring_c[m, self.head[m]] = self.correction[m]
+        super()._close(m)
+
+    def _known(self, full: np.ndarray, span_s: np.ndarray) -> Any:
+        h = span_s[:, None]
+        return self.ring_c[full, self.head[full]] * h - 0.5 * 9.81 * self.gyro_error[full] * h * h
+
 
 def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
-            runaway_at_s: float | None, limits: list[float]) -> list[list[dict[str, Any]]]:
-    """Fly every env's first episode; per limit, one row per env. The check hands nothing back,
-    so every limit is judged on the same flights."""
+            runaway_at_s: float | None, limits: list[float],
+            slow_limits: list[float] | None = None) -> list[list[dict[str, Any]]]:
+    """Fly every env's first episode; per limit, one row per env, those of ``slow_limits``
+    (``SlowRunaway``) last. The checks hand nothing back, so every limit is judged on the same
+    flights."""
     from envs.structure_hold.env import TERM_REASONS
 
     n, dt, steps = env.num_envs, env.dt, env.max_episode_length
-    m = len(limits)
+    slow_limits = slow_limits or []
+    m, ms = len(limits), len(slow_limits)
     fix_every = max(1, int(round(1.0 / (float(p.get("fix_rate_hz", 50.0)) * dt))))
     rng = np.random.default_rng(seed)
     imu_bias = rng.normal(0.0, float(p.get("imu_bias_mps2", 0.1)), (n, 3))
@@ -167,6 +212,10 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
     v_hat = env.state.vel.cpu().numpy().astype(np.float64).copy()
     fix_dt = fix_every * dt
     check = RunawayFix(n * m, np.repeat(limits, n))
+    # What is wrong with EKF2's gyro bias, constant over a flight.
+    gyro = np.radians(rng.normal(0.0, float(p.get("gyro_error_dps", 0.0)), (n, 3)))
+    gyro[:, 2] = 0.0  # a turn about the vertical leans nothing
+    slow = SlowRunaway(n * ms, np.repeat(slow_limits, n), np.tile(gyro, (ms, 1))) if ms else None
 
     # The raw fix, as the corruptor reports it (before the fusion the policy reads).
     raw: dict[str, Any] = {}
@@ -182,9 +231,9 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
     alive = np.ones(n, dtype=bool)
     end_s = np.full(n, steps * dt)
     reason = np.full(n, "timeout", dtype=object)
-    trip_s = np.full((m, n), np.nan)
-    trip_move = np.full((m, n), np.nan)
-    max_dv = np.zeros(n)
+    trip_s = np.full((m + ms, n), np.nan)
+    trip_move = np.full((m + ms, n), np.nan)
+    max_dv = np.zeros((2, n))
     obs, _ = env.get_observations()
     for k in range(steps):
         vel_before = env.state.vel.cpu().numpy().copy()
@@ -196,9 +245,12 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
         # env that just ended, so its last IMU sample is skipped.
         vel_after = env.state.vel.cpu().numpy()
         accel = (vel_after - vel_before) / dt + imu_bias + imu_noise * rng.standard_normal((n, 3))
+        live = alive & ~done
+        if slow is not None:
+            slow.inertial(t_us, np.tile(accel, (ms, 1)), np.tile(live, ms))
+            slow.ekf(np.tile(c_hat, (ms, 1)), dt)
         accel = accel - c_hat
         v_hat += accel * dt
-        live = alive & ~done
         check.inertial(t_us, np.tile(accel, (m, 1)), np.tile(live, m))
         if (k + 1) % fix_every == 0:
             v = raw["vel"].cpu().numpy().astype(np.float64)
@@ -207,12 +259,18 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
             v_hat += k1 * fix_dt * innov
             c_hat -= k2 * fix_dt * innov
             check.fix(t_us, np.tile(v, (m, 1)), 0, np.tile(fresh, m))
-        max_dv = np.where(live, np.maximum(max_dv, check.disagreement[:n]), max_dv)
-        new_trip = live & check.runaway.reshape(m, n) & np.isnan(trip_s)
+            if slow is not None:
+                slow.fix(t_us, np.tile(v, (ms, 1)), 0, np.tile(fresh, ms))
+        max_dv[0] = np.where(live, np.maximum(max_dv[0], check.disagreement[:n]), max_dv[0])
+        runaway = check.runaway.reshape(m, n)
+        if slow is not None:
+            max_dv[1] = np.where(live, np.maximum(max_dv[1], slow.disagreement[:n]), max_dv[1])
+            runaway = np.vstack([runaway, slow.runaway.reshape(ms, n)])
+        new_trip = live & runaway & np.isnan(trip_s)
         if new_trip.any():
             trip_s[new_trip] = (k + 1) * dt
             pos = env.step_pos.cpu().numpy()
-            moved = np.broadcast_to(np.linalg.norm(pos - hold, axis=1), (m, n))
+            moved = np.broadcast_to(np.linalg.norm(pos - hold, axis=1), (m + ms, n))
             trip_move[new_trip] = moved[new_trip]
         ended = alive & done
         if ended.any():
@@ -225,8 +283,8 @@ def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
     return [[{"env": i, "length_s": float(end_s[i]), "reason": str(reason[i]),
               "trip_s": None if math.isnan(trip_s[j, i]) else float(trip_s[j, i]),
               "trip_move_m": None if math.isnan(trip_move[j, i]) else float(trip_move[j, i]),
-              "max_dv_mps": float(max_dv[i]), "runaway_at_s": runaway_at_s} for i in range(n)]
-            for j in range(m)]
+              "max_dv_mps": float(max_dv[int(j >= m), i]), "runaway_at_s": runaway_at_s}
+             for i in range(n)] for j in range(m + ms)]
 
 
 def poisson_upper(k: int, conf: float = 0.95) -> float:
@@ -289,7 +347,12 @@ def run(cfg: dict[str, Any], device: str, writer: Any) -> dict[str, Any]:
     specs = [dict(c) for c in p["controllers"]]
     factories = {s["name"]: make_factory(s, device) for s in specs}
     limits = [float(v) for v in p.get("limits_mps") or [p["limit_mps"]]]
-    report: dict[str, Any] = {"limit_mps": limits[0], "limits_mps": limits, "seeds": seeds,
+    slow_limits = [float(v) for v in p.get("slow_limits_mps") or []]
+    # One limit keeps the names (and the log rows) it always had.
+    tags = [f"@{v:g}" for v in limits] if len(limits) + len(slow_limits) > 1 else [""]
+    tags += [f"@slow {v:g}" for v in slow_limits]
+    report: dict[str, Any] = {"limit_mps": limits[0], "limits_mps": limits,
+                              "slow_limits_mps": slow_limits, "seeds": seeds,
                               "num_envs": num_envs, "sets": []}
     t0 = time.perf_counter()
     step = 0
@@ -303,18 +366,19 @@ def run(cfg: dict[str, Any], device: str, writer: Any) -> dict[str, Any]:
                                  "runaway_accel_mps2": env_cfg.estimate.runaway_accel_mps2,
                                  "controllers": {}}
         for spec in specs:
-            rows: list[list[dict[str, Any]]] = [[] for _ in limits]
+            rows: list[list[dict[str, Any]]] = [[] for _ in tags]
             for seed in seeds:
                 torch.manual_seed(seed)
-                env = StructureHoldEnv(env_cfg, num_envs, seed=seed, device=device)
+                env = StructureHoldEnv(env_cfg, int(s.get("num_envs", num_envs)), seed=seed,
+                                       device=device)
                 with torch.no_grad():
-                    flown = fly_set(env, factories[spec["name"]](env), p, seed, at, limits)
+                    flown = fly_set(env, factories[spec["name"]](env), p, seed, at, limits,
+                                    slow_limits)
                 for kept, more in zip(rows, flown, strict=True):
                     kept += more
-            for limit, r in zip(limits, rows, strict=True):
+            for tag, r in zip(tags, rows, strict=True):
                 d = describe(r)
-                # One limit keeps the names (and the log rows) it always had.
-                name = spec["name"] if len(limits) == 1 else f"{spec['name']}@{limit:g}"
+                name = spec["name"] + tag
                 entry["controllers"][name] = d
                 writer.metric(step, set=s["name"], controller=name, **{
                     k: v for k, v in d.items() if isinstance(v, (int, float))})

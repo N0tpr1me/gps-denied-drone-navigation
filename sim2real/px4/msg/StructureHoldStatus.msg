@@ -43,6 +43,7 @@ bool fallback_active          # the brake-and-hover fallback flew this tick
 bool yaw_guarded              # the yaw action flown is the module's heading hold (SH_YAW_GUARD)
 bool odometry_fix             # fixes counted from vehicle_visual_odometry (else local position)
 float32 vio_imu_dv            # [m/s] change of the fix's velocity minus the IMU's over 3 s (SH_WD_VIO_DV; Watchdog.hpp RunawayFix)
+float32 vio_slow_dv           # [m/s] the same over 6 s against the gyro and accelerometer alone (SH_WD_SLOW_DV; CleanInertial.hpp)
 bool vio_runaway              # the fix ran away from the IMU and is not trusted until the VIO restarts or a disarm
 bool arming_blocked           # disarmed, and the VIO reports motion with the vehicle at rest (SH_WD_GND_V): arming refused in every mode
 float32 wall_distance_m       # [m] forward rangefinder, perpendicular to the wall (WallGuard.hpp); -1 without a usable sample

@@ -29,7 +29,8 @@
  * is worth a few seconds, which is what it takes to stop. Until 2026-12-25 this axis had the
  * wind feed-forward alone, and a camera that froze in the middle of a pass left the vehicle
  * sliding on along the wall, faster and faster: 35 to 56 m in 20 s (docs/combined-faults.md).
- * It still drifts along the wall as the IMU's own error grows, slowly.
+ * It still drifts along the wall as the IMU's own error grows, slowly. After a VIO that ran
+ * away, whose doing is in EKF2's accelerations, the speed is CleanInertial's (docs/slow-drift.md).
  *
  * The feed-forward (WindFeedForward) is the horizontal specific force of the thrust,
  * -g (R02, R12) / R22 in NED, low-passed while the estimate is good and frozen once it is
@@ -54,7 +55,7 @@ public:
 	static constexpr float GRAVITY = 9.80665f;
 	static constexpr float TAU_S = 2.f;  // long against a gust, short against a wind shift
 	static constexpr float MAX_ACCEL = 5.f;  // about 27 deg of lean; more is not wind
-	static constexpr int LAG_S = 8;  // a runaway is caught 2 to 6 s in; 8 s is before it
+	static constexpr int LAG_S = 8;  // a runaway is caught 2 to 8 s in; 8 s is before it
 
 	/**
 	 * One tick. ``body_z_ned`` is the third column of the body-to-NED rotation, ``good``
@@ -151,7 +152,7 @@ public:
 	 * One tick: the earth-frame acceleration without gravity, and the estimate's velocity.
 	 * ``runaway``: a VIO that ran away has turned EKF2's tilt, and gravity shows up in that
 	 * acceleration (0.2 to 1 m/s^2 in Gazebo). Braking on it pushed the wrong way and fed the
-	 * error, up to 18 m/s along the wall, so there is no velocity then: the lean alone.
+	 * error, up to 18 m/s along the wall, so there is no velocity then. CleanInertial has one.
 	 */
 	void update(const float a_ned[2], const float v_ned[2], float dt, bool good, bool runaway = false)
 	{
@@ -392,10 +393,11 @@ public:
 	float reference() const { return _ref_m; }
 	float error() const { return _error_m; }
 	float integral() const { return _integral; }
-	/** The acceleration along the wall for the speed along it (m/s, InertialVelocity's). */
-	float alongWall(float v_t) const
+	/** The acceleration along the wall for the speed along it (m/s, InertialVelocity's, or
+	 * CleanInertial's after a runaway) and how far that speed is trusted, 1 to 0. */
+	float alongWall(float v_t, float trust = 1.f) const
 	{
-		return _ff_t - (std::isfinite(v_t) ? clamp(_gains.kv * v_t, _gains.max_brake) : 0.f);
+		return _ff_t - (std::isfinite(v_t) ? trust * clamp(_gains.kv * v_t, _gains.max_brake) : 0.f);
 	}
 
 private:
