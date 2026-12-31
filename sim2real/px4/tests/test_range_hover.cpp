@@ -164,8 +164,9 @@ static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 /**
  * The same point mass, calm, with the beam through glass for half of every second (2 m too
  * far, ``through_from_s`` on; the second before the start is all of the face or all behind).
+ * ``beyond_m`` under 0 and ``share_s`` over 1: something nearer that stays in the beam.
  */
-static FlightResult flyGlass(float through_from_s)
+static FlightResult flyGlass(float through_from_s, float beyond_m = 2.f, float share_s = 0.5f)
 {
 	RangeHover h;
 	const float dt = 0.01f;
@@ -181,8 +182,8 @@ static FlightResult flyGlass(float through_from_s)
 
 		if (t_us - last_reading_us >= 50000) {  // 20 Hz rangefinder
 			last_reading_us = t_us;
-			const bool through = t >= through_from_s && std::fmod(t - through_from_s, 1.f) < 0.5f;
-			held = wall + (through ? 2.f : 0.f);
+			const bool through = t >= through_from_s && std::fmod(t - through_from_s, 1.f) < share_s;
+			held = wall + (through ? beyond_m : 0.f);
 		}
 
 		track.update(held, last_reading_us, t_us, dt, acc);
@@ -282,6 +283,13 @@ int main()
 		std::printf("glass: %.2f to %.2f m, started behind %.2f to %.2f m\n",
 			    (double)face.min_wall_m, (double)face.max_wall_m,
 			    (double)behind.min_wall_m, (double)behind.max_wall_m);
+
+		// A column 0.5 m nearer comes into the beam and stays: 0.7 m from that, and no closer
+		// than the first readings of it left the hover.
+		const FlightResult column = flyGlass(1.f, -0.5f, 2.f);
+		CHECK(near(column.final_wall_m - 0.5f, 0.7f, 0.05f) && column.min_wall_m > 0.95f);
+		std::printf("a column 0.5 m nearer: settled %.2f m from it\n",
+			    static_cast<double>(column.final_wall_m) - 0.5);
 	}
 
 	// The burst: whichever of its readings the alarm comes on, and closing in as those flights did.

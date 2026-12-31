@@ -1,0 +1,17 @@
+# Field-failure profile (docs/range-hover-dust.md): the dust of field_degrade, and a camera whose
+# picture freezes 26 s after the engage for good. The frozen-fix check (SH_WD_FRZ_T, 1 s) trips a
+# second later; on seed 7 that is in the middle of four short returns off the dust within half a
+# second, the burst that put the released module's backup hover into the wall on 2026-12-31. On other
+# seeds it is an alarm in ordinary dust. field_degrade's own note says what the dust does.
+# This copy is for the hold runner (keyed to the engage); the _at_hover twin differs only in its anchor.
+name: field_dust_burst_at_engage
+seed: 7
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: degrade, at_s: 20.0, duration_s: 20.0, ramp_s: 5.0, noise_m: 0.05,
+     vel_noise_mps: 0.2, walk_mps: 0.1, loss_hz: 0.25, loss_s: 0.5,
+     range_noise_m: 0.05, range_loss_frac: 0.2, range_short_frac: 0.1}
+  - {kind: freeze, at_s: 26.02, duration_s: 60.0}

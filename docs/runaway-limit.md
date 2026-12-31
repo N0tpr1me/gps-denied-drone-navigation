@@ -8,6 +8,9 @@ stopped at 0.80. Would a stricter limit catch it, and how many false alarms woul
 This is a test only. The default stays 0.8 m/s and the signed safety manual (1.18) is not touched. A new
 default is Zain's decision, and a new version of the manual to sign.
 
+**Decided 2026-12-31 (Zain, on a card): 0.8 stays, and the fault this test found in the backup hover is fixed**
+(`docs/range-hover-dust.md`). What this page says about the hover is about the module before that fix.
+
 ## What counts, written before the first run
 
 A **false alarm** is a trip on a flight where nothing makes the camera's speed run away. In simulation the
@@ -196,7 +199,7 @@ logs. The largest during a hold here is 0.36 m/s, on a 10-minute hold, so nothin
 
 1. **Make an alarm cheaper first.** Structure Hover on the rangefinder alone should not chase the wall after a
    burst of short returns. That is a fault in the released module at any limit, and a change of flight code, so
-   it is Zain's call.
+   it is Zain's call. *(Done the same day, on Zain's word: `docs/range-hover-dust.md`.)*
 2. **A speed along the wall that does not come from the camera** (optical flow on the wall is the usual one). It
    would show a slow runaway at once and stop the slide after an alarm. That is a sensor on the customer's
    drone.

@@ -249,8 +249,9 @@ behind is remembered, and a step back onto it (within the gate) switches back ex
 flicker between the glass and what is behind it adds no error however long it goes on. The
 latch makes whatever the beam sees then offset 0. An engage forgets the other surface.
 
-Structure Hover on the rangefinder now runs its readings through its own `RangeReference`
-with no estimate and holds the raw distance less that offset: a beam through the glass is a
+Structure Hover on the rangefinder runs its readings through a memory of its own (its own `RangeReference`
+with no estimate; since 2026-12-31 `WallTrack` in `RangeHover.hpp`, which asks four agreeing readings for a
+new surface, `docs/range-hover-dust.md`) and holds the raw distance less that offset: a beam through the glass is a
 change of surface, not the wall moving. In the same point-mass test it holds 1.00 m both
 when the glass shows during the hover and when the hover starts with the beam through it
 (`test_range_hover.cpp`, `flyGlass`).
