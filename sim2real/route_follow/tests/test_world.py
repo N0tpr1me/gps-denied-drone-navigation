@@ -40,8 +40,8 @@ def test_the_benchmark_set() -> None:
 def test_route_world_loads_and_draws(name: str) -> None:
     rw = load_route_world(name)
     w = rw.walls
-    # The take-off point is on the floor of the first segment, the first waypoint inside.
-    assert w.clearance(rw.waypoints[0]) > 0.4
+    # Every waypoint is inside, the first one over the take-off point on the floor.
+    assert np.all(w.clearance(rw.waypoints) > 0.4)
     assert rw.walls.duration > 10.0
     root = ET.fromstring(world_sdf(rw))
     world = root.find("world")
@@ -51,7 +51,7 @@ def test_route_world_loads_and_draws(name: str) -> None:
     assert world.find("model[@name='structure']") is None
     route = world.find("model[@name='route']")
     visuals = route.findall("link/visual")
-    assert len(visuals) >= 4 * len(w.seg_len)
+    assert len(visuals) >= (4 * len(w.seg_len) if rw.solids is None else len(rw.solids.half))
     assert route.find("link/collision") is None  # drawn only (world.py docstring)
     for v in visuals:
         pose = [float(x) for x in v.find("pose").text.split()]
@@ -173,7 +173,7 @@ def test_score_route_judges_contact_on_truth() -> None:
 
 
 @pytest.mark.parametrize("name", ["route_clean", "route_vio", "route_drift", "route_degrade",
-                                  "route_long"])
+                                  "route_long", "route_pipe"])
 def test_route_profiles(name: str) -> None:
     prof = load_profile(name).with_anchor_altitude(1.5)
     assert prof.gps is None and prof.rangefinder is None

@@ -156,7 +156,7 @@ class RouteFollowEnv:
         self.range_dirs = torch.tensor(RANGE_DIRS, dtype=dt, device=dev)
         self.range_period_steps = max(1, round(1.0 / (cfg.ranges.rate_hz * cfg.dt)))
 
-        self.geo = RouteGeometry(n, cfg.route.segments, dev, dt, branches=cfg.route.branches)
+        self.geo = self._make_geometry()
         z = lambda *shape: torch.zeros(*shape, dtype=dt, device=dev)  # noqa: E731
         self.episode_step = torch.zeros(n, dtype=torch.long, device=dev)
         self.episode_time = z(n)
@@ -252,6 +252,7 @@ class RouteFollowEnv:
         self.target_vel = self.target_speed[:, None] * geo.segment_x_at(self.target_s)
         self.frame, self.leg_end = geo.frame_at(self.target_s, k, turned,
                                                 cfg.heading_lookahead_m)
+        self.steep = geo.is_steep(k)  # a hover whose hold point climbs or sinks (_observe)
 
     # ------------------------------------------------------------ resets
 
@@ -260,13 +261,22 @@ class RouteFollowEnv:
         self._observe()
         return self.obs_buf, {"observations": {}}
 
+    def _make_geometry(self) -> RouteGeometry:
+        route = self.cfg.route
+        return RouteGeometry(self.num_envs, route.segments, self.device, self.dtype,
+                             branches=route.branches)
+
+    def _draw_routes(self, k: int) -> Routes:
+        """``k`` new routes (``eval/route_places.py`` flies a route file's instead)."""
+        return sample_routes(self.cfg.route, k, self.cfg.episode_length_s, self.rng)
+
     def reset_envs(self, env_ids: torch.Tensor) -> None:
         k = int(env_ids.numel())
         if k == 0:
             return
         cfg, rng = self.cfg, self.rng
         t = lambda a: torch.as_tensor(a, dtype=self.dtype, device=self.device)  # noqa: E731
-        routes = sample_routes(cfg.route, k, cfg.episode_length_s, rng)
+        routes = self._draw_routes(k)
         events = None
         if self.surprises is not None:
             events = self.surprises.reset(env_ids, routes.duration)
@@ -462,7 +472,7 @@ class RouteFollowEnv:
 
     def _draft_force(self, state: QuadState) -> torch.Tensor:
         """The wind force with the mean wind, gusts and turbulence turned onto
-        ``_draft_heading``."""
+        ``_draft_heading``, and up or down a steep segment."""
         heading = self._draft_heading()
         c, s = torch.cos(heading), torch.sin(heading)
 
@@ -470,9 +480,19 @@ class RouteFollowEnv:
             return torch.stack([c * v[:, 0] - sign * s * v[:, 1],
                                 sign * s * v[:, 0] + c * v[:, 1], v[:, 2]], -1)
 
-        local = wind.disturbance_force(self.wind, self.episode_time, state.pos,
-                                       rot(state.vel, -1.0))
-        return rot(local, 1.0)
+        steep = self.steep & (self.geo.open_from == 0)
+        if not bool(steep.any()):
+            local = wind.disturbance_force(self.wind, self.episode_time, state.pos,
+                                           rot(state.vel, -1.0))
+            return rot(local, 1.0)
+        x = self.geo.draft_along(self.target_s) * self.draft_sign[:, None]
+        y = self.frame[:, :, 1]  # square to a steep segment, and level
+        turn = torch.stack([x, y, torch.cross(x, y, dim=-1)], -1)
+        seen = torch.where(steep[:, None], torch.einsum("nij,ni->nj", turn, state.vel),
+                           rot(state.vel, -1.0))
+        local = wind.disturbance_force(self.wind, self.episode_time, state.pos, seen)
+        return torch.where(steep[:, None], torch.einsum("nij,nj->ni", turn, local),
+                           rot(local, 1.0))
 
     def _draw_ambient(self, env_ids: torch.Tensor) -> None:
         """One episode's surroundings for ``env_ids``, as Structure Hold draws them: PX4's
@@ -760,13 +780,17 @@ class RouteFollowEnv:
         o[:, OBS["pos_err"]] = self.to_route(pos - self.target_pos).clamp(
             -cfg.obs_pos_clip_m, cfg.obs_pos_clip_m)
         vel = self.estimate_vel if self.centre is None else self.estimate_vel + self.centre.rate
-        o[:, OBS["vel"]] = self.to_route(vel)
-        o[:, OBS["target_speed"]] = self.target_speed[:, None]
+        # Up a shaft or a steep pipe the policy flies a hover, seen from a frame that climbs with
+        # the target: the velocity is relative to it, and no route runs on ahead.
+        steep = self.steep[:, None]
+        o[:, OBS["vel"]] = self.to_route(torch.where(steep, vel - self.target_vel, vel))
+        o[:, OBS["target_speed"]] = torch.where(steep, 0.0, self.target_speed[:, None])
         ahead = self.target_s[:, None] + torch.tensor(cfg.preview_m, dtype=self.dtype,
                                                       device=self.device)
         ahead = torch.minimum(ahead, self.leg_end[:, None])
         rel = self.geo.point_at(ahead) - self.target_pos[:, None, :]  # (N, 2, 3)
-        o[:, OBS["preview"]] = torch.einsum("nij,nki->nkj", self.frame, rel).reshape(n, 6)
+        o[:, OBS["preview"]] = torch.where(
+            steep, 0.0, torch.einsum("nij,nki->nkj", self.frame, rel).reshape(n, 6))
         down = torch.tensor([0.0, 0.0, -1.0], dtype=self.dtype, device=self.device)
         fwd = torch.tensor([1.0, 0.0, 0.0], dtype=self.dtype, device=self.device)
         o[:, OBS["gravity_body"]] = quat_rotate_inverse(state.quat, down.expand(n, 3))
@@ -776,8 +800,8 @@ class RouteFollowEnv:
         o[:, OBS["last_action"]] = self.last_action
         o[:, OBS["stale"]] = self.estimate_stale.to(self.dtype)[:, None]
         o[:, OBS["age"]] = self.estimate_age.clamp(max=1.0)[:, None]
-        o[:, OBS["remaining"]] = ((self.leg_end - self.target_s) / cfg.remaining_cap_m).clamp(
-            0.0, 1.0)[:, None]
+        o[:, OBS["remaining"]] = torch.where(steep, 0.0, (
+            (self.leg_end - self.target_s) / cfg.remaining_cap_m).clamp(0.0, 1.0)[:, None])
         val, ok = self.range_input()
         o[:, OBS["ranges"]] = val
         o[:, OBS["range_ok"]] = ok.to(self.dtype)

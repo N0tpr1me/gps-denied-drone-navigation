@@ -1,0 +1,41 @@
+# Shafts and steep pipes in the mock (docs/route-places.md): v3 and the PD yardsticks, with the
+# centre filter as v3 flies it. One segment of every route goes straight up or down, or at 35 to
+# 80 degrees. "no_filter" is the estimate alone; "draught" is up to 5 m/s along the shaft; "drift"
+# is the estimate after 300 m of tunnel. About 3 min a set on one core.
+name: route_follow_steep
+entrypoint: eval.route_follow
+seed: 7800
+expected_hours: 0.5
+gpus: 1
+params:
+  num_envs: 256
+  episodes: 1
+  policies:
+    v3: training/policies/route_follow_v3.onnx
+  env:
+    airframe: gz_x500_sitl
+    episode_length_s: 30.0
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0}
+    centre: {enabled: true}
+    guard: {enabled: true}
+    wait: {enabled: true}
+    route: {steep_prob: 1.0}
+  sets:
+    - name: shaft
+      env: {route: {steep_prob: 1.0, plumb_frac: 1.0}}
+    - name: steep_pipe
+      env: {route: {steep_prob: 1.0, plumb_frac: 0.0, tunnel_prob: 1.0}}
+    - name: shaft_draught
+      env: {route: {steep_prob: 1.0, plumb_frac: 1.0}, disturbance: {mean_speed: [3.0, 5.0]}}
+    - name: shaft_drift
+      env: {route: {steep_prob: 1.0, plumb_frac: 1.0},
+            estimate: {bias_walk_std_m_per_sqrt_s: 0.13, bias_max_m: 3.0}}
+    - name: no_filter
+      env: {route: {steep_prob: 1.0}, centre: {enabled: false}}
+    - name: none_steep  # the same seed without a shaft
+      env: {route: {steep_prob: 0.0}}
+smoke:
+  num_envs: 8
+  only: [shaft]

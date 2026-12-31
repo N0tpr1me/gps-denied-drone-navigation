@@ -188,7 +188,7 @@ def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = N
                 "hover_thrust_n": cfg.quad.mass * GRAVITY,
                 "thrust_cmd_range": list(cfg.actuation.thrust_cmd_range),
                 **({} if rw.events is None else {"events": rw.events.listed()})}
-    pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from)
+    pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from, rw.solids)
     return settings
 
 

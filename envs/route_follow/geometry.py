@@ -34,16 +34,18 @@ on the last ``lookahead`` metres it keeps the chord of that stretch), y is horiz
 to the left, z completes it (up, tilted with a climb). A **leg** is the route between two
 stops: the chord and the preview never look past the leg's end, and while the target rests at
 a turn on the spot the frame swings from this leg's direction to the next one's
-(``frame_at``). Without a sharp turn the whole route is one leg.
+(``frame_at``). Without a sharp turn the whole route is one leg. On a steep segment (``routes.py``
+``STEEP_DEG``) the frame is level, along the segment's heading.
 """
 
 from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 
-from envs.route_follow.routes import RETRACE_COS, Routes
+from envs.route_follow.routes import RETRACE_COS, Routes, headings, steep
 
 _Z = (0.0, 0.0, 1.0)
 
@@ -90,6 +92,8 @@ class RouteGeometry:
         self.seg_x = z(n, s, 3)  # unit tangent
         self.seg_y = z(n, s, 3)  # horizontal left
         self.seg_z = z(n, s, 3)  # x cross y
+        self.seg_h = z(n, s, 3)  # the level direction it heads in (routes.headings)
+        self.steep = torch.zeros(n, s, dtype=torch.bool, device=device)
         self.seg_len = z(n, s)
         self.cum = z(n, s + 1)  # arc length at each waypoint
         self.tunnel = torch.zeros(n, dtype=torch.bool, device=device)
@@ -100,7 +104,7 @@ class RouteGeometry:
         self.along = torch.ones(n, s, dtype=dtype, device=device)  # see draft_along
         self.open_from = torch.zeros(n, dtype=torch.long, device=device)  # 0: never opens
         self.exit, self.exit_x, self.ground_z = z(n, 3), z(n, 3), z(n)
-        self.seg_x[..., 0] = 1.0
+        self.seg_x[..., 0] = self.seg_h[..., 0] = 1.0
         self.seg_y[..., 1] = 1.0
         self.seg_z[..., 2] = 1.0
         self.half_width[:] = self.half_height[:] = self.radius[:] = 1.0
@@ -130,8 +134,12 @@ class RouteGeometry:
         d = wp[:, 1:] - wp[:, :-1]
         length = d.norm(dim=-1)
         x = _unit(d)
-        y = left_of(x)
+        h = t(headings(np.asarray(routes.waypoints)))
+        y = left_of(h)
         self.waypoints[env_ids] = wp
+        self.seg_h[env_ids] = h
+        self.steep[env_ids] = torch.as_tensor(steep(np.asarray(routes.waypoints)),
+                                              device=self.device)
         self.seg_x[env_ids] = x
         self.seg_y[env_ids] = y
         self.seg_z[env_ids] = torch.cross(x, y, dim=-1)
@@ -221,6 +229,10 @@ class RouteGeometry:
         k = self._segment_of(s.clamp(min=0.0))
         return self.seg_x.gather(1, k[:, None, None].expand(-1, 1, 3))[:, 0]
 
+    def is_steep(self, k: torch.Tensor) -> torch.Tensor:
+        """(N,) bool: segment ``k`` (N,) is flown as a climbing or sinking hover."""
+        return self.steep.gather(1, k[:, None])[:, 0]
+
     def draft_along(self, s: torch.Tensor) -> torch.Tensor:
         """The direction a draft follows through the passage at arc length ``s`` (N,), (N, 3):
         the segment's, except on a stretch flown back the way it came, where the air has not
@@ -287,14 +299,19 @@ class RouteGeometry:
         """Route frame (N, 3, 3) for the target at ``s`` on segment ``k`` with ``turned`` of
         the turn at its end done (``target_at``), and the arc length (N,) this leg ends at."""
         lo, hi = self.leg(k)
-        frame = self.route_frame(s, lookahead, lo, hi)
+        frame = self._level(k, self.route_frame(s, lookahead, lo, hi))
         if bool((turned > 0).any()):
             k1 = (k + 1).clamp(max=self.segments - 1)
             _, hi1 = self.leg(k1)
-            after = self.route_frame(hi, lookahead, hi, hi1)
+            after = self._level(k1, self.route_frame(hi, lookahead, hi, hi1))
             swung = frame_from_x(swing(frame[:, :, 0], after[:, :, 0], turned))
             frame = torch.where((turned > 0)[:, None, None], swung, frame)
         return frame, hi
+
+    def _level(self, k: torch.Tensor, frame: torch.Tensor) -> torch.Tensor:
+        """``frame`` (N, 3, 3), or the level one of segment ``k`` (N,) where that is steep."""
+        h = self.seg_h.gather(1, k[:, None, None].expand(-1, 1, 3))[:, 0]
+        return torch.where(self.is_steep(k)[:, None, None], frame_from_x(h), frame)
 
     def route_frame(self, s: torch.Tensor, lookahead: float, lo: torch.Tensor | None = None,
                     hi: torch.Tensor | None = None) -> torch.Tensor:
@@ -387,14 +404,16 @@ class RouteGeometry:
         rows = torch.arange(self.num_envs, device=self.device)
         x, a = self.seg_x[rows, k], along[rows, k]
         # The side walls turn with the heading, the floor and the roof with the climb.
-        flat = self.seg_x[..., :2].norm(dim=-1)
-        climb = torch.atan2(self.seg_x[..., 2], flat)
-        head = self.seg_x[..., :2] / flat.clamp(min=1e-6)[..., None]
+        climb = torch.atan2(self.seg_x[..., 2], self.seg_x[..., :2].norm(dim=-1))
+        head = self.seg_h[..., :2]
         cos = (head[:, 1:] * head[:, :-1]).sum(-1).clamp(-1.0, 1.0)
         tan = torch.sqrt((1.0 - cos) / (1.0 + cos).clamp(min=1e-6))
         # A half turn goes back along the same passage: its walls run straight on to the end.
         tan = torch.where(cos < -0.98, torch.zeros_like(tan), tan)
-        tan = torch.stack([tan, torch.tan(0.5 * (climb[:, 1:] - climb[:, :-1]).abs())], -1)
+        bend = torch.tan(0.5 * (climb[:, 1:] - climb[:, :-1]).abs())
+        # Up a shaft and down it again likewise.
+        back = (self.seg_x[:, 1:] * self.seg_x[:, :-1]).sum(-1) < RETRACE_COS
+        tan = torch.stack([tan, torch.where(back, torch.zeros_like(bend), bend)], -1)
         end = torch.zeros_like(tan[:, :1])
         before, after = torch.cat([end, tan], 1)[rows, k], torch.cat([tan, end], 1)[rows, k]
         way = torch.stack([a, self.seg_len[rows, k] - a], -1)
@@ -402,11 +421,14 @@ class RouteGeometry:
         half = torch.minimum(
             torch.where(before > 1e-6, way[:, :1] / before.clamp(min=1e-6), far),
             torch.where(after > 1e-6, way[:, 1:] / after.clamp(min=1e-6), far))
-        x0, x1 = self.seg_x[:, :-1], self.seg_x[:, 1:]
-        turn = torch.atan2(x0[..., 0] * x1[..., 1] - x0[..., 1] * x1[..., 0],
-                           (x0[..., :2] * x1[..., :2]).sum(-1))
+        x0, x1 = head[:, :-1], head[:, 1:]
+        turn = torch.atan2(x0[..., 0] * x1[..., 1] - x0[..., 1] * x1[..., 0], (x0 * x1).sum(-1))
+        # At the end of a steep segment, or where one begins, all the walls say is that there is
+        # one ahead.
+        turn = torch.where(self.steep[:, 1:] | self.steep[:, :-1], math.pi, turn)
         turn = torch.cat([turn, torch.full_like(turn[:, :1], math.pi)], 1)[rows, k]
-        return (self.waypoints[rows, k] + a[:, None] * x, frame_from_x(x), half,
+        frame = torch.stack([x, self.seg_y[rows, k], self.seg_z[rows, k]], -1)
+        return (self.waypoints[rows, k] + a[:, None] * x, frame, half,
                 self.seg_len[rows, k] - a, turn)
 
     def trace(self, origin: torch.Tensor, dirs: torch.Tensor, max_m: float,

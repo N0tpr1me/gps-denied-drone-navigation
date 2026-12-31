@@ -1,0 +1,20 @@
+# A shaft (docs/route-places.md): 3.5 m across, 35 m straight up and straight down again, with 2 to
+# 4 m/s of draught coming up it and gusts from the side, as at the landings of a lift shaft.
+name: shaft
+seed: 1
+kind: tunnel
+radius_m: 1.75
+waypoints:
+  - [0.0, 0.0, 1.75]
+  - [0.0, 0.0, 36.75]
+  - [0.0, 0.0, 1.75]
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+disturbance:
+  mean_speed: [0.0, 0.5]
+  mean_vertical: [2.0, 4.0]
+  gust_speed: [0.0, 2.0]
+  gust_start: [32.0, 110.0]
+  turb_sigma: [0.0, 0.5]

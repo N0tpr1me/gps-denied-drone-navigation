@@ -22,6 +22,7 @@ WORLDS = {
     "pipes": RouteGen(tunnel_prob=1.0, tunnel_radius_m=(0.8, 1.1), climb_deg=(-20.0, 20.0)),
     "sharp": RouteGen(sharp_turn_prob=1.0, branches=1),
     "open": RouteGen(open_prob=1.0, branches=2, pinch_prob=0.5),
+    "steep": RouteGen(steep_prob=1.0, branches=1),
 }
 
 
@@ -47,6 +48,8 @@ def test_matches_torch_geometry(world: str) -> None:
         t = torch.as_tensor(rng.uniform(0, 35, 12))
         for want, mine in zip(geo.target_at(t), w.target_at(t[i].item()), strict=True):
             np.testing.assert_allclose(mine, want[i].item(), atol=1e-9)
+        for name in ("seg_x", "seg_y", "seg_h", "steep"):
+            np.testing.assert_allclose(getattr(w, name), getattr(geo, name)[i].numpy(), atol=1e-9)
         assert w.duration == pytest.approx(float(routes.duration[i]))
 
 
