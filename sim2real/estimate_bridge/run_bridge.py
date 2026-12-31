@@ -76,9 +76,7 @@ import threading
 import time
 from pathlib import Path
 
-from gz.msgs10.boolean_pb2 import Boolean
 from gz.msgs10.imu_pb2 import IMU
-from gz.msgs10.physics_pb2 import Physics
 from gz.msgs10.pose_v_pb2 import Pose_V
 from gz.transport13 import Node
 from pymavlink import mavutil
@@ -194,10 +192,16 @@ class Bridge:
     def start_camera(self, world: str) -> None:
         """Slow the world down to the camera server's speed, and listen to the drone's IMU."""
         speed = self.camera.link.sim_speed
-        done, reply = self.node.request(f"/world/{world}/set_physics",
-                                        Physics(real_time_factor=speed), Physics, Boolean, 5000)
-        if not (done and reply.data):
-            raise RuntimeError(f"Gazebo did not take a speed of {speed:g}")
+        # As PX4's own px4-rc.gzsim does it for PX4_SIM_SPEED_FACTOR, which also changes PX4's
+        # time limits for its links; those stay the benchmark's here.
+        said = subprocess.run(
+            ["gz", "service", "-s", f"/world/{world}/set_physics", "--reqtype", "gz.msgs.Physics",
+             "--reptype", "gz.msgs.Boolean", "--timeout", "5000",
+             "--req", f"real_time_factor: {speed:g}"],
+            capture_output=True, text=True, timeout=30)
+        if "true" not in said.stdout:
+            raise RuntimeError(f"Gazebo did not take a speed of {speed:g}: "
+                               f"{said.stdout} {said.stderr}")
         # PX4's heartbeat goes by simulated time, and MAVSDK gives up after 3 s without one.
         px4 = Path(os.environ["PX4_DIR"]) / "build/px4_sitl_default/bin/px4-mavlink"
         subprocess.run([str(px4), "stream", "-u", "14580", "-s", "HEARTBEAT", "-r", "10"],
