@@ -16,7 +16,9 @@ commander sits when nothing else is selected, and where it goes after an auto ta
 requires one, so arming is refused and takeoff would fail over. As a VIO companion does,
 the bridge sends SET_GPS_GLOBAL_ORIGIN once, which only tells EKF2 which latitude and
 longitude its local origin corresponds to; every position still comes from the vision
-stream (``--no-origin`` skips it, to see the refusal).
+stream (``--no-origin`` skips it, to see the refusal). A flow flight sends it only once EKF2
+says it has a position: told earlier, EKF2 v1.17 takes the drone to be at 0 N 0 E, 5000 km from
+that origin, and the magnetic field there spoils its heading.
 
 Timing: PX4 stamps each sample on arrival (no TIMESYNC reply is sent, so its timesync
 offset stays zero and ``sync_stamp`` falls back to the receive time). The corruptor's
@@ -92,6 +94,7 @@ NAN = float("nan")
 NAN21 = [NAN] * 21
 VIO_COMPONENT_ID = 197  # MAV_COMP_ID_VISUAL_INERTIAL_ODOMETRY
 HEARTBEAT_INTERVAL_US = 50_000
+ESTIMATOR_STATUS_INTERVAL_US = 500_000
 DOOR_RATE_HZ = 5.0
 DOOR_RESOLUTION_M = 0.005  # a smaller change of the barometer's height is not sent
 
@@ -163,12 +166,15 @@ class Bridge:
             self.mav.target_system, self.mav.target_component,
             mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
             mavlink.MAVLINK_MSG_ID_HEARTBEAT, HEARTBEAT_INTERVAL_US, 0, 0, 0, 0, 0)
-        if not args.no_origin:
-            self.mav.mav.set_gps_global_origin_send(
-                self.mav.target_system, int(round(args.origin_lat * 1e7)),
-                int(round(args.origin_lon * 1e7)), int(round(args.origin_alt * 1e3)))
-            print(f"bridge: global origin set to {args.origin_lat}, {args.origin_lon}, "
-                  f"{args.origin_alt} m", flush=True)
+        self.origin_due = not args.no_origin
+        if self.flow is None:
+            self.send_origin()
+        else:
+            self.mav.mav.command_long_send(
+                self.mav.target_system, self.mav.target_component,
+                mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                mavlink.MAVLINK_MSG_ID_ESTIMATOR_STATUS, ESTIMATOR_STATUS_INTERVAL_US,
+                0, 0, 0, 0, 0)
         self.node = Node()
         topic = f"/world/{args.world}/pose/info"
         if not self.node.subscribe(Pose_V, topic, self.on_pose):
@@ -228,8 +234,22 @@ class Bridge:
                       f"withheld {self.dropped} ranges {self.ranges_sent} gps {self.gps_sent}",
                       flush=True)
 
+    def send_origin(self) -> None:
+        if not self.origin_due:
+            return
+        self.origin_due = False
+        lat, lon, alt = self.origin
+        self.mav.mav.set_gps_global_origin_send(
+            self.mav.target_system, int(round(lat * 1e7)), int(round(lon * 1e7)),
+            int(round(alt * 1e3)))
+        print(f"bridge: global origin set to {lat}, {lon}, {alt} m", flush=True)
+
     def on_mavlink(self, msg) -> None:
-        """PX4's traffic on the bridge link; only the autopilot heartbeat matters."""
+        """PX4's traffic on the bridge link: the autopilot heartbeat, and on a flow flight the
+        word that EKF2 has a position to pin the origin to."""
+        if (msg.get_type() == "ESTIMATOR_STATUS"
+                and msg.flags & mavlink.ESTIMATOR_POS_HORIZ_REL):
+            self.send_origin()
         if msg.get_type() != "HEARTBEAT":
             return
         if msg.get_srcComponent() != mavlink.MAV_COMP_ID_AUTOPILOT1:
