@@ -20,6 +20,8 @@ What makes the speed wrong (all sizes assumed, from what such sensors are sold a
 - a floor with nothing to see on it for a while (``lost_every_s``, ``lost_s``: dark, blank or
   dusty): the sensor says its quality is nil and EKF2 is left with the accelerometer;
 - a floor that moves (``floor_mps``, world ENU: water, with leaves on it): the drone goes along.
+  It took off from solid ground, a bank or a boat, and comes over the water from the anchor on,
+  within ``FLOOR_RAMP_S``.
 
 Sign conventions are PX4 v1.17's (``VehicleOpticalFlow.cpp``): in the body's FRD axes and with the
 range R along the optical axis, the reading is ``angle_x - v_y dt / R`` and
@@ -38,6 +40,7 @@ from envs.frames import quat_to_matrix
 FLU_TO_FRD = np.array([1.0, -1.0, -1.0])
 QUALITY = 200  # of 255, where the floor can be seen
 HORIZON_S = 3600.0
+FLOOR_RAMP_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -133,7 +136,8 @@ class FlowUnit:
         turn = rot0.T @ rot
         angle = 0.5 * np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0],
                                 turn[1, 0] - turn[0, 1]]) * FLU_TO_FRD
-        vel = (pos - pos0) / dt - np.array([*self.cfg.floor_mps, 0.0])
+        over = 0.0 if t_rel is None else min(max(t_rel / FLOOR_RAMP_S, 0.0), 1.0)
+        vel = (pos - pos0) / dt - over * np.array([*self.cfg.floor_mps, 0.0])
         v = 0.5 * (rot0 + rot).T @ vel * FLU_TO_FRD
         down = 0.5 * (rot0[2, 2] + rot[2, 2])
         reach = max(0.5 * (pos0[2] + pos[2]), 0.02) / max(down, 0.1)

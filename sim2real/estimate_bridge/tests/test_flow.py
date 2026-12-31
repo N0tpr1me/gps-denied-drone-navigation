@@ -61,9 +61,11 @@ def test_a_blank_floor_and_a_moving_one() -> None:
     blank = FlowSensor.from_dict({**CLEAN, "lost_at_s": [5.0, 2.0]})
     assert fly(blank.unit(1), [1, 0, 0], lambda t: np.eye(3), t_rel=6.0)[0].quality == 0
     assert fly(blank.unit(1), [1, 0, 0], lambda t: np.eye(3), t_rel=7.5)[0].quality > 0
-    water = FlowSensor.from_dict({**CLEAN, "floor_mps": [0.0, 0.3]}).unit(1)
-    f = fly(water, [0, 0, 0], lambda t: np.eye(3))
-    np.testing.assert_allclose(px4_velocity(f[-1]), [0.0, 0.3], atol=1e-6)  # to the right
+    # The drone takes off from solid ground and is over the water 3 s after the anchor.
+    for t_rel, share in ((None, 0.0), (1.5, 0.5), (5.0, 1.0)):
+        water = FlowSensor.from_dict({**CLEAN, "floor_mps": [0.0, 0.3]}).unit(1)
+        f = fly(water, [0, 0, 0], lambda t: np.eye(3), t_rel=t_rel)
+        np.testing.assert_allclose(px4_velocity(f[-1]), [0.0, 0.3 * share], atol=1e-6)  # right
 
 
 def test_each_flight_draws_its_own_sensor() -> None:

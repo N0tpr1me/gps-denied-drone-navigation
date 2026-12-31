@@ -27,6 +27,12 @@ Three floors (`flow_*_at_engage` for the module, `flow_*_at_hover` for tuned PX4
 | `flow_blank` | nothing to see for 6 s, 20 s into the hold |
 | `flow_water` | as `flow`, over water that runs at 0.3 m/s along the wall and 0.05 m/s toward it |
 
+The drone takes off from solid ground and comes over the water at the start of the hold. The first eight
+flights over water did not do that: the floor already ran under the drone while it stood on it, where
+0.3 m/s seen from a few centimetres is an enormous reading, and stock PX4's own take-off went wild for
+both (tuned PX4 touched the wall in 4 of 4, v24 was handed a drone already 0.33 m from it in 1 of 4). They
+say nothing about a hold and were flown again. The flights on the other two floors are not affected.
+
 **Two traps the first trials found**, both in how a sensor is wired up and not in the module:
 
 - PX4 v1.17 puts every rangefinder that comes over one MAVLink link into one topic. Sent together, the
