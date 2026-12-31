@@ -177,10 +177,9 @@ the model keeps its name. PX4's hover thrust estimator learns the new hover in f
 a real drone. `wall1m_calm_0ms_payload{25,35,50}` and `wall1m_wind_8ms_payload{25,35,50}` are
 the benchmark scenarios with 0.52, 0.72 and 1.03 kg.
 
-The 300 g, 3 kg and 16 kg drones have no Gazebo model: the SITL image flies PX4's x500
-(airframe 4001) only. Each needs its own model, PX4 airframe file and tuned-PX4 baseline
-(an autotune in simulation) before a benchmark flight means anything; that is a job of its
-own, not started.
+The 300 g and 3 kg drones fly in Gazebo since 2026-12-31, each against a tuned PX4 of its own
+(`docs/sizes-gazebo.md`): v24 holds 0.18 and 0.21 m, tuned PX4 0.34 m on both. The 16 kg drone has no
+Gazebo model: with the rotor lag assumed for it nothing holds, and that comes first.
 
 ## The server queue
 

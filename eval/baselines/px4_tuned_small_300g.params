@@ -1,0 +1,33 @@
+# Tuned PX4 for the 300 g drone (envs/structure_hold/airframes.py small_300g, sim2real/gazebo/airframe.py):
+# the yardstick for that size in Gazebo and the rate loop Structure Hold flies on there
+# (docs/sizes-gazebo.md). px4_tuned_v2.params with
+#
+# 1. roll and pitch rate and attitude gains from PX4's own autotune in still air (its yaw step does not
+#    settle in Gazebo, so yaw keeps the x500's loop gain);
+# 2. the horizontal position gains the best of four sets on seeds 101 and 102, which are not scored:
+#    from soft to stiff 0.43, 0.42, 0.39 and, this one, 0.39 m (mean p95). MPC_XY_VEL_P_ACC is at PX4's
+#    upper limit.
+# QGroundControl plain-text format, as px4_tuned_v2.params.
+1	1	EKF2_EV_CTRL	7	6
+1	1	EKF2_HGT_REF	0	6
+1	1	EKF2_GPS_CTRL	0	6
+1	1	SYS_HAS_GPS	0	6
+1	1	EKF2_EV_DELAY	100.0	9
+1	1	EKF2_EV_NOISE_MD	1	6
+1	1	EKF2_EVP_NOISE	0.1	9
+1	1	EKF2_EVV_NOISE	0.1	9
+1	1	MC_ROLLRATE_P	0.04321	9
+1	1	MC_ROLLRATE_I	0.05732	9
+1	1	MC_ROLLRATE_D	0.000482	9
+1	1	MC_ROLL_P	6.5	9
+1	1	MC_PITCHRATE_P	0.04366	9
+1	1	MC_PITCHRATE_I	0.05785	9
+1	1	MC_PITCHRATE_D	0.000517	9
+1	1	MC_PITCH_P	6.5	9
+1	1	MPC_XY_P	2.0	9
+1	1	MPC_XY_VEL_P_ACC	5	9
+1	1	MPC_XY_VEL_I_ACC	3.5	9
+1	1	MPC_XY_VEL_D_ACC	0.5	9
+1	1	MC_YAWRATE_P	0.08013	9
+1	1	MC_YAWRATE_I	0.04007	9
+1	1	MC_YAWRATE_D	0.0	9
