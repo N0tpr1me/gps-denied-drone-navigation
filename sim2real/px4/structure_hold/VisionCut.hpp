@@ -61,6 +61,7 @@ public:
 		uint64_t now_us{0};
 		bool enabled{true};      // SH_WD_EV_CUT
 		bool armed{false};
+		bool landed{false};      // on the ground: a VIO that does not move is right there
 		bool in_charge{false};   // Structure Hold, a handback or Structure Hover flies
 		bool landing{false};     // Structure Land flies
 		bool on_range{false};    // Structure Hover on the rangefinder, or an alarm on its way to it
@@ -78,7 +79,9 @@ public:
 		if (!in.enabled || !in.armed) {
 			_frozen = false;
 
-		} else if (in.frozen && (in.in_charge || in.landing)) {
+		} else if (in.frozen && !in.landed && (in.in_charge || in.landing)) {
+			// Not on the ground: a parked vehicle's fix is still because the vehicle is, and an
+			// engage refused there would leave the take-off without a position.
 			_frozen = true;
 		}
 

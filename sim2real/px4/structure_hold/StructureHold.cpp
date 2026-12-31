@@ -48,6 +48,7 @@ void StructureHold::updatePreArm(const hrt_abstime now)
 	if (_ground_runaway && !_still_fix.moving()) {
 		_ground_runaway = false;
 		_runaway_fix.reset();
+		_clean.reset();
 	}
 
 	const bool blocked = _still_fix.moving();
@@ -76,6 +77,7 @@ void StructureHold::updateVisionCut(const hrt_abstime now)
 	in.now_us = now;
 	in.enabled = _param_wd_ev_cut.get() != 0;
 	in.armed = _armed;
+	in.landed = _landed;
 	in.in_charge = leaving || _state == structure_hold_status_s::STATE_HOVER;
 	in.landing = _state == structure_hold_status_s::STATE_LANDING;
 	in.on_range = leaving || rangeHoverWanted(now);
@@ -167,6 +169,7 @@ void StructureHold::updateParams()
 	sanitizeParam(_param_wd_tilt, param_limits::SH_WD_TILT, "SH_WD_TILT");
 	sanitizeParam(_param_wd_frz_t, param_limits::SH_WD_FRZ_T, "SH_WD_FRZ_T");
 	sanitizeParam(_param_wd_vio_dv, param_limits::SH_WD_VIO_DV, "SH_WD_VIO_DV");
+	sanitizeParam(_param_wd_slow_dv, param_limits::SH_WD_SLOW_DV, "SH_WD_SLOW_DV");
 	sanitizeParam(_param_wd_ev_cut, param_limits::SH_WD_EV_CUT, "SH_WD_EV_CUT");
 	sanitizeParam(_param_wd_gnd_v, param_limits::SH_WD_GND_V, "SH_WD_GND_V");
 	sanitizeParam(_param_rst_hold, param_limits::SH_RST_HOLD, "SH_RST_HOLD");
@@ -795,6 +798,44 @@ bool StructureHold::useOdometryFix() const
 	return src == 1 || (src == 0 && _odometry_seen);
 }
 
+void StructureHold::updateInertial()
+{
+	// The raw gyro and accelerometer, EKF2's attitude at the same samples and its biases, for
+	// the check against a slow runaway (CleanInertial.hpp).
+	sensor_combined_s imu;
+
+	if (_sensor_combined_sub.update(&imu)) {
+		_clean.imu(imu.timestamp, imu.gyro_rad, imu.accelerometer_m_s2);
+	}
+
+	estimator_selector_status_s selector;
+
+	if (_selector_status_sub.update(&selector)) {
+		_sensor_bias_sub.ChangeInstance(selector.primary_instance);
+	}
+
+	estimator_sensor_bias_s bias;
+
+	if (_sensor_bias_sub.update(&bias)) {
+		if (bias.gyro_device_id != _imu_ids[0] || bias.accel_device_id != _imu_ids[1]) {
+			_imu_ids[0] = bias.gyro_device_id;
+			_imu_ids[1] = bias.accel_device_id;
+			_clean.sensorChanged();
+		}
+
+		_clean.bias(bias.gyro_bias, bias.accel_bias);
+	}
+
+	if (_attitude_sub.update(&_attitude)) {
+		const float v[3] = {_local_position.vx, _local_position.vy, _local_position.vz};
+		_clean.ekf(_attitude.timestamp_sample, _attitude.q, _attitude.quat_reset_counter, v);
+	}
+
+	// It speaks only while one of our modes flies: a VIO's scale error on a fast transit is no
+	// runaway, and a trip lasts until the VIO restarts.
+	_clean.setLimit(_active_mode_id != -1 ? _param_wd_slow_dv.get() : 0.f);
+}
+
 void StructureHold::updateFix(const hrt_abstime now)
 {
 	// A fix is a new odometry sample with a finite position. The estimate bridge (and a
@@ -823,6 +864,7 @@ void StructureHold::updateFix(const hrt_abstime now)
 			// first good one after a freeze in flight reads as a runaway (docs/combined-faults.md).
 			if (useOdometryFix() && _frozen_fix.frozenSeconds() < FROZEN_SKIP_S) {
 				_runaway_fix.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
+				_clean.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
 			}
 
 			if (!_armed) {
@@ -1510,6 +1552,22 @@ void StructureHold::windLean(float lean[2]) const
 	}
 }
 
+float StructureHold::brakeVelocity(float v_ned[2]) const
+{
+	// The horizontal velocity to brake on without an estimate, and how far to trust it.
+	if (_clean.holding()) {
+		float v[3];
+		_clean.velocity(v);
+		v_ned[0] = v[0];
+		v_ned[1] = v[1];
+		return _clean.trust();
+	}
+
+	v_ned[0] = _coast.x();
+	v_ned[1] = _coast.y();
+	return 1.f;
+}
+
 void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 {
 	const float nx = cosf(_setpoint.yaw), ny = sinf(_setpoint.yaw);  // wall normal, NED
@@ -1543,8 +1601,10 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 			float lean[2] {0.f, 0.f};
 			windLean(lean);
 			const structure_hold::RangeHoverGains gains{};
-			publishAccelerationSetpoint(lean[0] - math::constrain(gains.kv * _coast.x(), -gains.max_brake, gains.max_brake),
-						    lean[1] - math::constrain(gains.kv * _coast.y(), -gains.max_brake, gains.max_brake));
+			float v[2];
+			const float trust = brakeVelocity(v);
+			publishAccelerationSetpoint(lean[0] - trust * math::constrain(gains.kv * v[0], -gains.max_brake, gains.max_brake),
+						    lean[1] - trust * math::constrain(gains.kv * v[1], -gains.max_brake, gains.max_brake));
 			return;
 		}
 
@@ -1612,7 +1672,9 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	_range_hover_step_us = now;
 	const bool seeing = _wall_track.seeing(now);
 	const float a_n = _range_hover.step(_wall_track, seeing, dt);
-	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
+	float v[2];
+	const float trust = brakeVelocity(v);
+	const float a_t = _range_hover.alongWall(-v[0] * ny + v[1] * nx, trust);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);
 
 	// Status: the measured distance and the reference it holds.
@@ -1628,7 +1690,11 @@ void StructureHold::publishAccelerationSetpoint(float ax_ned, float ay_ned)
 {
 	// No horizontal position or velocity setpoint: PX4's position controller turns the
 	// acceleration into a tilt without any horizontal estimate, as in Altitude mode, and
-	// holds the height on z (Structure Hover's own).
+	// holds the height on z (Structure Hover's own). It leans by EKF2's level, which a runaway
+	// VIO has turned.
+	const float want[2] = {ax_ned, ay_ned};
+	float give[2];
+	_clean.lean(want, give);
 	trajectory_setpoint_s sp{};
 	sp.timestamp = hrt_absolute_time();
 	sp.position[0] = NAN;
@@ -1640,8 +1706,8 @@ void StructureHold::publishAccelerationSetpoint(float ax_ned, float ay_ned)
 		sp.jerk[i] = NAN;
 	}
 
-	sp.acceleration[0] = PX4_ISFINITE(ax_ned) ? ax_ned : 0.f;
-	sp.acceleration[1] = PX4_ISFINITE(ay_ned) ? ay_ned : 0.f;
+	sp.acceleration[0] = PX4_ISFINITE(give[0]) ? give[0] : 0.f;
+	sp.acceleration[1] = PX4_ISFINITE(give[1]) ? give[1] : 0.f;
 	sp.acceleration[2] = NAN;
 	sp.yaw = _setpoint.yaw;
 	sp.yawspeed = NAN;
@@ -1671,9 +1737,22 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	const float body_z[3] = {r(0, 2), r(1, 2), r(2, 2)};
 	const bool good = !_landed && estimateGood();
 	_wind_ff.update(body_z, dt, good && !_range_hover.active());
-	const float accel[2] = {_local_position.ax, _local_position.ay};
+	float accel[2] = {_local_position.ax, _local_position.ay};
 	const float vel[2] = {_local_position.vx, _local_position.vy};
 	_coast.update(accel, vel, dt, good, fixRunaway());
+
+	// After a runaway EKF2's accelerations have it in them; the clean velocity's steps do not.
+	float clean[3] {NAN, NAN, NAN};
+
+	if (_clean.holding()) { _clean.velocity(clean); }
+
+	for (int i = 0; i < 2; i++) {
+		if (dt > 0.f && PX4_ISFINITE(clean[i]) && PX4_ISFINITE(_clean_v[i])) {
+			accel[i] = (clean[i] - _clean_v[i]) / dt;
+		}
+
+		_clean_v[i] = clean[i];
+	}
 
 	// The wall in front, from the engage on: a range hover that has to take over begins with
 	// what the readings said before the alarm. In no module mode there is no wall normal. The
@@ -1706,6 +1785,7 @@ void StructureHold::publishStatus(const hrt_abstime now)
 	status.yaw_guarded = _param_ctrl.get() == 1 && _policy.yawGuard().enabled && !_fallback_active;
 	status.odometry_fix = useOdometryFix();
 	status.vio_imu_dv = _runaway_fix.disagreement();
+	status.vio_slow_dv = _clean.disagreement();
 	status.vio_runaway = fixRunaway();
 	status.arming_blocked = preArmBlocked();
 	status.wall_distance_m = _wall_out.wall_m;
@@ -1953,6 +2033,7 @@ void StructureHold::Run()
 		if (_armed && !armed) {
 			_last_trip = Trip::None;
 			_runaway_fix.reset();  // a VIO that ran away is trusted again after a disarm
+			_clean.reset();
 
 			if (_prearm_check_id == -1) {
 				_prearm_registration_sent = false;  // rejected while armed: ask again
@@ -1980,7 +2061,7 @@ void StructureHold::Run()
 		_at_rest = land_detected.at_rest;
 	}
 
-	_attitude_sub.update(&_attitude);
+	updateInertial();
 	updateFix(now);
 	updateRange();
 	updateWindFeedForward(now);
@@ -1990,8 +2071,10 @@ void StructureHold::Run()
 		_runaway_warned = fixRunaway();
 
 		if (_runaway_warned) {
-			mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: VIO velocity ran %.1f m/s from the IMU's (SH_WD_VIO_DV), VIO not trusted until it restarts",
-					     (double)_runaway_fix.disagreement());
+			const bool slow = !_runaway_fix.runaway();
+			mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: VIO velocity ran %.1f m/s from the IMU's (%s), VIO not trusted until it restarts",
+					     (double)(slow ? _clean.disagreement() : _runaway_fix.disagreement()), slow ? "SH_WD_SLOW_DV" : "SH_WD_VIO_DV");
+			_clean.hold();  // what the gyro and accelerometer know from before it
 		}
 	}
 

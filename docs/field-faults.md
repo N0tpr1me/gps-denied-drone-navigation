@@ -333,6 +333,10 @@ Position mode included, and while still on the ground.
   0 of 8 touched, closest 0.53 m, 29 to 57 m along the wall in 25 s (the two of November: 22 and
   32 m; until 2026-12-26 this line said 24 to 41 m, which is the first 20 s). It is still a coast
   that the pilot has to stop.
+- *Solved on 2026-12-31* (`docs/slow-drift.md`). What was wrong was EKF2's level, not the idea. The raw gyro and accelerometer,
+  held to the level EKF2 had 8 s before the alarm, say which way the drone really moves; the hover brakes on that for a few seconds and slides 3 m in the
+  median at 0.5 m/s^2 (8 m at most) instead of 24 to 53 m.
+
 - *One repeated time stamp blinded it (2026-12-26).* A VIO message with the same sample time as
   the one before, or a little older, counted as a restarted clock and wiped the 3 s window. On a
   recorded Basalt runaway that happened as the VIO ran off, and the drone followed it 3 km
@@ -371,7 +375,8 @@ had already ended (a tilt, or a PD wall contact in the dust-like noise) before t
   period, so the disagreement over 3 s plateaus near 2.6 times the runaway's acceleration:
   below about 0.3 m/s^2 it stays under 0.8 m/s (0.25 m/s^2 caught on 1 % of flights).
   Stricter limits were tested on 2026-12-31 (`docs/runaway-limit.md`): 0.6 catches 0.3 m/s^2 but
-  raises false alarms in heavy dust, so 0.8 stays.
+  raises false alarms in heavy dust, so 0.8 stays. **Since 2026-12-31 a second check catches it**
+  (`SH_WD_SLOW_DV`, `docs/slow-drift.md`): the raw gyro and accelerometer over 6 s, which EKF2 cannot tilt.
 - A silent slow drift is not a runaway. Basalt in heavy dust drifted 0.2 to 0.3 m a
   minute without flagging it (PR #152): that is 5 mm/s, far under what any IMU comparison
   over seconds can see. The rangefinder guard covers it on the wall axis (F7, F36); along

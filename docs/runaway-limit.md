@@ -205,6 +205,8 @@ logs. The largest during a hold here is 0.36 m/s, on a 10-minute hold, so nothin
    drone.
 3. An idea, not tested: let the limit follow how noisy the camera's speed is, 0.6 while it is quiet and 0.8 in
    dust. It would not have helped here, where every runaway rides in dust.
+4. **Done the same day: another witness instead of another limit** (`docs/slow-drift.md`, Zain: "then improve the
+   software"). EKF2's own acceleration is what lets a slow runaway hide; the raw gyro and accelerometer do not.
 
 ## Limits of this test
 

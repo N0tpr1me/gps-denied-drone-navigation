@@ -88,7 +88,7 @@ enum class Trip : uint8_t {
 	Landed = 7,           // entry refused: the land detector says the vehicle is on the ground
 	RangeLost = 8,        // Structure Hover on the range alone (SH_HB_RANGE) lost its range
 	EstimateFrozen = 9,   // the position fix arrives on time but has not moved (SH_WD_FRZ_T)
-	EstimateRunaway = 10, // the fix's velocity ran away from the IMU's (SH_WD_VIO_DV)
+	EstimateRunaway = 10, // the fix's velocity ran away from the IMU's (SH_WD_VIO_DV, SH_WD_SLOW_DV)
 	BlindClose = 11,      // no fix for a second and the wall measured inside SH_WALL_MIN
 };
 
@@ -605,7 +605,7 @@ public:
 
 		case Trip::EstimateFrozen: return "position fix stopped moving for SH_WD_FRZ_T";
 
-		case Trip::EstimateRunaway: return "VIO velocity ran away from the IMU's, past SH_WD_VIO_DV";
+		case Trip::EstimateRunaway: return "VIO velocity ran off from the IMU's (SH_WD_VIO_DV or _SLOW_DV)";
 
 		case Trip::BlindClose: return "no position fix, and closer to the wall than SH_WALL_MIN";
 		}

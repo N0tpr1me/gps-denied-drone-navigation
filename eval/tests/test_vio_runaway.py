@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from eval.vio_runaway import RunawayFix, describe, poisson_upper, sweep
+from eval.vio_runaway import RunawayFix, SlowRunaway, describe, poisson_upper, sweep
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -169,3 +169,91 @@ def test_sweep_says_when_each_limit_trips_and_how_wrong_the_vio_truly_was():
     assert 7.0 + 1.1 < r["trip_at_s"][0] < 7.0 + 2.5  # the stream's clock starts at 1 s
     assert r["max_dv_mps"] == pytest.approx(1.05, abs=0.1)
     assert r["max_true_dv_mps"] == pytest.approx(1.05, abs=0.1)
+
+
+def slow_stream(seconds=36.0, accel=0.0, at=24.0, seed=3):
+    """A vehicle swinging in gusts whose EKF2 follows its VIO: what the IMU measures (with a
+    constant bias), what EKF2 holds to be wrong with it, and the VIO's velocity, at 100 Hz."""
+    rng = np.random.default_rng(seed)
+    bias = np.array([0.08, -0.05, 0.0])
+    held, v_hat, out = bias.copy(), np.array([0.0, 0.5 / 2.6, 0.0]), []
+    for k in range(int(seconds * 100)):
+        t = 0.01 * k
+        a = np.array([0.8 * np.cos(2 * t), -0.5 * np.sin(2.6 * t), 0.1]) + bias
+        v = np.array([0.4 * np.sin(2 * t), 0.5 / 2.6 * np.cos(2.6 * t), 0.1 * t])
+        v[1] += accel * max(0.0, t - at)
+        v_hat += (a - held) * 0.01
+        fix = v + 0.2 * rng.standard_normal(3)
+        if k % 2 == 0:  # the observer of fly_set, 2.5 s
+            held[:2] -= (fix - v_hat)[:2] * 0.02 / 2.5**2  # its level: nothing about the height
+            v_hat += (fix - v_hat) * 0.02 * 2 / 2.5
+        out.append((1_000_000 + 10_000 * k, a, held.copy(), fix if k % 2 == 0 and k > 9 else None))
+    return out
+
+
+def both_checks(samples, gyro_error=0.0):
+    """The highest limit that would have tripped each check: the fast one, the slow one."""
+    fast, slow = RunawayFix(1, 0.0), SlowRunaway(1, 0.0, np.array([[0.0, gyro_error, 0.0]]))
+    for t, a, held, fix in samples:
+        fast.inertial(t, (a - held)[None])
+        slow.inertial(t, a[None])
+        slow.ekf(held[None], 0.01)
+        if fix is not None:
+            fast.fix(t, fix[None])
+            slow.fix(t, fix[None])
+    return float(fast.level[0]), float(slow.level[0])
+
+
+def test_slow_check_sees_what_ekf2_explains_away():
+    fast, slow = both_checks(slow_stream(accel=0.2))
+    assert fast < 0.8  # EKF2's level hides it
+    assert slow > 0.95
+
+
+def test_slow_check_is_quiet_on_a_healthy_vio_and_a_constant_gyro_error():
+    assert both_checks(slow_stream())[1] < 0.35
+    # 0.1 deg/s reads 0.45 m/s in every window: most of it is what the check usually reads.
+    assert both_checks(slow_stream(), gyro_error=np.radians(0.1))[1] < 0.35
+
+
+@pytest.fixture(scope="module")
+def clean_cpp(tmp_path_factory):
+    gxx = shutil.which("g++")
+    if gxx is None:
+        pytest.skip("g++ not installed")
+    exe = tmp_path_factory.mktemp("cr") / "clean_replay"
+    subprocess.run([gxx, "-std=c++14", "-O2", "-Wall", "-Wextra", "-Werror",
+                    f"-I{REPO / 'sim2real/px4/structure_hold'}",
+                    str(REPO / "sim2real/px4/tests/clean_replay.cpp"), "-o", str(exe)],
+                   check=True)
+
+    def run(samples):
+        lines = ["0 0"]
+        for t, a, held, fix in samples:
+            # The IMU level and still; EKF2 leans by what it holds to be wrong with it.
+            lines.append(f"1 {t} 0 0 0 {a[0]:.9g} {a[1]:.9g} {a[2] - 9.80665:.9g}")
+            q = np.array([1.0, -held[1] / 9.80665 / 2, held[0] / 9.80665 / 2, 0.0])
+            q /= np.linalg.norm(q)
+            lines.append(f"2 {t} " + " ".join(f"{x:.9g}" for x in q) + " 0 0 0 0")
+            if fix is not None:
+                lines.append(f"4 {t} {fix[0]:.9g} {fix[1]:.9g} {fix[2]:.9g} 0")
+        out = subprocess.run([str(exe)], input="\n".join(lines) + "\n", capture_output=True,
+                             text=True, check=True).stdout.splitlines()
+        return [float(ln.split()[2]) for ln in out if ln.startswith("f")]
+
+    return run
+
+
+@pytest.mark.parametrize("accel", [0.0, 0.2])
+def test_slow_check_matches_the_module(clean_cpp, accel):
+    samples = slow_stream(accel=accel)
+    slow, ours = SlowRunaway(1, 0.0), []
+    for t, a, held, fix in samples:
+        slow.inertial(t, a[None])
+        slow.ekf(held[None], 0.01)
+        if fix is not None:
+            slow.fix(t, fix[None])
+            ours.append(float(slow.disagreement[0]))
+    theirs = clean_cpp(samples)
+    assert max(ours) > 0.05
+    assert np.max(np.abs(np.subtract(ours, theirs))) < 0.05

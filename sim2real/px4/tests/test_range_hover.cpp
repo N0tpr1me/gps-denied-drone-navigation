@@ -324,6 +324,15 @@ int main()
 		CHECK(near(h.step(track, true, 0.01f), -1.2f) && near(h.alongWall(0.f), 0.4f));
 	}
 
+	// The brake along the wall counts for as much as the speed is trusted: all of it, clamp and all.
+	{
+		RangeHover h;
+		WallTrack track = seen(1.f);
+		h.start(track, 0.7f, 0.f, 0.4f);
+		CHECK(near(h.alongWall(0.5f, 1.f), 0.4f - 1.0f) && near(h.alongWall(0.5f, 0.5f), 0.4f - 0.5f));
+		CHECK(near(h.alongWall(-9.f, 0.2f), 0.4f + 0.3f) && near(h.alongWall(-9.f, 0.f), 0.4f));
+	}
+
 	// Too close: accelerate away (negative); too far: toward (positive); closing in: away; clamped.
 	// Without a reading the integral does not move, and it is clamped.
 	{

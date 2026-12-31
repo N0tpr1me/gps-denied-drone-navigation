@@ -66,6 +66,14 @@ builds on all three releases without a change to the source. The acceptance flig
 SIH matter below. The new code acts on a frozen camera, which SIH does not have, so it has flown on v1.17.0 only, in
 Gazebo; on the other two it relies on `EKF2_EV_CTRL` meaning the same, which it does (bits 0 to 3 in both).
 
+And once more that night with the check for a slow camera runaway and the brake after one (`docs/slow-drift.md`,
+`CleanInertial`). It builds on all three without a change to the source; it reads `sensor_combined`,
+`estimator_sensor_bias` and `estimator_selector_status`, which are the same in all three. The acceptance flight passes on
+each, 23 of 23, and the one with a VIO that moves on the ground (`--prearm`) 29 of 29. `--wall --range-faults` misses only
+the hover's limit, on 4 of 5 flights (0.44 to 0.55 m for 0.55; twice each on v1.16.2 and v1.17.0, once on v1.18.0), the SIH matter below:
+that hover flies on the estimate, where the new code does nothing. SIH has no camera that runs away, so the new check and the brake have flown
+on v1.17.0 only, in Gazebo.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each

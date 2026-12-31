@@ -96,6 +96,25 @@ PARAM_DEFINE_FLOAT(SH_WD_FRZ_T, 1.0f);
 PARAM_DEFINE_FLOAT(SH_WD_VIO_DV, 0.8f);
 
 /**
+ * Watchdog: slow VIO runaway, velocity disagreement with the gyro and accelerometer alone
+ *
+ * SH_WD_VIO_DV holds the VIO against EKF2's acceleration, and EKF2 turns its own level to agree
+ * with a VIO it fuses: a runaway of less than about 0.35 m/s^2 is explained away before it shows
+ * (docs/slow-drift.md). This one carries EKF2's attitude of 6 s ago on with the raw gyro and
+ * accelerometer, which nothing corrects, and trips when the VIO's velocity runs off from theirs
+ * by more than this over those 6 s, for 0.5 s in a row, not counting what it did before and
+ * usually does. It speaks only while one of the module's modes flies, and from 19 s after a VIO
+ * restart or an EKF2 heading reset on. What follows is the same as for SH_WD_VIO_DV. 0 = off.
+ *
+ * @unit m/s
+ * @min 0.0
+ * @max 10.0
+ * @decimal 1
+ * @group Structure Hold
+ */
+PARAM_DEFINE_FLOAT(SH_WD_SLOW_DV, 0.8f);
+
+/**
  * Stop EKF2 fusing a VIO that ran away or froze
  *
  * EKF2 keeps fusing a runaway VIO (SH_WD_VIO_DV) and turns its own attitude estimate to

@@ -62,6 +62,12 @@ modes flies:
 - **All of it comes back once the picture has been moving for a second**, or on disarm. A picture that flickers does
   not count, and the hover trusts the estimate only after that (then for 2 s with the wall's own speed, as before).
 
+**Not on the ground** (added the same evening, `test_vision_cut.cpp`). A parked drone's picture stands still because the drone
+does. Selecting Structure Hold before the take-off is refused, but the module is in charge for that one step, and as first
+merged (`856427c`) it took such a camera out of EKF2 there and then: the drone took off without a position and PX4 put it
+down again a second later ("blind land"). Every scripted camera error has some noise and hid it; the recorded ones
+(`basalt_*`, exactly still until the take-off) showed it on 8 of 8 flights. What is taken out in the air stays out at the touchdown, until disarm.
+
 Not while the module is on standby: a pilot who flies stock PX4 on a frozen camera has stock PX4's behaviour. No new
 parameter, trip or mode. The two pilot messages of the runaway are used again, with "until it moves again".
 `test_vision_cut.cpp` walks every case.
