@@ -188,8 +188,9 @@ What it does today:
   (`RangeHover.hpp`: an acceleration-only xy `trajectory_setpoint`, as Altitude mode flies).
   The distance and its rate come from the range and the IMU together, and the speed along the
   wall is braked on the IMU (`InertialVelocity`; not after a VIO runaway, which leaves the tilt
-  that needs wrong). A reading that agrees with the distance it keeps is the wall, whatever the last
-  accepted one was (`RangeReference`, `expected_m`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
+  that needs wrong). The wall is followed from the engage on, not from the alarm (`WallTrack`, since
+  2026-12-31): a reading within 0.3 m of where the wall should be is the wall, anything else is dust
+  until four readings agree on another surface (`docs/range-hover-dust.md`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
   the range sees: it holds a point on the estimate again. No usable
   range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
   no longer needs a local position to be selected.
@@ -329,9 +330,9 @@ hits: a step bigger than the 0.25 m gate that comes within 0.25 s of the last ac
 reading, or after a dropout without the estimate moving by as much, is a change of surface
 (glass, a wet face or water reading what is behind), kept as an offset so the input stays
 continuous, and a step back onto the remembered surface switches back exactly. Structure
-Hover on the rangefinder alone (`SH_HB_RANGE`) runs its readings through its own
-`RangeReference` with no estimate, so it no longer closes on a long reading. See
-`docs/wall-range.md` "Glass and water: the surface memory".
+Hover on the rangefinder alone (`SH_HB_RANGE`) has a surface memory of its own (`WallTrack` in
+`RangeHover.hpp`), so it does not close on a long reading either. See
+`docs/wall-range.md` "Glass and water: the surface memory" and `docs/range-hover-dust.md`.
 
 `RATE_HZ` in the generated header is the tick the policy trained at (v9, v10, v19, v22 and v24: 83 Hz, the
 12 ms tick the module's 10 ms `CONTROL_INTERVAL` gives on Gazebo's 4 ms gyro). It is
@@ -400,7 +401,7 @@ also drops three EKF2 options a GPS-denied multicopter at a wall does not use: t
 auxiliary velocity fusion (`EKF2_AUXVEL`, fed only by the landing-target estimator the
 variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_POSITION`)
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
-0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare). Put a line
+0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare); with the range hover's wall track (2026-12-31) at 99.63 % (1,958,880 B, about 7.2 KB spare). Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 
@@ -527,7 +528,8 @@ limits, bad quality, the age and range edges). `test_handback.cpp` walks every h
 sequence of the decided rows (including the `SH_HB_RANGE` one); `test_range_hover.cpp`
 flies the range hover on a point mass with a tilt lag (a 4 m/s wind into the wall, with and
 without the wind feed-forward, a drifting entry, an entry inside the standoff, dust on the range,
-an accelerometer that is off, a slide along the wall after a frozen camera);
+an accelerometer that is off, a slide along the wall after a frozen camera, an alarm at every
+moment of a recorded dust burst);
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);

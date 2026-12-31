@@ -223,7 +223,6 @@ void StructureHold::updateParams()
 	wall.give_back_mps = _param_wall_back.get();
 	_wall_guard.setLimits(wall);
 	_range_ref.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
-	_hover_surface.setSpikeGate(policy::RANGE_SPIKE_GATE_M);
 
 	float cp_dist = -1.f;
 
@@ -1492,43 +1491,16 @@ void StructureHold::windLean(float lean[2]) const
 void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 {
 	const float nx = cosf(_setpoint.yaw), ny = sinf(_setpoint.yaw);  // wall normal, NED
-	float wall = measuredWall(now, r);
-
-	// The same spike gate the wall guard applies: a lone short return is not a wall.
-	if (PX4_ISFINITE(wall) && !_wall_guard.acceptWall(_range.timestamp_us, wall)) {
-		wall = NAN;
-	}
-
-	// Glass, a wet face, water: the beam goes through for stretches and reads what is
-	// behind, too far, and this controller would close the gap into the wall. The surfaces
-	// the beam flips between are told apart as for the policy's input (RangeReference, with
-	// no estimate: a quick step is a surface change, a longer one after a gap is not used),
-	// and the distance held is to the surface seen when the range hover began.
-	if (PX4_ISFINITE(wall)) {
-		if (!_range_hover.active()) {
-			_hover_surface.reset();
-		}
-
-		WallGuardOutput seen{};
-		seen.range_ok = true;
-		seen.wall_m = wall;
-		seen.clearance_m = wall;
-		_hover_surface.update(seen, _range.timestamp_us, NAN, NAN,
-				      _range_hover.active() ? _range_hover.distance() + _hover_surface.surfaceOffset() : NAN);
-		float unused = 0.f;
-		wall = _hover_surface.error(seen, unused) ? wall - _hover_surface.surfaceOffset() : NAN;
-	}
-
 	const bool good = estimateGood();
 	const bool xy_valid = _local_position.xy_valid && PX4_ISFINITE(_local_position.x)
 			      && PX4_ISFINITE(_local_position.y) && !fixRunaway();
 
 	if (!_range_hover.active()) {
-		if (!PX4_ISFINITE(wall)) {
-			// The newest reading may be dust or a missed return, and the wall the next one,
-			// so the start waits as long for one as the range hover itself does. Until
-			// 2026-12-25 one such reading at the wrong moment ended in Altitude mode beside
-			// the wall (docs/combined-faults.md). Meanwhile: the wind lean and a brake.
+		if (!_wall_track.valid()) {
+			// The wall not found yet (no module mode was flying, or no reading for a second):
+			// the start waits as long for it as the range hover itself does without a reading.
+			// Until 2026-12-25 one bad reading at the wrong moment ended in Altitude mode
+			// beside the wall (docs/combined-faults.md). Meanwhile: the wind lean and a brake.
 			if (_range_hover_wait_us == 0) {
 				_range_hover_wait_us = now;
 			}
@@ -1562,8 +1534,7 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		windLean(lean);
 		const float fx = lean[0];
 		const float fy = lean[1];
-		_range_hover.start(wall, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx,
-				   _coast.x() * nx + _coast.y() * ny);
+		_range_hover.start(_wall_track, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx);
 		_range_hover_seen_us = now;
 		_range_hover_step_us = now;
 		_range_hover_xy_back_us = 0;
@@ -1583,7 +1554,7 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	// (docs/combined-faults.md).
 	const float speed = _local_position.vx * nx + _local_position.vy * ny;
 
-	if (good && fabsf(speed + _range_hover.rate()) < RANGE_HOVER_SPEED_OK) {
+	if (good && fabsf(speed + _wall_track.rate()) < RANGE_HOVER_SPEED_OK) {
 		if (_range_hover_xy_back_us == 0) {
 			_range_hover_xy_back_us = now;
 
@@ -1606,27 +1577,26 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		return;
 	}
 
-	if (PX4_ISFINITE(wall)) {
-		_range_hover_seen_us = now;
+	_range_hover_seen_us = math::max(_range_hover_seen_us, static_cast<hrt_abstime>(_wall_track.seenAt()));
 
-	} else if (now - _range_hover_seen_us > RANGE_HOVER_LOST) {
+	if (now > _range_hover_seen_us + RANGE_HOVER_LOST) {
 		handBack(Trip::RangeLost, xy_valid);
 		return;
 	}
 
 	// The real time since the last step: the control tick is a multiple of the gyro's, 12 ms
-	// in simulation for a CONTROL_INTERVAL of 10, and the IMU is integrated over it.
+	// in simulation for a CONTROL_INTERVAL of 10.
 	const float dt = math::constrain((now - _range_hover_step_us) * 1e-6f, 0.002f, 0.05f);
 	_range_hover_step_us = now;
-	const float a_n = _range_hover.step(wall, _range.timestamp_us, dt,
-					    _local_position.ax * nx + _local_position.ay * ny);
+	const bool seeing = _wall_track.seeing(now);
+	const float a_n = _range_hover.step(_wall_track, seeing, dt);
 	const float a_t = _range_hover.alongWall(-_coast.x() * ny + _coast.y() * nx);
 	publishAccelerationSetpoint(a_n * nx - a_t * ny, a_n * ny + a_t * nx);
 
 	// Status: the measured distance and the reference it holds.
 	_wall_out = WallGuardOutput{};
-	_wall_out.range_ok = PX4_ISFINITE(wall);
-	_wall_out.wall_m = PX4_ISFINITE(wall) ? wall : -1.f;
+	_wall_out.range_ok = seeing;
+	_wall_out.wall_m = seeing ? _wall_track.nearest() : -1.f;
 	_wall_out.clearance_m = _range_hover.reference();
 	_last_output = HoldOutput{};
 	pilotStep(now, HOVER_MODE_NAME, r, 0.f, true);
@@ -1668,6 +1638,7 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	if (!_armed) {
 		_wind_ff.reset();
 		_coast.reset();
+		_wall_track.reset();
 		return;
 	}
 
@@ -1681,6 +1652,15 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	const float accel[2] = {_local_position.ax, _local_position.ay};
 	const float vel[2] = {_local_position.vx, _local_position.vy};
 	_coast.update(accel, vel, dt, good, fixRunaway());
+
+	// The wall in front, from the engage on: a range hover that has to take over begins with
+	// what the readings said before the alarm. In no module mode there is no wall normal. The
+	// state passes through standby on the way from an alarm to Structure Hover, so the track is
+	// not reset there: it forgets the wall by itself after a second without it.
+	if (_state != structure_hold_status_s::STATE_STANDBY) {
+		_wall_track.update(measuredWall(now, r), _range.timestamp_us, now, dt,
+				   accel[0] * cosf(_setpoint.yaw) + accel[1] * sinf(_setpoint.yaw));
+	}
 }
 
 void StructureHold::publishStatus(const hrt_abstime now)

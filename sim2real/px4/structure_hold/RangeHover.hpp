@@ -189,6 +189,145 @@ private:
 	bool _have{false};
 };
 
+/**
+ * The wall in front, kept up all the time a module mode flies: its distance and how fast that
+ * changes, from the forward rangefinder and the IMU together. The IMU's acceleration along the
+ * wall normal carries both from one reading to the next, and each reading of the wall corrects
+ * them.
+ *
+ * What a reading is of is judged against that distance, not against the reading before it:
+ *
+ * - within TRACK_GATE_M of where the wall should be now: the wall. It counts for obs_max_m at
+ *   most, so a return off dust that is only a little short does little.
+ * - anything else is dust until TRACK_VOTES readings speak for the same other distance with
+ *   none of the wall between them. Then the beam is on another surface (glass it now goes
+ *   through, a column): the distance goes on as it was, and only where the surface lies is
+ *   new. The wall itself, seen again, always takes over at once.
+ *
+ * Until 2026-12-31 the range hover began at whatever reading it met first and took two that
+ * agreed for a new surface. A burst of dust gave it both, and it chased the wall it then saw
+ * "moving away" until it hit it (docs/range-hover-dust.md). It runs before the alarm too, so
+ * the hover starts from the distance and speed of a second's readings, not of one.
+ *
+ * With no wall reading for TRACK_LOST_US the distance is forgotten and found again by votes.
+ */
+class WallTrack
+{
+public:
+	static constexpr float TRACK_GATE_M = 0.3f;  // six times a rangefinder's noise in dust
+	static constexpr float TRACK_AGREE_M = 0.15f;
+	static constexpr int TRACK_VOTES = 4;
+	static constexpr uint64_t TRACK_SEEING_US = 200000;  // the wall guard's own freshness
+	static constexpr uint64_t TRACK_LOST_US = 1000000;
+	// How fast the readings correct the distance (1/s) and its rate (1/s^2): both poles at
+	// 5 rad/s. Slower poles pass less of the dust and more of an accelerometer's error: 0.3
+	// m/s^2 of it costs 0.12 m/s of rate here.
+	static constexpr float OBS_DIST = 10.f;
+	static constexpr float OBS_RATE = 25.f;
+	static constexpr float OBS_MAX_M = 0.1f;
+
+	void reset() { *this = WallTrack{}; }
+
+	/**
+	 * One tick of ``dt`` seconds at ``now_us``. ``wall_m`` is the newest measured perpendicular
+	 * distance, or NaN without a usable reading; ``sample_us`` the reading's own timestamp (each
+	 * counts once); ``accel_n`` the IMU's acceleration toward the wall, without gravity.
+	 */
+	void update(float wall_m, uint64_t sample_us, uint64_t now_us, float dt, float accel_n)
+	{
+		if (_valid && dt > 0.f) {
+			_rate -= std::isfinite(accel_n) ? accel_n * dt : 0.f;
+			_dist_m += _rate * dt;
+		}
+
+		if (_valid && now_us > _seen_us + TRACK_LOST_US) {
+			_valid = false;
+			_votes = 0;
+		}
+
+		if (!std::isfinite(wall_m) || sample_us == _sample_us) {
+			return;
+		}
+
+		_sample_us = sample_us;
+
+		if (_valid) {
+			// The surface seen last, or the first one again, whichever is nearer.
+			const float off_last = wall_m - _dist_m - _surface_m, off_first = wall_m - _dist_m;
+			const bool first = std::fabs(off_first) < std::fabs(off_last);
+			const float off = first ? off_first : off_last;
+
+			if (std::fabs(off) <= TRACK_GATE_M) {
+				if (first) { _surface_m = 0.f; }
+
+				const float gap_s = sample_us > _seen_us ? static_cast<float>(sample_us - _seen_us) * 1e-6f : 0.f;
+				const float k = gap_s / (1.f + OBS_DIST * gap_s);
+				const float used = off < -OBS_MAX_M ? -OBS_MAX_M : (off > OBS_MAX_M ? OBS_MAX_M : off);
+				_dist_m += OBS_DIST * k * used;
+				_rate += OBS_RATE * k * used;
+				_seen_us = sample_us;
+				_votes = 0;
+				return;
+			}
+		}
+
+		if (_votes > 0 && std::fabs(wall_m - _other_m) <= TRACK_AGREE_M) {
+			++_votes;
+
+		} else if (_votes <= 1) {
+			_votes = 1;
+
+		} else {
+			--_votes;  // one stray reading does not undo the others
+			return;
+		}
+
+		_other_m = wall_m;
+
+		if (_votes >= TRACK_VOTES) {
+			if (_valid) {
+				_surface_m = wall_m - _dist_m;
+
+			} else {
+				_dist_m = wall_m;
+				_rate = _surface_m = 0.f;
+				_valid = true;
+			}
+
+			_seen_us = sample_us;
+			_votes = 0;
+		}
+	}
+
+	/** The surface seen now is the one to keep the distance to from here on. */
+	void hold()
+	{
+		_dist_m += _surface_m;
+		_surface_m = 0.f;
+	}
+
+	bool valid() const { return _valid; }
+	/** A reading of the wall (or of the surface in front) backs the distance now. */
+	bool seeing(uint64_t now_us) const { return _valid && now_us <= _seen_us + TRACK_SEEING_US; }
+	/** When the last such reading was taken. */
+	uint64_t seenAt() const { return _seen_us; }
+	/** The distance to the surface seen at hold(), carried through whatever the beam met since. */
+	float distance() const { return _dist_m; }
+	/** The distance to the surface the beam is on now. */
+	float nearest() const { return _dist_m + _surface_m; }
+	float rate() const { return _rate; }
+
+private:
+	bool _valid{false};
+	float _dist_m{0.f};
+	float _rate{0.f};       // of the distance, away from the wall positive
+	float _surface_m{0.f};  // the surface the beam is on, behind the one the distance is to
+	uint64_t _sample_us{0};
+	uint64_t _seen_us{0};
+	float _other_m{0.f};    // the other distance the readings speak for
+	int _votes{0};
+};
+
 struct RangeHoverGains {
 	// Sized on tests/test_range_hover.cpp's point mass (0.15 s tilt lag, 20 Hz range): a
 	// 4 m/s wind into the wall with no feed-forward at all comes no closer than 0.58 m from
@@ -198,14 +337,6 @@ struct RangeHoverGains {
 	float ki{1.0f};              // m/s^2 per m s
 	float max_correction{3.f};   // m/s^2, on top of the feed-forward
 	float max_integral{1.5f};    // m/s^2
-	// How fast the readings correct the distance (1/s) and its rate (1/s^2): both poles at
-	// 5 rad/s. Slower poles pass less of the dust and more of an accelerometer's error: 0.3
-	// m/s^2 of it costs 0.12 m/s of rate here. One reading counts for ``obs_max_m`` at most, so
-	// a return off dust that got through the spike gate is not a wall that jumped.
-	float obs_dist{10.f};
-	float obs_rate{25.f};
-	float obs_max_m{0.1f};
-	float max_sample_gap_s{0.5f};  // after a longer gap the reading is taken as it is
 	float kv{2.0f};              // m/s^2 per m/s along the wall
 	float max_brake{1.5f};       // m/s^2, along the wall
 };
@@ -217,20 +348,19 @@ public:
 	const RangeHoverGains &gains() const { return _gains; }
 
 	/**
-	 * Begin at the measured perpendicular distance ``wall_m``; the reference is that, but
-	 * never under ``min_standoff_m``. ``ff_n`` / ``ff_t`` are the wind feed-forward along
-	 * the wall normal (toward the wall) and along the wall, ``v_n`` the speed toward the wall
-	 * (InertialVelocity's).
+	 * Begin at the distance of ``track``, which holds on to the surface it sees now; the
+	 * reference is that distance, but never under ``min_standoff_m``. ``ff_n`` / ``ff_t`` are
+	 * the wind feed-forward along the wall normal (toward the wall) and along the wall.
 	 */
-	void start(float wall_m, float min_standoff_m, float ff_n, float ff_t, float v_n = 0.f)
+	void start(WallTrack &track, float min_standoff_m, float ff_n, float ff_t)
 	{
-		_ref_m = wall_m > min_standoff_m ? wall_m : min_standoff_m;
+		track.hold();
+		_min_m = min_standoff_m;
+		_ref_m = track.distance() > min_standoff_m ? track.distance() : min_standoff_m;
+		_error_m = track.distance() - _ref_m;
 		_ff_n = std::isfinite(ff_n) ? ff_n : 0.f;
 		_ff_t = std::isfinite(ff_t) ? ff_t : 0.f;
 		_integral = 0.f;
-		_rate = std::isfinite(v_n) ? -v_n : 0.f;
-		_dist_m = wall_m;
-		_last_sample_us = 0;
 		_active = true;
 	}
 
@@ -238,55 +368,29 @@ public:
 	bool active() const { return _active; }
 
 	/**
-	 * One control tick of ``dt`` seconds. ``wall_m`` is this tick's measured perpendicular
-	 * distance, or NaN without a usable reading; ``sample_us`` the reading's own timestamp
-	 * (each reading counts once); ``accel_n`` the IMU's acceleration toward the wall, without
-	 * gravity. Without a reading the integral does not move. Returns the acceleration along the
-	 * wall normal, toward the wall positive.
+	 * One control tick of ``dt`` seconds. Without a reading (``seeing`` false) the integral does
+	 * not move. Returns the acceleration along the wall normal, toward the wall positive.
 	 */
-	float step(float wall_m, uint64_t sample_us, float dt, float accel_n = 0.f)
+	float step(const WallTrack &track, bool seeing, float dt)
 	{
 		if (!_active) {
 			return 0.f;
 		}
 
-		if (dt > 0.f) {
-			_rate -= std::isfinite(accel_n) ? accel_n * dt : 0.f;
-			_dist_m += _rate * dt;
+		// The distance to keep is to the surface it started from; one that stands nearer (a
+		// column, a door left open) is kept at the minimum standoff all the same.
+		const float kept = track.distance() - _ref_m, room = track.nearest() - _min_m;
+		_error_m = kept < room ? kept : room;
+
+		if (seeing && dt > 0.f) {
+			_integral = clamp(_integral + _gains.ki * _error_m * dt, _gains.max_integral);
 		}
 
-		const bool reading = std::isfinite(wall_m);
-
-		if (reading && sample_us != _last_sample_us) {
-			const float gap_s = _last_sample_us == 0 || sample_us < _last_sample_us ? -1.f
-					    : static_cast<float>(sample_us - _last_sample_us) * 1e-6f;
-
-			if (gap_s > 0.f && gap_s <= _gains.max_sample_gap_s) {
-				const float off = clamp(wall_m - _dist_m, _gains.obs_max_m);
-				const float k = gap_s / (1.f + _gains.obs_dist * gap_s);
-				_dist_m += _gains.obs_dist * k * off;
-				_rate += _gains.obs_rate * k * off;
-
-			} else {
-				_dist_m = wall_m;
-			}
-
-			_last_sample_us = sample_us;
-		}
-
-		if (reading && dt > 0.f) {
-			_integral = clamp(_integral + _gains.ki * error() * dt, _gains.max_integral);
-		}
-
-		const float correction = clamp(_gains.kp * error() + _gains.kd * _rate + _integral, _gains.max_correction);
-		return _ff_n + correction;
+		return _ff_n + clamp(_gains.kp * _error_m + _gains.kd * track.rate() + _integral, _gains.max_correction);
 	}
 
 	float reference() const { return _ref_m; }
-	float error() const { return _dist_m - _ref_m; }
-	/** The distance to the wall now, from the readings and the IMU between them. */
-	float distance() const { return _dist_m; }
-	float rate() const { return _rate; }
+	float error() const { return _error_m; }
 	float integral() const { return _integral; }
 	/** The acceleration along the wall for the speed along it (m/s, InertialVelocity's). */
 	float alongWall(float v_t) const
@@ -299,13 +403,12 @@ private:
 
 	RangeHoverGains _gains{};
 	bool _active{false};
+	float _min_m{0.f};
 	float _ref_m{0.f};
+	float _error_m{0.f};
 	float _ff_n{0.f};
 	float _ff_t{0.f};
 	float _integral{0.f};
-	float _rate{0.f};    // of the distance, away from the wall positive
-	float _dist_m{0.f};
-	uint64_t _last_sample_us{0};
 };
 
 } // namespace structure_hold

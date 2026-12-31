@@ -915,33 +915,25 @@ int main()
 		CHECK(near(ref.surfaceOffset(), 0.4f, 0.05f));
 	}
 
-	// The range hover in dust, without an estimate: the last reading before a dropout was a little
-	// short (0.57 m, inside the gate), the wall is at 0.9 m, and "longer after a gap" is not used, so
-	// the wall was refused until the hover gave up (docs/field-faults.md). The hover knows the distance
-	// it keeps, and a reading that agrees with that is the wall. What is behind a glass is not.
+	// Without an estimate, a longer distance after a gap is not used, however often it is read:
+	// nothing says whether the vehicle or the surface moved.
 	{
-		const auto after_gap = [](float expected_m, float wall_m, float &err) {
-			RangeReference ref{};
-			ref.setSpikeGate(0.25f);
-			uint64_t t = NOW;
-			const auto see = [&](float m) {
-				t += 60000;
-				WallGuardOutput o{};
-				o.range_ok = true;
-				o.wall_m = m;
-				o.clearance_m = m;
-				ref.update(o, t, NAN, NAN, expected_m);
-				return ref.error(o, err);
-			};
-			CHECK(see(0.9f) && see(0.78f) && see(0.57f));
-			t += 250000;  // lost, or thrown out
-			see(wall_m);
-			return see(wall_m);
-		};
+		RangeReference ref{};
+		ref.setSpikeGate(0.25f);
+		uint64_t t = NOW;
 		float err = 0.f;
-		CHECK(!after_gap(NAN, 0.9f, err));
-		CHECK(after_gap(0.88f, 0.9f, err) && near(err, 0.f));
-		CHECK(!after_gap(0.88f, 1.9f, err));
+		const auto see = [&](float m) {
+			t += 60000;
+			WallGuardOutput o{};
+			o.range_ok = true;
+			o.wall_m = m;
+			o.clearance_m = m;
+			ref.update(o, t, NAN);
+			return ref.error(o, err);
+		};
+		CHECK(see(0.9f) && see(0.88f));
+		t += 250000;  // lost, or thrown out
+		CHECK(!see(1.9f) && !see(1.9f) && see(0.9f) && near(err, 0.f));
 	}
 
 	// Racking (docs/racking.md): the third new surface within 10 s says the front is uneven, and
