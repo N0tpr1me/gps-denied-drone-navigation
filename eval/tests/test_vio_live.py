@@ -14,6 +14,7 @@ import yaml
 from envs.structure_hold.config import StructureHoldConfig
 from envs.structure_hold.env import StructureHoldEnv
 from eval.gate1 import CascadedPd, make_factory
+from eval.vio_live import camera
 from eval.vio_live import estimator as live
 from eval.vio_live.fly import table
 from eval.vio_render.trajectory import quat_from_rot, rot_from_quat
@@ -52,14 +53,14 @@ class Perfect:
 
 @pytest.fixture
 def flown(monkeypatch, tmp_path):
-    monkeypatch.setattr(live, "BasaltLive", Perfect)
+    monkeypatch.setattr(camera, "BasaltLive", Perfect)
     cfg = StructureHoldConfig.from_dict({
         "airframe": "gz_x500", "hold_distance": 1.5, "episode_length_s": 4.0,
         "fusion": {"enabled": True, "vision_rate_hz": 20.0, "ev_delay_s": 0.1,
                    "height_source": "baro"}})
     env = StructureHoldEnv(cfg, num_envs=1, seed=3, device="cpu")
     est = live.LiveEstimator(env, PARAMS, {"name": "clear"}, 3, tmp_path, tmp_path / "x", "t")
-    est.vio.truth = lambda: (est.pos, est.vel, est.rot)
+    est.cam.vio.truth = lambda: (est.pos, est.vel, est.rot)
     env.estimator = est
     env.reset()
     ctl = CascadedPd(env)
@@ -73,7 +74,7 @@ def flown(monkeypatch, tmp_path):
 
 def test_the_imu_adds_up_to_the_flight(flown):
     env, est, states = flown
-    imus = est.vio.imus[-300:]
+    imus = est.cam.vio.imus[-300:]
     dt = env.dt
     pos, vel, rot = (x.copy() for x in states[0])
     g = np.array([0.0, 0.0, live.G])
@@ -111,7 +112,7 @@ def test_a_right_tracker_comes_back_late_and_in_the_world(flown):
 
 def test_one_picture_every_twentieth_of_a_second(flown):
     _, est, _ = flown
-    stamps = np.array([f[0] for f in est.vio.frames])
+    stamps = np.array([f[0] for f in est.cam.vio.frames])
     assert np.all(np.diff(stamps) == 50_000_000)
     assert len(stamps) == (50 + 300) // 5
 

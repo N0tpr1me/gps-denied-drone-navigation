@@ -359,3 +359,14 @@ def model_environment(sc: Scenario) -> dict[str, str]:
                 "STRUCTURE_HOLD_PROP_THRUST_LOSS": repr(float(sc.prop.thrust_loss)),
                 "STRUCTURE_HOLD_PROP_IMBALANCE_GCM": repr(float(sc.prop.imbalance_gcm))}
     return env
+
+
+def check_drone(sc: Scenario, out: Path) -> None:
+    """Stop when the flight in ``out`` was not flown by the scenario's drone: an image from before
+    ``resize_model.py`` ignores the request and flies the stock x500 without a word."""
+    if sc.airframe is None:
+        return
+    said = out / "model.txt"
+    if not said.exists() or f"airframe: {sc.airframe}," not in said.read_text():
+        raise RuntimeError(f"{out.name}: the image flew the stock x500, not {sc.airframe}; "
+                           "rebuild it (sim2real/docker/run.sh build)")

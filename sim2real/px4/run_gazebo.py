@@ -96,6 +96,7 @@ from sim2real.gazebo.run_scenario import (
     watch_url,
 )
 from sim2real.gazebo.scenario import (
+    check_drone,
     load_scenario,
     model_environment,
     sample_scenario,
@@ -508,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.watch:
         print("watch live:", watch_url(), "(the view appears once Gazebo is up)", flush=True)
     flight_status = subprocess.run(cmd).returncode
+    check_drone(sc, out)
 
     report: dict[str, Any] = {
         "scenario": sc.name, "profile": prof.name, "seed": prof.seed, "commit": commit,

@@ -45,7 +45,7 @@ def one(job: dict[str, Any]) -> dict[str, Any]:
         env.reset()
         row = fly(env, make_factory(spec, "cpu")(env))[0]
     finally:
-        live.vio.close()
+        live.cam.close()
     trace = np.array(live.log, dtype=np.float32)
     np.savez_compressed(folder / "trace.npz", trace=trace)
     late = live.delay

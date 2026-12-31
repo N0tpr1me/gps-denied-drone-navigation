@@ -30,7 +30,9 @@ change_model() {
     local models="${PX4_DIR}/Tools/simulation/gz/models"
     local model="${models}/x500/model.sdf"
     if [[ -n "${STRUCTURE_HOLD_AIRFRAME:-}" ]]; then
-        python3 /opt/sitl/resize_model.py "${models}" --spec "${STRUCTURE_HOLD_AIRFRAME}"
+        mkdir -p "${OUT_DIR}"  # model.txt: the runner's proof that this drone flew
+        python3 /opt/sitl/resize_model.py "${models}" --spec "${STRUCTURE_HOLD_AIRFRAME}" \
+            | tee "${OUT_DIR}/model.txt"
     fi
     if [[ -n "${STRUCTURE_HOLD_PAYLOAD_KG:-}" ]]; then
         python3 /opt/sitl/add_payload.py "${model}" \
