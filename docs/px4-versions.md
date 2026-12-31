@@ -53,6 +53,13 @@ to the source and the 39 parameters match on each. The acceptance flight and the
 guarded hover 0.57 m on v1.16.2, 0.68 m on v1.17.0 and 0.70 m on v1.18.0: one flight each, and v1.17.0
 misses that limit more often than not (below), so the one pass there says little.
 
+On 2026-12-31 it was done again with the backup hover of `docs/range-hover-dust.md` (`WallTrack`). It builds on
+all three releases without a change to the source and the 39 parameters match on each. The acceptance flight and
+the one with range faults pass on each, 23 of 23. `--wall --range-gap-s 0.4` passes on v1.16.2 (closest in the
+guarded hover 0.68 m) and v1.17.0 (0.63 m); on v1.18.0 it passed 3 of 5 and missed the hover's limit of 0.55 m by
+1 and 4 cm on the other two, the SIH matter below. That hover flies on the position estimate; the new code flies
+only when the estimate is gone, which none of these flights does, so on v1.16.2 and v1.18.0 it is built and not flown.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each

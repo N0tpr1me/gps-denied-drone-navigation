@@ -198,7 +198,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   `docs/wall-range.md` "Glass and water: the surface memory") `RangeReference` and the mock
   (`range.surface_memory`, on by default) remember what the beam hits: a quick step, or one
   after a dropout the estimate did not see, is a change of surface kept as an offset, and
-  Structure Hover on the rangefinder runs through its own copy. v24 on glass holds as tight
+  Structure Hover on the rangefinder has a memory of its own (`WallTrack`). v24 on glass holds as tight
   as without it in the mock and in Gazebo (`glass_*` estimate-bridge profiles,
   `eval/configs/glass_water.yaml`). Since 2026-12-12 (Decided, Zain) such faces are inside
   the envelope for a v24 build with the surface memory, GPS off, with the rangefinder's
@@ -258,6 +258,9 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   vs tuned PX4; `SH_HB_RANGE` (on by default since 2026-11-02) keeps
   Structure Hover off the wall on the rangefinder alone when the position estimate is gone,
   and `SH_WD_FRZ_T` (1 s, on by default since 2026-11-02) trips on a VIO fix that stops moving.
+  That hover follows the wall from the engage on (`WallTrack`, 2026-12-31, `docs/range-hover-dust.md`; before, a
+  burst of short returns at the alarm could swing it into the wall). Open: after a picture that freezes for
+  good EKF2 goes on fusing it and the height walks (same page).
   Heavy dust (Nov 2026, `docs/field-faults.md` "Heavy dust"): `SH_WD_VIO_DV` (0.8 m/s, on by
   default) trips on a VIO whose velocity runs away from the IMU's over 3 s (`RunawayFix`) and
   hands back as if the position were lost; `eval/vio_runaway.py` scores it in the mock and
@@ -270,7 +273,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   hold point of all three modes that far from obstacles other than the structure; not
   avoidance. `structurehold.px4board` also drops the Septentrio GNSS driver so the fmu-v6x
   build still fits; with v24 it also drops three unused EKF2 options and is at 99.44 %
-  then, 99.61 % (about 7.5 KB spare) on 2026-12-26: the next feature needs room made first.
+  then, 99.63 % (about 7.2 KB spare) on 2026-12-31: the next feature needs room made first.
   GPS on (2026-11-02, decided; `docs/field-faults.md` "GPS on"): the envelope allows a GPS or
   RTK receiver fused beside the VIO, with the forward rangefinder required (`SH_WALL_REQ` 1):
   on a 1.5 m GPS jump tuned PX4 hit the wall on 3 of 3 seeds, v22's wall guard held 0.70 m;

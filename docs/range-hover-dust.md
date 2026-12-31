@@ -88,7 +88,7 @@ nearer that comes into the beam and stays is kept at 0.70 m.
 
 All flights: the 1 m wall in 4 m/s of wind, v24 with its rangefinder, the released module and the new one side by
 side on the same seeds, true distance from the drone's centre to the wall. The props touch at 0.40 m. No flight
-was void (IMU loss 0.2 % at most).
+was void (IMU loss 1.6 % at most, the limit is 2 %).
 
 ### An alarm in the middle of a burst
 
@@ -120,8 +120,7 @@ that the alarm comes in the burst. The released build's column is `docs/runaway-
 | 0.5 m/s^2, 0.6 m/s | 1, **0** | 0.22 m, **0.92 m** | 0.72 m | 20 m, 23 m |
 
 On seed 7 the alarm came 26.8 to 27.1 s after the engage, just before the burst or in it (27.0 to 27.2 s on the
-flights that hit). The
-0.59 m is seed 3, which was 0.62 m from the wall already when the alarm came. Mark 4 is met.
+flights that hit). The 0.59 m is seed 3, which was 0.62 m from the wall already when the alarm came. Mark 4 is met.
 
 ### The field faults that end in this hover
 
@@ -142,7 +141,9 @@ later. The new build came no closer than 0.83 m on that seed.
 
 The hover keeps the distance it starts from, so how close a flight comes depends mostly on where the drone was when
 the alarm came. Measured from there, the new build came closer by 0.22 m at most after a runaway or in a burst, the
-released one by 0.70 m; in dust with a dead link the median went from 0.25 to 0.07 m. Mark 5 is met.
+released one by 0.70 m; in dust with a dead link the median went from 0.25 to 0.07 m. Mark 5 is met. After the link loss in clear air the
+new build moved 0.6 m at the median and the released one 0.3 m, mostly along the wall; the code for that direction is
+the same in both, so this is read as chance.
 
 ### A healthy hold
 
@@ -156,6 +157,12 @@ Tuned PX4 on `field_dust_burst_at_hover` (dust, then the picture freezes for goo
 start of the dust: it has no check for a frozen picture and follows it. It touched the wall on 2 of 8 (closest
 0.21 m), was on the ground on 2 of 8 and was carried 74 m away (median, 30 to 129 m). In the same 25 s the
 new build touched on none of its 16 burst flights, all in the air, moved 0.4 to 8.4 m.
+
+### Builds
+
+The module builds on PX4 v1.16.2, v1.17.0 and v1.18.0 with the same 39 parameters and passes the SIH acceptance
+flight on each (`docs/px4-versions.md`). The fmu-v6x build is at 99.63 % of flash, 240 bytes more than before,
+about 7.2 KB spare.
 
 ## What else the flights showed, not fixed here
 
