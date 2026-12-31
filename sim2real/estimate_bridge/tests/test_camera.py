@@ -128,7 +128,7 @@ def test_profile_round_trip_and_what_it_refuses():
     assert EstimateProfile.from_dict(prof.to_dict()) == prof
     assert load_profile("vio_at_engage").sim_speed == 1.0
     with pytest.raises(ValueError, match="own mistakes"):
-        EstimateProfile.from_dict({"name": "x", "camera": {},
-                                   "field_faults": [{"kind": "freeze", "at_s": 5.0, "duration_s": 2.0}]})
+        freeze = {"kind": "freeze", "at_s": 5.0, "duration_s": 2.0}
+        EstimateProfile.from_dict({"name": "x", "camera": {}, "field_faults": [freeze]})
     with pytest.raises(ValueError, match="unknown camera keys"):
         CameraLink.from_dict({"colour": True})
