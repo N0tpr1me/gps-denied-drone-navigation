@@ -55,6 +55,7 @@ public:
 	static constexpr float PRIOR = 0.5f;
 	static constexpr float USUAL = 0.7f;
 	static constexpr float USUAL_TAU_S = 20.f;
+	static constexpr int USUAL_SLOTS = static_cast<int>(USUAL_TAU_S * 4.f) + 1;
 	static constexpr uint64_t IMU_GAP_US = 50000;   // a longer gap loses the rotation in it
 	static constexpr uint64_t FIX_GAP_US = 2000000; // the VIO was lost: the window starts over
 	static constexpr int TRIP_SLOTS = 2;
@@ -470,9 +471,8 @@ private:
 		for (int i = 0; i < 3; i++) {
 			d[i] -= PRIOR * before[i];
 
-			if (old > 0) {
-				// All of them count the same until there are enough.
-				_usual[i] += std::fmax(1.f / static_cast<float>(old), 0.25f / (USUAL_TAU_S + 0.25f)) * (older[i] - _usual[i]);
+			if (old > 0) {  // all of them count the same until there are 20 s of them
+				_usual[i] += (older[i] - _usual[i]) / static_cast<float>(old < USUAL_SLOTS ? old : USUAL_SLOTS);
 				sum += (d[i] - USUAL * _usual[i]) * (d[i] - USUAL * _usual[i]);
 			}
 		}

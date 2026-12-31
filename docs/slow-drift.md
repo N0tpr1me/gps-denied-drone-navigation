@@ -17,10 +17,46 @@ backup hover may not brake on it and the drone coasts 20 to 60 m along the wall.
 
 ## The change
 
-`CleanInertial` (module header): from each quarter of a second on, only the gyro and the accelerometer run on, from the
-attitude EKF2 had then. EKF2 cannot move that afterwards. The camera is compared with it over 6 s, so a runaway
-of 0.2 m/s^2 shows as 1.2 m/s instead of 0.5. After an alarm the same integral, started from before the
-runaway, says how fast the drone really moves, and the hover can brake on it.
+`CleanInertial` (`sim2real/px4/structure_hold/CleanInertial.hpp`), beside the old check, which stays as it is at 0.8 m/s
+(Zain's decision of 2026-12-31).
+
+**The witness EKF2 cannot talk to.** The raw gyro and accelerometer run on in a frame of their own that nothing corrects.
+Every quarter of a second the module notes how that frame lay in EKF2's north, east and down (averaged over 8 s, because
+dust shakes EKF2's level). Seen from such a moment on, the change of speed is the sensors' alone.
+
+**The question it asks** (`SH_WD_SLOW_DV`, 0.8 m/s, 0 = off): how steadily has the camera's speed run off from that over the
+last 6 s? It is the slope of the difference, so that single noisy readings do little, given as m/s over the 6 s. A runaway
+of 0.2 m/s^2 is 1.2 m/s there, where the old check saw 0.5. Two things are taken off first, because an EKF2 that has its
+level or its gyro bias a little wrong also makes a slope, but not only now:
+
+- half of the same slope over the 6 s before, seen from the same level;
+- 0.7 of what the check read before in the same flight, on average (up to 6 s ago, over 20 s).
+
+Two readings in a row past the limit and it is an alarm: trip `estimate_runaway`, the camera out of EKF2, Structure Hover
+on the rangefinder, exactly as for the old check. It speaks only while one of the module's modes flies, and needs 19 s
+of camera and IMU first, counted again from a camera restart, an EKF2 heading reset, more than 2 s without the
+camera or a gap in the IMU.
+
+**A brake after the alarm.** From any runaway alarm on, from either check, the same frame is held to the level EKF2 had 8 s
+before. It then says how fast the drone really moves along the wall, and Structure Hover brakes on it: fully for 3 s, then
+fading (a third left after 8 s), because a gyro bias of 0.03 deg/s grows to 1 m/s of error in 20 s. It also puts right
+the lean PX4 flies: EKF2's level is 0.15 to 0.5 m/s^2 wrong after an alarm, and a brake or a wall hold flown in a wrong level pushes the
+wrong way. That lasts 30 s and is gone after 60.
+
+### What was tried on the way
+
+The check was shaped on 44 Gazebo flights with every camera check switched off (`off_*`: runaways of 0.15 to 0.4 m/s^2 from 25 s after the
+engage, dust, dust half as heavy again), and on the fast simulator. Readings without a runaway against the lowest peak of a runaway:
+
+| | Dust | Dust half as heavy again | An EKF2 that started badly | Fast simulator, healthy to heavy dust, highest | 0.2 m/s^2, lowest of 8 |
+| --- | --- | --- | --- | --- | --- |
+| The change over 6 s, from EKF2's level at one moment (averaged over 3 s) | 0.57 | **1.42** | 1.10 | not run to the end | 1.17 |
+| The slope over 6 s less half of the 6 s before | 0.34 | 0.53 | 1.02 | **1.04** | 1.08 |
+| As it is now | 0.30 | 0.52 | 0.16 | 0.50 | 1.05 |
+
+The first would have cried wolf in heavy dust. The second did so in the fast simulator, 0.2 to 0.8 times a flight hour at 0.9 m/s, on
+the few flights whose gyro is wrong by more than 0.15 deg/s all the time (the simulator gives each flight a gyro bias of 0.05 deg/s, one sigma, that
+EKF2 never finds). Both are why the check compares with its own past. The limit of 0.8 sits between 0.52 and 1.05.
 
 ## Pass marks, written before the first scored flight
 
