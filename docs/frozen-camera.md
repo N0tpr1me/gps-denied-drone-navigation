@@ -102,7 +102,7 @@ it started. It is a swing that ends, not a walk that goes on. A downward rangefi
 
 The landings meet marks 4 and 7. **The Position mode half of mark 4 is not met.** With the position out of EKF2, PX4
 calls it invalid 4.6 s after the switch and drops to Altitude mode, which does not hold a place, and in the script nobody
-is on the sticks. The drone starts 1 m from the wall with the wind behind it and drifts into it 8 to 11 s after the switch.
+is on the sticks. The drone starts 1 m from the wall with the wind behind it and drifts into it 8 to 10 s after the switch.
 It leans 13 to 36 deg, bounces off and stays in the air, where the released module drove itself into the wall and
 the ground at up to 16 m/s. A real drone may not survive the bounce. That is what Altitude mode does after any lost
 position, and nothing the module can fly once the pilot has taken the drone. So the safety manual says it plainly: stay
@@ -118,9 +118,9 @@ in Structure Hover until you are on the sticks, then back off at once.
 | Height moved, worst | 30.8 m up | 1.87 m down |
 | Touched the wall | 3 of 4 | 4 of 4 |
 
-**Mark 5 is half met**: nothing crashes to the ground, but the wind takes the drone into the wall about 10 s after the
+**Mark 5 is half met**: nothing crashes to the ground, but the wind takes the drone into the wall 6 to 11 s after the
 alarm (tilt 29 to 41 deg) and 3 of 4 lost more than 1 m of height in the bounce. The same Altitude mode with nobody on the
-sticks. A drone without a forward rangefinder has no backup hover, so there the pilot has those 10 s.
+sticks. A drone without a forward rangefinder has no backup hover, so there the pilot has those 6 s.
 
 ### When the picture comes back
 
@@ -145,7 +145,9 @@ The new module in its backup hover, about the same 38 s: none touched, all in th
 
 ### Builds
 
-@@BUILD@@
+The module builds on PX4 v1.16.2, v1.17.0 and v1.18.0 and passes the SIH acceptance flight on each (`docs/px4-versions.md`).
+The fmu-v6x build is at 99.66 % of flash, 472 bytes more than before, about 6.7 KB spare. Mark 9 is met. The flights above
+are all on v1.17.0.
 
 ## Limits
 
