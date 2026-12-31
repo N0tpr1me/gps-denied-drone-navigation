@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zlib
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from envs.estimate import EstimateCorruptionConfig
 from eval import vio_fit
 from eval.vio_render import degrade, euroc
 from eval.vio_render.camera import RigConfig, world_from_cam
+from eval.vio_render.hazards import Hazards
 from eval.vio_render.scene import build_scene
 from eval.vio_render.trajectory import Flight, FlightConfig, rot_from_quat, simulate
 from training.runlib import RunWriter, entry_args, load_yaml
@@ -68,6 +70,7 @@ class _Job:
         self.calib_err = euroc.CalibError.from_dict(params.get("calib_error", {}))
         self.renderer = None
         self.dust: list[degrade.DustCloud | None] = []
+        self.hazards: list[Hazards | None] = []
 
     def start(self) -> None:
         scene = build_scene(self.scene_cfg)
@@ -83,6 +86,10 @@ class _Job:
             raise ValueError(f"unknown renderer {self.renderer_name!r}; raster or isaac")
         self.dust = [degrade.DustCloud(c, self.fcfg.wind_mps, self.seed * 1000 + i)
                      if c.dust_per_m3 > 0 else None for i, c in enumerate(self.conds)]
+        # Seeded by the condition's name: the same whatever else is rendered beside it.
+        self.hazards = [Hazards(c, self.rig, scene.shade(scene.quads[0]),
+                                self.seed * 1000 + zlib.crc32(c.name.encode()) % 1000)
+                        if c.has_hazards else None for c in self.conds]
 
     def frame(self, k: int) -> list[tuple[float, float]]:
         """Render IMU sample ``k`` (a camera frame) under every condition; returns each
@@ -100,10 +107,14 @@ class _Job:
         exposures = []
         for i, cond in enumerate(self.conds):
             lens = [degrade.apply(cond, rad, rng, dust=self.dust[i], rig=self.rig,
-                                  rot_wc=rot_wc, centre=centre, t=float(fl.t[k]))
+                                  rot_wc=rot_wc, centre=centre, t=float(fl.t[k]),
+                                  hazards=self.hazards[i])
                     for rad, rng, rot_wc, centre in clean]
             # One exposure for both cameras (a synchronised stereo pair), set by the left.
-            exp_ms, gain = self.camera.exposure(float(lens[0].mean()))
+            mean = float(lens[0].mean())
+            if self.hazards[i] is not None:
+                mean *= self.hazards[i].metered(float(fl.t[k]), 1.0 / self.fcfg.cam_hz)
+            exp_ms, gain = self.camera.exposure(mean)
             root = self.out / cond.name / "mav0"
             for cam in (0, 1):
                 img = lens[cam]

@@ -1,0 +1,13 @@
+# As flow, but over water that runs at 0.3 m/s along the wall and a little toward it
+# (docs/flow-only.md): a flow sensor cannot tell a moving floor from a moving drone.
+# This copy is for the stock PX4 runner (keyed to the hover height); the _at_engage twin differs
+# only in its anchor.
+name: flow_water_at_hover
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null
+fault_anchor_s: 25.0
+bias_from_anchor: true
+flow:
+  lost_every_s: 20.0
+  floor_mps: [0.05, 0.3]

@@ -1,0 +1,19 @@
+# A water pipe (docs/route-places.md): 5.5 m across, 45 m level, then 35 m up at 45 degrees. Dark,
+# wet and the same all along: one rangefinder reading in four is lost to the spray and one in five
+# is short, and on the route_pipe profile the camera loses count of the metres in the level part.
+name: pipe_steep
+seed: 1
+kind: tunnel
+radius_m: 2.75
+waypoints:
+  - [0.0, 0.0, 2.75]
+  - [45.0, 0.0, 2.75]
+  - [69.75, 0.0, 27.5]
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+events:
+  - {kind: fog, at_s: 0.0, duration_s: 200.0, size: 0.25}
+disturbance:
+  gust_start: [32.0, 110.0]

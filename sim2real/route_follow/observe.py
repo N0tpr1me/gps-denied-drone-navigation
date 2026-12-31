@@ -21,7 +21,8 @@ from typing import Any
 import numpy as np
 
 from envs.frames import quat_to_matrix
-from sim2real.route_follow.walls import RouteWalls, left_of
+from sim2real.route_follow.scenes import Solids
+from sim2real.route_follow.walls import STEEP_DEG, RouteWalls, left_of
 
 NUM_OBS = 38
 NUM_PUSH = 2  # more, for a policy trained with cfg.push
@@ -29,6 +30,8 @@ NUM_RANGES = 5
 FOG_SHORT, FOG_SHORT_FRAC = 0.2, (0.1, 0.9)  # envs/route_follow/surprise.py
 # The beams, body FLU: forward, left, right, up, down (envs/route_follow/config.py RANGE_DIRS).
 RANGE_DIRS = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0], [0, 0, -1.0]])
+STEEP_RISE = math.sin(math.radians(STEEP_DEG))
+PLUMB_RISE, STEEP_COS = 0.95, 0.5  # envs/route_follow/centre.py
 ROUTE_FIELDS = ("waypoints", "tunnel", "half_width", "half_height", "radius", "speed", "accel",
                 "corner_speed", "arched", "seg_scale", "branch_start", "branch_dir", "branch_len",
                 "branch_scale", "wall_shift")
@@ -46,10 +49,12 @@ def route_frame(walls: RouteWalls, s: float, lookahead: float, k: int = 0, turne
                 ) -> np.ndarray:
     """(3, 3), columns x along the route, y left, z, for the target at ``s`` on segment ``k``
     with ``turned`` of the turn on the spot at its end done (``RouteGeometry.frame_at``)."""
-    lo, hi = walls.leg(k)
-    x = _route_x(walls, s, lookahead, lo, hi)
+    def along(j: int, at: float) -> np.ndarray:  # level on a steep segment (geometry.py _level)
+        return walls.seg_h[j] if walls.steep[j] else _route_x(walls, at, lookahead, *walls.leg(j))
+
+    x = along(k, s)
     if turned > 0:
-        x1 = _route_x(walls, hi, lookahead, *walls.leg(k + 1))
+        x1 = along(k + 1, walls.leg(k)[1])
         turn = (math.atan2(x1[1], x1[0]) - math.atan2(x[1], x[0])) % (2 * math.pi)
         turn -= 2 * math.pi if turn > math.pi + 1e-3 else 0.0
         h = math.atan2(x[1], x[0]) + turned * turn
@@ -135,10 +140,13 @@ class CentreFilter:
         ok = np.isfinite(r)
         straight = half > 0.5 * self.width
         lone = stale and moved <= 1e-6
+        rise, known = abs(float(frame[2, 0])), False
+        steep, plumb = rise > STEEP_RISE, rise > PLUMB_RISE
         for i, (plus, minus, ax) in enumerate(self.PAIRS):
             across = frame[:, 1 + i]
             cos = float(body[:, ax] @ across)
-            if not (ok[plus] and ok[minus] and abs(cos) > c.min_cos and straight[i]):
+            slant = STEEP_COS if steep and i else c.min_cos
+            if not (ok[plus] and ok[minus] and abs(cos) > slant and straight[i]):
                 self.rate = self.rate - forget(across)
                 continue
             lone = lone and i > 0
@@ -157,6 +165,7 @@ class CentreFilter:
             belief = min(max(belief, 0.0), c.wide_m)
             fits = abs(wall_a + wall_b) <= 2.0 * c.start_max_m
             near = abs(now - width) <= c.same_m
+            known = near if i == 0 else known
             if fits and again and abs(new - width) > c.same_m and belief >= (
                     c.narrow_m if new < width else c.wide_m):
                 width = new
@@ -168,12 +177,15 @@ class CentreFilter:
             self.rate = self.rate - (gains[i][1] * share * err * across if stale or near and i == 0
                                      else forget(across))
             self.width[i], self.new_width[i], self.new_for[i] = width, new, belief
+        if plumb and known and ok[0]:
+            self._shaft(gain, rate_gain * share, pos, line, frame, body, r)
         self.widest = max(self.widest, float(self.width[0]))
         solid = self._solid(moved, pos, body, r, ok)
         down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
                            solid)
-        self._marks(gain, rate_gain, pos, body, r, ok, (stale and down, lone, lone))
-        self.open_s = self.open_s + dt if ok[4] and not ok[3] else 0.0
+        self._marks(gain, rate_gain, pos, body, r, ok, (stale and (down or plumb), lone,
+                                                               lone))
+        self.open_s = self.open_s + dt if ok[4] and not ok[3] and not steep else 0.0
         if self.open_s > c.open_after_s:
             self.offset *= math.exp(-dt / c.open_tau_s)
             up, cos = frame[:, 2], float(body[:, 2] @ frame[:, 2])
@@ -181,6 +193,17 @@ class CentreFilter:
                 ground = float((pos + self.offset - line) @ up) - r[4] * cos
                 low = ground + 0.5 * self.width[1] - c.ahead_slack_m
                 self.offset -= gain * min(max(low, 0.0), c.max_step_m) * up
+
+    def _shaft(self, gain: float, rate_gain: float, pos: np.ndarray, line: np.ndarray,
+               frame: np.ndarray, body: np.ndarray, r: np.ndarray) -> None:
+        c = self.cfg
+        level = -math.copysign(1.0, frame[2, 0]) * frame[:, 2]
+        cos = float(body[:, 0] @ level)
+        err = float((pos + self.offset - line) @ level) + r[0] * cos - 0.5 * self.width[0]
+        if cos > c.ahead_cos and abs(err) <= c.start_max_m:
+            err = min(max(err, -c.max_step_m), c.max_step_m)
+            self.offset -= gain * err * level
+            self.rate = self.rate - rate_gain * err * level
 
     def _solid(self, moved: float, pos: np.ndarray, body: np.ndarray, r: np.ndarray,
                ok: np.ndarray) -> bool:
@@ -277,7 +300,8 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
     ``vel`` are the estimate, ``quat`` and ``ang_vel`` (body rates) PX4's attitude and gyro;
     ``push`` (world, ``PushFilter``) adds the two of a policy trained with it. With the centre
     filter on, ``pos`` is the estimate plus its ``offset`` and ``vel`` plus its ``rate``;
-    while the target waits (``Clock``) its speed is ``pace`` times the plan's."""
+    while the target waits (``Clock``) its speed is ``pace`` times the plan's. On a steep segment
+    it is a hover's, seen from a frame that climbs with the target."""
     s, speed, k, turned = (float(v) for v in walls.target_at(t))
     target = walls.point_at(s)
     frame = route_frame(walls, s, env["heading_lookahead_m"], int(k), turned)
@@ -285,6 +309,9 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
     rot = quat_to_matrix(quat)
     clip = env["obs_pos_clip_m"]
     ahead = walls.point_at(np.minimum(s + np.asarray(env["preview_m"]), stop)) - target
+    if walls.steep[int(k)]:
+        vel = np.asarray(vel) - speed * pace * walls.segment_x_at(s)
+        ahead, speed, stop = np.zeros_like(ahead), 0.0, s
     val = np.where(range_ok, np.minimum(ranges, env["ranges"]["obs_max_m"]), 0.0)
     return np.nan_to_num(np.concatenate([
         np.clip((np.asarray(pos) - target) @ frame, -clip, clip),
@@ -394,14 +421,17 @@ class Policy:
 
 
 def pack(path: Path, routes: Any, net: dict[str, Any], meta: dict[str, Any],
-         open_from: int | None = None) -> None:
-    """One route (``open_from``: the waypoint where its tunnel ends), the network
+         open_from: int | None = None, solids: Solids | None = None) -> None:
+    """One route (``open_from``: the waypoint where its tunnel ends, ``solids``: what stands
+    there in place of one), the network
     (``export_policy_header.parse_mlp``) and the settings, in one ``.npz`` the flight script
     reads without torch or ONNX."""
     arrays = {f"route_{k}": np.asarray(getattr(routes, k))[:1] for k in ROUTE_FIELDS}
     arrays |= {"mean": net["mean"], "std": net["std"]}
     for i, (w, b, _) in enumerate(net["layers"]):
         arrays |= {f"w{i}": w, f"b{i}": b}
+    if solids is not None:
+        arrays |= {f"solids_{k}": getattr(solids, k) for k in ("center", "half", "rot")}
     meta = {**meta, "open_from": open_from, "activations": [a for _, _, a in net["layers"]]}
     np.savez(path, meta=np.array(json.dumps(meta)), **arrays)
 
@@ -410,8 +440,10 @@ def unpack(path: Path) -> tuple[RouteWalls, dict[str, Any], dict[str, Any]]:
     """(walls, net, meta) from :func:`pack`'s file."""
     with np.load(path) as f:
         meta = json.loads(str(f["meta"]))
+        solids = (Solids(*(f[f"solids_{k}"] for k in ("center", "half", "rot")))
+                  if "solids_center" in f else None)
         walls = RouteWalls(SimpleNamespace(**{k: f[f"route_{k}"] for k in ROUTE_FIELDS}),
-                           open_from=meta["open_from"])
+                           open_from=meta["open_from"], solids=solids)
         net = {"mean": f["mean"], "std": f["std"],
                "layers": [(f[f"w{i}"], f[f"b{i}"], a)
                           for i, a in enumerate(meta["activations"])]}

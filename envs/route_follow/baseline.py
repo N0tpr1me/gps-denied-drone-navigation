@@ -50,13 +50,15 @@ class RoutePd:
             # Where the drone sits off the centreline by the walls: left positive, up positive.
             pairs = ((1, 1, 2), (2, 3, 4))  # (error axis, plus-side beam, minus-side beam)
             for axis, plus, minus in pairs:
+                # (up and down a steep segment those two beams look along it)
                 both = ok[:, plus] & ok[:, minus] & (r[:, plus] < env.cfg.ranges.obs_max_m) & (
-                    r[:, minus] < env.cfg.ranges.obs_max_m)
+                    r[:, minus] < env.cfg.ranges.obs_max_m) & ~((axis == 2) & env.steep)
                 walls = 0.5 * (r[:, minus] - r[:, plus])
                 err[:, axis] = torch.where(both, (1 - g.centering) * err[:, axis]
                                            + g.centering * walls, err[:, axis])
         vel = obs[:, OBS["vel"]]
-        target_vel = env.to_route(env.target_vel)
+        # On a steep segment the velocity seen is the one relative to the target already.
+        target_vel = env.to_route(torch.where(env.steep[:, None], 0.0, env.target_vel))
         self.err_integral[env.episode_step == 0] = 0.0
         near = err.norm(dim=-1, keepdim=True) < 1.0
         self.err_integral += torch.where(near, err, torch.zeros_like(err)) * env.dt

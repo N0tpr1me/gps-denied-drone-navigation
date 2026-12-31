@@ -1,0 +1,12 @@
+# As autotune_open_calm, flown by a 300 g drone (Starling 2 class) in place of the x500
+# (sim2real/gazebo/airframe.py, docs/sizes-gazebo.md).
+name: autotune_open_calm_small_300g
+seed: 1
+spawn: {x: -4.0, y: 0.0, z: 0.0, yaw_deg: 0.0}
+wall: {point: [0.0, 0.0, 0.0], normal_toward: [1.0, 0.0, 0.0]}
+disturbance:
+  mean_speed: 0.0
+  num_gusts: 0
+  turb_sigma: 0.0
+hover: {altitude: 2.5, hover_s: 30.0}
+airframe: small_300g

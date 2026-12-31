@@ -1,0 +1,7 @@
+# A live camera tracker in the loop (docs/camera-live.md): water running down the wall.
+# Both controllers fly this file. Nothing is made up: the estimate is Basalt's own.
+name: camera_wet
+seed: 1
+estimate: clean
+camera:
+  condition: {name: wet, wet: 1.0}

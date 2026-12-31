@@ -1,0 +1,32 @@
+# The five places of docs/route-places.md in the mock (eval/route_places.py): each route file as
+# Gazebo flies it, 64 drones, on Gazebo's estimate settings. v3 as it flies (centre filter, guard,
+# waiting target) and the PD yardstick on the same corrected estimate.
+name: route_places
+entrypoint: eval.route_follow
+seed: 7900
+expected_hours: 0.5
+gpus: 1
+params:
+  num_envs: 64
+  episodes: 1
+  first_only: true
+  yardsticks: [pd]
+  policies:
+    v3: training/policies/route_follow_v3.onnx
+  env:
+    airframe: gz_x500_sitl
+    contact_radius_m: 0.40
+    push: {enabled: true}
+    ranges: {present_prob: 1.0, outlier_prob: 0.01, hung_s: 0.3}
+    centre: {enabled: true}
+    guard: {enabled: true}
+    wait: {enabled: true}
+  sets:
+    - {name: warehouse_aisles, route_file: warehouse_aisles}
+    - {name: under_bridge, route_file: under_bridge}
+    - {name: pipe_steep, route_file: pipe_steep}
+    - {name: shaft, route_file: shaft}
+    - {name: stairwell, route_file: stairwell}
+smoke:
+  num_envs: 4
+  only: [shaft]

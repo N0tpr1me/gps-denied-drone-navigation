@@ -88,6 +88,12 @@ class RouteGen:
     sharp_turn_prob: float = 0.0
     half_turn_frac: float = 0.5
     sharp_turn_deg: tuple[float, float] = (90.0, 150.0)
+    # With steep_prob one segment is a shaft, straight up or down (plumb_frac of them), or a pipe
+    # at steep_deg: past routes.py's STEEP_DEG it is flown as a hover that climbs or sinks
+    # (docs/route-places.md).
+    steep_prob: float = 0.0
+    plumb_frac: float = 0.5
+    steep_deg: tuple[float, float] = (35.0, 80.0)
     # With open_prob the route leaves the rock at one of its joints and goes on in the open,
     # in the wind of RouteFollowConfig.open_air; wind_inside of that wind gets into the tunnel
     # and the rest arrives over about a metre at the exit (docs/wind-by-place.md).
@@ -111,11 +117,14 @@ class RouteGen:
         if self.segment_weight[0] <= 0:
             raise ValueError("segment_weight must be positive")
         for name in ("tunnel_prob", "arch_prob", "pinch_prob", "branch_prob",
-                     "sharp_turn_prob", "half_turn_frac", "open_prob", "wind_inside"):
+                     "sharp_turn_prob", "half_turn_frac", "steep_prob", "plumb_frac",
+                     "open_prob", "wind_inside"):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1]")
         if not (0.0 <= self.sharp_turn_deg[0] and self.sharp_turn_deg[1] <= 180.0):
             raise ValueError("sharp_turn_deg must lie in [0, 180]")
+        if not (0.0 < self.steep_deg[0] and self.steep_deg[1] <= 90.0):
+            raise ValueError("steep_deg must lie in (0, 90]")
         if self.branches < 0 or self.branch_len_m[0] <= 0:
             raise ValueError("branches must be >= 0 and branch_len_m positive")
         if not (0.0 < self.pinch_frac[0] and self.pinch_frac[1] <= 1.0):
@@ -125,8 +134,7 @@ class RouteGen:
         if not 0.0 <= self.corner_speed_min_frac <= 1.0:
             raise ValueError("corner_speed_min_frac must be in [0, 1]")
         if abs(self.climb_deg[0]) >= 60 or abs(self.climb_deg[1]) >= 60:
-            raise ValueError("climb_deg must stay within +-60 deg (the route frame needs a "
-                             "horizontal left axis)")
+            raise ValueError("climb_deg must stay within +-60 deg: steep_prob draws shafts")
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> RouteGen:

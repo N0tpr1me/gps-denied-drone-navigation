@@ -9,6 +9,7 @@ from sim2real.estimate_bridge.run_estimate import second_surface
 from sim2real.gazebo.scenario import (
     SCENARIO_DIR,
     Scenario,
+    check_drone,
     load_scenario,
     model_environment,
     sample_scenario,
@@ -245,3 +246,13 @@ def test_draught_scenarios_are_the_4ms_hold_with_a_vertical_wind(name, up):
             np.testing.assert_array_equal(np.asarray(getattr(p, f)), np.asarray(getattr(q, f)))
     f_up = disturbance_force(p, 0.0, np.array([[sc.spawn.x, 0.0, 2.5]]), np.zeros((1, 3)))
     assert np.sign(f_up[0, 2]) == np.sign(up)
+
+
+def test_a_flight_by_the_wrong_drone_is_refused(tmp_path):
+    base = load_scenario("wall1m_wind_8ms")
+    check_drone(base, tmp_path)  # the stock x500 needs no proof
+    small = load_scenario("wall1m_wind_8ms_small_300g")
+    with pytest.raises(RuntimeError, match="stock x500"):
+        check_drone(small, tmp_path)
+    (tmp_path / "model.txt").write_text("airframe: small_300g, 0.27 kg without rotors\n")
+    check_drone(small, tmp_path)

@@ -23,23 +23,54 @@ import numpy as np
 
 if TYPE_CHECKING:
     from envs.route_follow.routes import Routes
+    from sim2real.route_follow.scenes import Solids
 
 
 STOP_TURN_DEG = 100.0  # routes.py; tests/test_walls.py holds the two together
+SHORT_LEG_M, SHORT_TURN_DEG = 2.0, 45.0
 TURN_RATE_DPS = 45.0
+RETRACE_COS = -0.95
+STRAIGHT_TAN = 1e-3  # as in RouteGeometry
+STEEP_DEG, STEEP_REST_S, PLUMB_COS = 30.0, 1.0, 0.02
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
+def headings(waypoints: np.ndarray) -> np.ndarray:
+    """The level direction each segment heads in, (S, 3) (``routes.py`` ``headings``)."""
+    d = np.diff(waypoints, axis=0)
+    level = d * np.array([1.0, 1.0, 0.0])
+    ways = [None if np.linalg.norm(a) <= PLUMB_COS * max(np.linalg.norm(b), 1e-9)
+            else a / np.linalg.norm(a) for a, b in zip(level, d, strict=True)]
+    now = next((h for h in ways if h is not None), np.array([1.0, 0.0, 0.0]))
+    out = []
+    for h in ways:
+        now = now if h is None else h
+        out.append(now)
+    return np.array(out)
+
+
+def steep(waypoints: np.ndarray) -> np.ndarray:
+    """(S,) bool: the segments flown as a climbing or sinking hover (``routes.py``)."""
+    return np.abs(_unit(np.diff(waypoints, axis=0))[:, 2]) > math.sin(math.radians(STEEP_DEG))
+
+
 def turn_dwell(waypoints: np.ndarray) -> np.ndarray:
-    """One route's rest at each waypoint for a turn on the spot, (S + 1,) s
+    """One route's rest at each waypoint, (S + 1,) s
     (``envs/route_follow/routes.py`` ``turn_dwell``, which the SITL image cannot import)."""
-    d = _unit(np.diff(waypoints, axis=0))
-    turn = np.degrees(np.arccos(np.clip((d[1:] * d[:-1]).sum(-1), -1.0, 1.0)))
-    return np.concatenate([[0.0], np.where(turn > STOP_TURN_DEG, turn / TURN_RATE_DPS, 0.0),
-                           [0.0]])
+    def between(a: np.ndarray) -> np.ndarray:
+        return np.degrees(np.arccos(np.clip((a[1:] * a[:-1]).sum(-1), -1.0, 1.0)))
+
+    d = np.diff(waypoints, axis=0)
+    turn, length = between(_unit(d)), np.linalg.norm(d, axis=-1)
+    tight = np.minimum(length[1:], length[:-1]) < SHORT_LEG_M
+    sharp = turn > np.where(tight, SHORT_TURN_DEG, STOP_TURN_DEG)
+    up, swing = steep(waypoints), between(headings(waypoints))
+    inner = np.where(up[1:] | up[:-1], np.maximum(swing / TURN_RATE_DPS, STEEP_REST_S),
+                     np.where(sharp, turn / TURN_RATE_DPS, 0.0))
+    return np.concatenate([[0.0], inner, [0.0]])
 
 
 def left_of(x: np.ndarray) -> np.ndarray:
@@ -53,16 +84,22 @@ class RouteWalls:
     ``open_from``: the route leaves the tunnel at that waypoint (default: the route's own, as
     the mock draws it). The tunnel ends there in a flat rock face, and past the face is open air
     over the ground: z = 0 in Gazebo, where a route file names the waypoint, and the tunnel's
-    floor carried on in the mock."""
+    floor carried on in the mock.
 
-    def __init__(self, routes: Routes, index: int = 0, open_from: int | None = None):
+    ``solids`` (``scenes.py``): no tunnel at all, but boxes that stand in the open air over the
+    ground; ``open_from`` is then only where the wind outside begins."""
+
+    def __init__(self, routes: Routes, index: int = 0, open_from: int | None = None,
+                 solids: Solids | None = None):
         i = int(index)
+        self.solids = solids
         wp = np.asarray(routes.waypoints[i], dtype=float)
         d = np.diff(wp, axis=0)
         self.waypoints = wp
         self.seg_len = np.linalg.norm(d, axis=-1)
         self.seg_x = _unit(d)
-        self.seg_y = left_of(self.seg_x)
+        self.seg_h, self.steep = headings(wp), steep(wp)
+        self.seg_y = left_of(self.seg_h)
         self.cum = np.concatenate([[0.0], np.cumsum(self.seg_len)])
         self.tunnel = bool(routes.tunnel[i])
         self.arched = bool(routes.arched[i])
@@ -122,8 +159,11 @@ class RouteWalls:
 
     def clearance(self, pos: np.ndarray) -> np.ndarray:
         """Distance to the nearest wall, floor or ceiling for ``pos`` (..., 3), positive in
-        free air; a lower bound on the true distance, as ``RouteGeometry.clearance``."""
+        free air; a lower bound on the true distance, as ``RouteGeometry.clearance``. Among
+        ``solids`` it is the true distance."""
         p = np.asarray(pos, dtype=float)
+        if self.solids is not None:
+            return np.minimum(self.solids.distance(p), p[..., 2])
         rel = p[..., None, :] - self.piece_start  # (..., P, 3)
         a = (rel * self.piece_x).sum(-1)
         b = (rel * self.piece_y).sum(-1)
@@ -204,20 +244,21 @@ class RouteWalls:
         def tan_half(j: int) -> np.ndarray:  # of the heading's change at a joint, the climb's
             if not 0 <= j < len(length) - 1:
                 return np.zeros(2)
-            (h0, c0), (h1, c1) = ((math.atan2(u[1], u[0]), math.atan2(u[2], math.hypot(*u[:2])))
-                                  for u in (self.seg_x[j], self.seg_x[j + 1]))
-            cos = math.cos(h1 - h0)
+            x0, x1 = self.seg_x[j], self.seg_x[j + 1]
+            c0, c1 = (math.atan2(u[2], math.hypot(*u[:2])) for u in (x0, x1))
+            cos = min(float(self.seg_h[j] @ self.seg_h[j + 1]), 1.0)
             return np.array([0.0 if cos < -0.98 else math.sqrt((1.0 - cos) / (1.0 + cos)),
-                             math.tan(0.5 * abs(c1 - c0))])
+                             0.0 if x0 @ x1 < RETRACE_COS else math.tan(0.5 * abs(c1 - c0))])
 
         before, after = tan_half(k - 1), tan_half(k)
-        room = np.stack([a / np.maximum(before, 1e-6), (n - a) / np.maximum(after, 1e-6)])
-        half = np.where(np.stack([before, after]) > 1e-6, room, math.inf).min(0)
+        room = np.stack([a / np.maximum(before, STRAIGHT_TAN),
+                         (n - a) / np.maximum(after, STRAIGHT_TAN)])
+        half = np.where(np.stack([before, after]) > STRAIGHT_TAN, room, math.inf).min(0)
         turn = math.pi
-        if k < len(length) - 1:
-            x1 = self.seg_x[k + 1]
-            turn = math.atan2(x[0] * x1[1] - x[1] * x1[0], x[0] * x1[0] + x[1] * x1[1])
-        y = left_of(x)
+        if k < len(length) - 1 and not (self.steep[k] or self.steep[k + 1]):
+            h, h1 = self.seg_h[k], self.seg_h[k + 1]
+            turn = math.atan2(h[0] * h1[1] - h[1] * h1[0], h[0] * h1[0] + h[1] * h1[1])
+        y = self.seg_y[k]
         return (self.waypoints[k] + a * x, np.stack([x, y, np.cross(x, y)], -1), half, n - a,
                 turn)
 

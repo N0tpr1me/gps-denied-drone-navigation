@@ -51,10 +51,12 @@ from eval.pass_score import moving_trace, pass_numbers
 from eval.ulog import SETPOINT, gazebo_reference, reference_numbers, trace_from_topics
 from eval.ulog import load_topics as load_trace_topics
 from eval.ulog import ned_to_enu as ulog_ned_to_enu
+from eval.vio_live.server import camera_server
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import read_params, to_environment
 from sim2real.estimate_bridge.ulog_checks import STATUS, analyse, hover_window, load_topics
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
+from sim2real.gazebo.faces import FACES
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import (
     DEFAULT_IMAGE,
@@ -67,7 +69,13 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
+from sim2real.gazebo.scenario import (
+    check_drone,
+    load_scenario,
+    model_environment,
+    sample_scenario,
+    vehicle_params,
+)
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -76,6 +84,7 @@ DEFAULT_PARAMS = HERE / "ekf2_ev.params"
 GPS_ON_PARAMS = HERE / "gps_on.params"
 GPS_LOGGED_PARAMS = HERE / "gps_logged.params"
 VISION_YAW_PARAMS = HERE / "vision_yaw.params"
+FLOW_PARAMS = HERE / "flow.params"
 NAV_OFFBOARD = 14  # vehicle_status.nav_state (ulog_checks.NAV_STATE)
 PASS_SETTLE_S = 2.0  # the switch transient left out of the scored pass, as the hold runner's
 PASS_DRIFT_TOL_M = 1.0  # run_gazebo's --drift-tol, on truth
@@ -86,12 +95,14 @@ def px4_params_for(profile, params_path: Path) -> dict[str, int | float]:
     profile carries the scripted GPS (the bridge is then the receiver EKF2 fuses), or
     ``gps_logged.params`` when that receiver is only logged (``gps.fused`` false), and
     ``vision_yaw.params`` when it carries a scripted heading error (EKF2 takes its heading
-    from the vision stream's attitude)."""
+    from the vision stream's attitude), or ``flow.params`` when it flies on a flow sensor."""
     params = read_params(params_path)
     if profile.gps is not None:
         params.update(read_params(GPS_ON_PARAMS if profile.gps.fused else GPS_LOGGED_PARAMS))
     if getattr(profile, "vision_yaw", None) is not None:
         params.update(read_params(VISION_YAW_PARAMS))
+    if getattr(profile, "flow", None) is not None:
+        params.update(read_params(FLOW_PARAMS))
     return params
 
 
@@ -102,12 +113,21 @@ def gps_as_expected(profile, ekf: dict[str, Any]) -> bool:
     return used if profile.gps is not None and profile.gps.fused else not used
 
 
+def source_fused(profile, ekf: dict[str, Any]) -> bool:
+    """Whether EKF2 flew on the position source the profile says: the vision stream, or the
+    flow sensor and no vision."""
+    if getattr(profile, "flow", None) is None:
+        return bool(ekf["vision_fused"])
+    return bool(ekf["flow_fused"] and not ekf["vision_fused"])
+
+
 def docker_command(image: str, out: Path, pose: str, altitude: float, hover_s: float,
                    name: str, env: dict[str, str], watch: bool = False,
                    cpuset: str | None = None, world: str = WORLD,
-                   pass_args: list[str] | None = None) -> list[str]:
+                   pass_args: list[str] | None = None, sim_speed: float = 1.0) -> list[str]:
     """``pass_args``: the scenario's surface pass as pass_flight.py options; the flight is
-    then that script (Offboard for ``hover_s``) instead of the hover test."""
+    then that script (Offboard for ``hover_s``) instead of the hover test. ``sim_speed`` below 1:
+    the simulation is slowed for a live camera, and the hover test's clock with it."""
     cmd = ["docker", "run", "--rm", "--name", name, *isolation_options(name, cpuset),
            "-v", f"{out}:/out", "-v", f"{REPO_ROOT}:/repo:ro",
            "-e", f"PX4_GZ_WORLD={world}", "-e", f"PX4_GZ_MODEL_POSE={pose}",
@@ -122,7 +142,12 @@ def docker_command(image: str, out: Path, pose: str, altitude: float, hover_s: f
         return cmd + [image, "with-sitl", "python3", "/repo/sim2real/px4/pass_flight.py",
                       "--out", "/out/summary.json", "--altitude", str(altitude),
                       "--hold-s", str(hover_s), *pass_args]
-    cmd += [image, "hover-test", "--altitude", str(altitude), "--hover-s", str(hover_s),
+    script = ["hover-test"]
+    if sim_speed != 1.0:
+        script = ["with-sitl", "python3", "/repo/sim2real/docker/slow_clock.py", str(sim_speed),
+                  "/repo/sim2real/docker/hover_test.py", "--out", "/out/summary.json",
+                  "--ready-timeout-s", "300"]
+    cmd += [image, *script, "--altitude", str(altitude), "--hover-s", str(hover_s),
             "--local-position-only"]
     return cmd
 
@@ -143,6 +168,11 @@ def offboard_window(topics, start_us: int, settle_s: float = PASS_SETTLE_S
     a, b = int(edges[0]), int(edges[1])
     t0, t1 = float(t[a]) + settle_s, float(t[min(b, t.size - 1)])
     return (t0, t1) if t1 > t0 else None
+
+
+def first_surface(sc) -> Surface:
+    """The scenario's wall to score against: the plane, or its face where it is not flat."""
+    return Surface(sc.wall_point, sc.wall_normal_toward, FACES.get(sc.world))
 
 
 def second_surface(sc) -> Surface | None:
@@ -174,7 +204,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
                           sp_t[flown], sp_pos[flown])
     # The reference moves because the pass tells it to; only the ground offset comes out.
     trace = gazebo_reference(logged, trace_topics, start_us2, window, fixed=False)
-    surface = Surface(sc.wall_point, sc.wall_normal_toward)
+    surface = first_surface(sc)
     surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
@@ -182,7 +212,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
     metrics.update(reference_numbers(trace, logged, window))
     metrics["window_s"] = list(window)
     metrics["gusts_s"] = gusts
-    metrics["pass"] = pass_numbers(trace, window, sc.wall_normal_toward)
+    metrics["pass"] = pass_numbers(trace, window, sc.wall_normal_toward, surface)
     return ekf, metrics
 
 
@@ -215,7 +245,7 @@ def score_ulog(ulog: Path, sc, params, altitude: float) -> tuple[dict[str, Any],
     logged = trace_from_topics(trace_topics, start_us2)
     logged.meta["ulog"] = str(ulog)
     trace = gazebo_reference(logged, trace_topics, start_us2, window)
-    surface = Surface(sc.wall_point, sc.wall_normal_toward)
+    surface = first_surface(sc)
     surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
@@ -273,7 +303,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.seed is not None:
         prof = prof.with_seed(args.seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # "altitude" anchor: the hover window
-    px4_params = px4_params_for(prof, args.params)
+    prof = prof.with_wall(sc)
+    px4_params = {**px4_params_for(prof, args.params), **vehicle_params(sc)}
     hover_s = args.hover_s if args.hover_s is not None else sc.hover.hover_s
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -303,12 +334,14 @@ def main(argv: list[str] | None = None) -> int:
                          args.container_name,
                          {**to_environment(px4_params), **model_environment(sc)},
                          watch=args.watch, cpuset=args.cpuset, world=sc.world,
-                         pass_args=pass_args)
+                         pass_args=pass_args, sim_speed=prof.sim_speed)
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     if args.watch:
         print("watch live:", watch_url(), "(the view appears once Gazebo is up)", flush=True)
-    hover_status = subprocess.run(cmd).returncode
+    with camera_server(prof, out):
+        hover_status = subprocess.run(cmd).returncode
+    check_drone(sc, out)
 
     report: dict[str, Any] = {
         "scenario": sc.name, "profile": prof.name, "seed": prof.seed, "commit": commit,
@@ -354,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
             report["metrics"] = metrics
             report["gps_free"] = ekf["gps_free"]
             report["gps_ok"] = gps_as_expected(prof, ekf)
-            report["vision_fused"] = ekf["vision_fused"]
+            report["vision_fused"] = source_fused(prof, ekf)
         except Exception as exc:  # the flight already happened; record why scoring failed
             report["ulog_error"] = f"{type(exc).__name__}: {exc}"
             report["gps_free"] = report["gps_ok"] = report["vision_fused"] = False

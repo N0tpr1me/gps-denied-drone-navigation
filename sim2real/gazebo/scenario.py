@@ -21,6 +21,7 @@ degrees; ``wind_heading_deg`` is the direction the mean wind blows toward, 0 = +
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,6 +35,14 @@ from envs.disturbance import DisturbanceConfig, DisturbanceParams, sample_params
 SCENARIO_DIR = Path(__file__).resolve().parent / "scenarios"
 WORLD_DIR = Path(__file__).resolve().parent / "worlds"
 DEFAULT_WORLD = "wall_slab"
+
+
+def _airframe():
+    """Imported only for a scenario that names a drone: the presets need PyTorch, which the
+    other scenarios and the machines that fly them do not."""
+    from sim2real.gazebo import airframe
+
+    return airframe
 
 
 @dataclass(frozen=True)
@@ -215,6 +224,11 @@ class Scenario:
     job: Job | None = None  # a whole inspection job flown instead (sim2real/px4/run_job.py)
     payload: Payload = field(default_factory=Payload)
     prop: Prop | None = None
+    airframe: str | None = None  # another drone than the x500 (airframe.py), None: the x500
+
+    def __post_init__(self) -> None:
+        if self.airframe is not None and self.airframe not in _airframe().SIZES:
+            raise ValueError(f"airframe must be one of {sorted(_airframe().SIZES)}")
 
     @property
     def wall_clearance(self) -> float:
@@ -228,7 +242,7 @@ class Scenario:
         known = {
             "name", "seed", "spawn", "wall", "disturbance", "wind_heading_deg", "hover",
             "world", "surface2", "pass", "job", "payload",
-            "prop",
+            "prop", "airframe",
         }
         unknown = set(d) - known
         if unknown:
@@ -276,6 +290,7 @@ class Scenario:
             job=Job.from_dict(d["job"]) if d.get("job") else None,
             payload=Payload(**(d.get("payload") or {})),
             prop=Prop(**d["prop"]) if d.get("prop") else None,
+            airframe=d.get("airframe"),
         )
 
 
@@ -308,6 +323,10 @@ def sample_scenario(sc: Scenario) -> DisturbanceParams:
         # which side of the wall the wind blows from, sees the scenario's heading.
         h = float(sc.wind_heading_deg)
         cfg = replace(cfg, mean_heading_deg=(h, h))
+    if sc.airframe is not None:
+        grip = _airframe().drag_scale(sc.airframe)
+        cfg = replace(cfg, k_lin=tuple(grip * k for k in cfg.k_lin),
+                      k_quad=tuple(grip * k for k in cfg.k_quad))
     second = {}
     if sc.surface2_normal_toward is not None:
         second = dict(surface2_point=sc.surface2_point,
@@ -317,11 +336,20 @@ def sample_scenario(sc: Scenario) -> DisturbanceParams:
                          **second)
 
 
+def vehicle_params(sc: Scenario) -> dict[str, int | float]:
+    """What PX4 is told about the scenario's drone, over any parameter file; empty for the
+    x500, whose own airframe file says it."""
+    return {} if sc.airframe is None else _airframe().px4_vehicle(sc.airframe)
+
+
 def model_environment(sc: Scenario) -> dict[str, str]:
-    """The SITL image's environment for the scenario's payload and damaged propeller
-    (``sim2real/docker/entrypoint.sh`` hands it to ``add_payload.py`` and ``damage_prop.py``);
+    """The SITL image's environment for the scenario's drone, payload and damaged propeller
+    (``sim2real/docker/entrypoint.sh`` hands it to ``resize_model.py``, ``add_payload.py`` and
+    ``damage_prop.py``);
     empty for the stock x500."""
     env = {}
+    if sc.airframe is not None:
+        env["STRUCTURE_HOLD_AIRFRAME"] = json.dumps(_airframe().model_spec(sc.airframe))
     if sc.payload.mass_kg > 0:
         env |= {"STRUCTURE_HOLD_PAYLOAD_KG": repr(float(sc.payload.mass_kg)),
                 "STRUCTURE_HOLD_PAYLOAD_OFFSET_M": repr(float(sc.payload.offset_down_m)),
@@ -331,3 +359,14 @@ def model_environment(sc: Scenario) -> dict[str, str]:
                 "STRUCTURE_HOLD_PROP_THRUST_LOSS": repr(float(sc.prop.thrust_loss)),
                 "STRUCTURE_HOLD_PROP_IMBALANCE_GCM": repr(float(sc.prop.imbalance_gcm))}
     return env
+
+
+def check_drone(sc: Scenario, out: Path) -> None:
+    """Stop when the flight in ``out`` was not flown by the scenario's drone: an image from before
+    ``resize_model.py`` ignores the request and flies the stock x500 without a word."""
+    if sc.airframe is None:
+        return
+    said = out / "model.txt"
+    if not said.exists() or f"airframe: {sc.airframe}," not in said.read_text():
+        raise RuntimeError(f"{out.name}: the image flew the stock x500, not {sc.airframe}; "
+                           "rebuild it (sim2real/docker/run.sh build)")

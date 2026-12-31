@@ -55,6 +55,19 @@ def test_hover_window_is_the_time_at_altitude_minus_settling():
     assert 6.0 <= t0 <= 6.6 and abs(t1 - 11.98) < 0.03
 
 
+def test_hover_window_does_not_come_back_after_the_landing_began():
+    # Stock PX4 told to land at 8 s goes down, bounces through the hover height at 10 s and
+    # falls: that is a landing gone wrong, not a hold.
+    topics = synthetic_topics()
+    t = (topics[TRUTH]["timestamp"] - START) / 1e6
+    topics[STATUS]["nav_state"] = np.where(t < 5, 17, np.where(t < 8, 4, 18))
+    z = -topics[TRUTH]["z"]
+    z = np.where(t > 8, np.clip(2.5 - (t - 8.0), 0.0, 2.5), z)
+    topics[TRUTH]["z"] = -np.where((t > 10) & (t < 10.2), 2.5, z)
+    t0, t1 = hover_window(topics, START, altitude=2.5)
+    assert 6.0 <= t0 <= 6.6 and abs(t1 - 8.3) < 0.05
+
+
 def test_estimate_error_is_the_bias_in_enu():
     topics = synthetic_topics(bias=(0.1, 0.0, 0.0))
     e = estimate_error(topics, START, (7.0, 11.0))

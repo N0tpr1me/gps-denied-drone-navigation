@@ -1,0 +1,7 @@
+# A live camera tracker in the loop (docs/camera-live.md): a dust cloud about 20 s into the hold.
+# Both controllers fly this file. Nothing is made up: the estimate is Basalt's own.
+name: camera_dust_cloud
+seed: 1
+estimate: clean
+camera:
+  condition: {name: dust_cloud, dust_per_m3: 2000.0, haze_visibility_m: 8.0, dust_start_s: 20.0, dust_ramp_s: 5.0}

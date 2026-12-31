@@ -1,0 +1,26 @@
+# Under a bridge (docs/route-places.md): 12 m between two girders 2.8 m apart, 0.9 m under the deck,
+# down and round a pier 2 m away, then out from under the deck's edge into 8 m/s from the side. 0.35
+# of that wind blows under the deck.
+name: under_bridge
+seed: 1
+kind: open
+scene: bridge
+waypoints:
+  - [0.0, 0.0, 6.1]
+  - [12.0, 0.0, 6.1]
+  - [18.0, 0.0, 3.5]
+  - [18.0, -3.5, 3.5]
+  - [26.0, -3.5, 3.5]
+  - [26.0, -6.0, 3.5]
+  - [26.0, -16.0, 3.5]
+open_from: 5
+wind_inside: 0.35
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+disturbance:
+  mean_speed: 8.0
+  gust_speed: [2.0, 4.0]
+  gust_start: [35.0, 90.0]
+  turb_sigma: 1.0

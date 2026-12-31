@@ -88,6 +88,7 @@ from envs.disturbance import torch_adapter as wind
 from envs.estimate.ekf import TorchFusion
 from envs.estimate.floor import TorchFloor
 from envs.estimate.torch_adapter import TorchEstimateCorruptor, TorchHeadingError
+from envs.faces import FACES
 from envs.sims import QuadState, RatePid, make_sim
 from envs.sims.torch_quad import (
     GRAVITY,
@@ -339,6 +340,10 @@ class StructureHoldEnv:
         self.rack = torch.zeros(n, dtype=torch.bool, device=dev)
         self.rack_at = zeros()
         self.rack_face = torch.tensor(RACK_FACE, dtype=dt, device=dev)
+        # A structure that is not flat (cfg.wall_face): its line, and where on it y = 0 lies.
+        self.face = None if cfg.wall_face is None else torch.tensor(
+            FACES[cfg.wall_face], dtype=dt, device=dev)
+        self.face_at = zeros()
         self.hold_vel = torch.zeros(n, 3, dtype=dt, device=dev)
         self.pass_time = torch.zeros(n, dtype=dt, device=dev)
         self.step_hold = torch.zeros(n, 3, dtype=dt, device=dev)
@@ -374,6 +379,41 @@ class StructureHoldEnv:
         """Distance from the wall along its normal, positive on the free-air side, (N,)."""
         p = self.sim.state.pos if pos is None else pos
         return (self.wall_point - p) @ self.wall_normal
+
+    def gap(self, pos: torch.Tensor | None = None, ids: torch.Tensor | None = None
+            ) -> torch.Tensor:
+        """Distance to the structure itself, (N,): the wall plane, or the nearest point of a
+        face that is not flat (``eval.metrics.Surface.distance``, the same steps)."""
+        p = self.sim.state.pos if pos is None else pos
+        ahead = self.clearance(p)
+        if self.face is None:
+            return ahead
+        at0 = self.face_at if ids is None else self.face_at[ids]
+        at = torch.stack([at0 - p[:, 1], -ahead], dim=-1)[:, None, :]
+        a, piece = self.face[:-1], self.face[1:] - self.face[:-1]
+        t = (((at - a) * piece).sum(-1) / (piece**2).sum(-1)).clamp(0.0, 1.0)
+        d = (at - a - t[..., None] * piece).norm(dim=-1).amin(dim=1)
+        # Behind the line: the structure's side of the piece it is over.
+        x, line = at[:, 0, 0:1], self.face
+        over = (x >= line[:-1, 0]) & (x < line[1:, 0])
+        depth = (over * (a[:, 1] + (x - a[:, 0]) * piece[:, 1]
+                         / torch.where(piece[:, 0] > 0, piece[:, 0], 1.0))).sum(-1)
+        return torch.where(over.any(-1) & (-ahead > depth), -d, d)
+
+    def _beam_to_face(self) -> torch.Tensor:
+        """Along the rangefinder's beam to the first piece of the face it meets, (N,), inf when
+        it meets none (``bridge.Rangefinder._to_face``)."""
+        fwd = torch.tensor([1.0, 0.0, 0.0], dtype=self.dtype, device=self.device)
+        body_x = quat_rotate(self.sim.state.quat, fwd.expand(self.num_envs, 3))
+        beam = torch.stack([-body_x[:, 1], body_x[:, 0]], dim=-1)[:, None, :]
+        at = torch.stack([self.face_at - self.sim.state.pos[:, 1], -self.clearance()], dim=-1)
+        piece, to = self.face[1:] - self.face[:-1], self.face[:-1] - at[:, None, :]
+        across = beam[..., 0] * piece[:, 1] - beam[..., 1] * piece[:, 0]
+        safe = torch.where(across.abs() > 1e-9, across, torch.ones_like(across))
+        r = (to[..., 0] * piece[:, 1] - to[..., 1] * piece[:, 0]) / safe
+        part = (to[..., 0] * beam[..., 1] - to[..., 1] * beam[..., 0]) / safe
+        hit = (across.abs() > 1e-9) & (part >= -1e-5) & (part <= 1 + 1e-5) & (r > 0)
+        return torch.where(hit, r, torch.full_like(r, math.inf)).amin(dim=1)
 
     def deck_clearance(self, pos: torch.Tensor | None = None) -> torch.Tensor:
         """Distance below the deck's underside, (N,); inf without a deck."""
@@ -503,11 +543,13 @@ class StructureHoldEnv:
         self.unsteady_noise[env_ids] = 0.0
         self.baro_wind_ref[env_ids] = 0.0
         self.baro_wind_err[env_ids] = 0.0
-        self.range_ref[env_ids] = self.clearance(self.hold_point[env_ids])
         self.hold_vel[env_ids] = 0.0
         self.pass_time[env_ids] = 0.0
         if cfg.surface_pass.active:
             self.passes.draw(env_ids)
+        if self.face is not None:  # facing the wall is +x, so along it to the right is -y
+            self.face_at[env_ids] = cfg.wall_face_from_m * self.passes.dir[env_ids, 0, 1]
+        self.range_ref[env_ids] = self.gap(self.hold_point[env_ids], env_ids)
         if cfg.range.active:
             self._reset_range(env_ids)
 
@@ -563,6 +605,8 @@ class StructureHoldEnv:
         true = torch.where(cos > 1e-3, self.clearance() / cos.clamp(min=1e-3),
                            torch.full_like(cos, math.inf))
         true = torch.where(true > 0, true, torch.full_like(true, math.inf))
+        if self.face is not None:
+            true = self._beam_to_face()
         if rc.glass_prob > 0:  # through the glass: the thing behind it answers
             true = torch.where(self.glass & self.glass_through, true + self.glass_extra, true)
         if rc.rack_prob > 0:
@@ -1030,7 +1074,7 @@ class StructureHoldEnv:
 
         # Termination on the TRUE state.
         err = state.pos - self.hold_point
-        clearance = self.clearance(state.pos)
+        clearance = self.gap(state.pos)
         gravity_body = quat_rotate_inverse(state.quat, torch.tensor(
             [0.0, 0.0, -1.0], dtype=self.dtype, device=self.device).expand(self.num_envs, 3))
         contact = (clearance <= cfg.contact_radius_m) | (
@@ -1145,7 +1189,7 @@ class StructureHoldEnv:
         hold[:, 2] = torch.minimum(hold[:, 2].clamp(min=cfg.min_height_m + 0.5),
                                    self.deck_z[ids] - (cfg.contact_radius_m + 0.5))
         self.hold_point[ids] = hold
-        self.range_ref[ids] = self.clearance(hold)
+        self.range_ref[ids] = self.gap(hold, ids)
         # A new engage starts the long-step check afresh and, with latch_reference, latches
         # the reference again at the next accepted reading (RangeReference::engage).
         self.range_fresh[ids] = True

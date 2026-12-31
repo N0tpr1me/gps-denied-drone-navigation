@@ -65,7 +65,8 @@ blows toward, 0 = +x, optional), `hover` (`altitude`, `hover_s`), `payload` (`ma
 `offset_down_m`, optional: a rigid box fixed under the x500's base_link, added to the model
 by the image before PX4 spawns it, `sim2real/docker/add_payload.py`; the `*_payload25`,
 `*_payload35` and `*_payload50` scenarios carry 25, 35 and 50 % of its mass,
-`docs/airframe-sizes.md`). The runners fly each scenario in its own world and score contacts
+`docs/airframe-sizes.md`), `airframe` (another drone than the x500, `small_300g` or `mid_3kg`:
+`airframe.py`, `docs/sizes-gazebo.md`). The runners fly each scenario in its own world and score contacts
 with both surfaces.
 
 ## Notes

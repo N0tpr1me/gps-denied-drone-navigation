@@ -1,0 +1,12 @@
+# As flow, and the floor goes blank for 6 s, 20 s into the hold (docs/flow-only.md): EKF2 is left with
+# the accelerometer, and gives its position up after 5.
+# This copy is for the stock PX4 runner (keyed to the hover height); the _at_engage twin differs
+# only in its anchor.
+name: flow_blank_at_hover
+seed: 1
+fault_anchor: altitude
+fault_anchor_alt_m: null
+fault_anchor_s: 25.0
+bias_from_anchor: true
+flow:
+  lost_at_s: [20.0, 6.0]
