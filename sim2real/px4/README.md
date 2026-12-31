@@ -228,9 +228,18 @@ What it does today:
   when it stops; Structure Hover then starts from the wind lean of 8 s before
   (`WindFeedForward::lagged`), not the one learned chasing the runaway. Velocity in NED is used as sent, `BODY_FRD` is turned by the attitude, other
   frames are not checked. EKF2's tilt takes up a slow runaway (about 2.5 s), so a runaway
-  under about 0.3 m/s^2 can stay under the limit. `structure_hold_status` logs
-  `vio_imu_dv` and `vio_runaway`; `runaway_replay.cpp` runs the same class over a text
+  under about 0.35 m/s^2 stays under the limit; the next check is for those. `structure_hold_status`
+  logs `vio_imu_dv` and `vio_runaway`; `runaway_replay.cpp` runs the same class over a text
   stream for the Python parity test.
+- **Slow VIO runaway trip** (`SH_WD_SLOW_DV`, m/s, default 0.8, 0 = off; `CleanInertial.hpp`;
+  `docs/slow-drift.md`). The raw gyro and accelerometer (`sensor_combined`, with EKF2's biases) run on in a
+  frame of their own that EKF2 cannot turn. The VIO's velocity is held against it over 6 s, seen from the level
+  EKF2 had when those 6 s began, less what the check read before in the same flight. Past the limit
+  for two slots of 0.25 s it trips and does what `SH_WD_VIO_DV` does (trip 10, the message names the
+  parameter). Only while one of the module's modes flies, and from 19 s after a VIO restart, an EKF2 heading
+  reset or a gap in the IMU on. After any runaway alarm the same frame, held from 8 s before, gives
+  Structure Hover the vehicle's true speed to brake on (full for 3 s, gone after about 20) and the lean its
+  wall brake asks for in EKF2's wrong level (for 30 s, gone after 60). `structure_hold_status` logs `vio_slow_dv`.
 - **Pre-arm VIO check** (`SH_WD_GND_V`, m/s, default 0.3, 0 = off; `StillFix` in
   `Watchdog.hpp`; `docs/field-faults.md` "Before take-off"). A VIO started in drifting dust
   can run off while the drone still sits on the ground, and EKF2 fuses it. While the vehicle
@@ -299,7 +308,8 @@ sim2real/px4/
   run_gazebo.py          the same flight in Gazebo with wind and the corrupted estimate
                          (Docker image, sim2real/estimate_bridge), scored on the truth
   tests/                 test_watchdog.cpp, test_wall_guard.cpp, test_keep_out.cpp, test_policy.cpp (+ PolicyTestVectors.hpp),
-                         test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_vision_cut.cpp, test_policy_header.py,
+                         test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_vision_cut.cpp, test_clean_inertial.cpp,
+                         test_policy_header.py,
                          test_param_limits.py
 ```
 
@@ -519,6 +529,8 @@ g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equ
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_vision_cut.cpp -o test_vision_cut && ./test_vision_cut
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
+    -I../structure_hold test_clean_inertial.cpp -o test_clean_inertial && ./test_clean_inertial
+g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_pass_path.cpp -o test_pass_path && ./test_pass_path
 python -m pytest sim2real/px4/tests
 ```
@@ -537,6 +549,9 @@ without the wind feed-forward, a drifting entry, an entry inside the standoff, d
 an accelerometer that is off, a slide along the wall after a frozen camera, an alarm at every
 moment of a recorded dust burst);
 `test_vision_cut.cpp` walks what EKF2 may still fuse of a VIO that ran away or froze, whoever flies;
+`test_clean_inertial.cpp` flies a slow VIO runaway past an EKF2 that explains it away, and checks what
+the gyro and accelerometer still know after the alarm (`clean_replay.cpp` runs the same class over a
+text stream for the Python parity test);
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);
