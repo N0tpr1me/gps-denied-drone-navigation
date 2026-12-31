@@ -79,6 +79,7 @@ from sim2real.estimate_bridge.run_estimate import (
     gps_as_expected,
     px4_params_for,
     second_surface,
+    source_fused,
 )
 from sim2real.estimate_bridge.ulog_checks import analyse
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
@@ -552,7 +553,7 @@ def main(argv: list[str] | None = None) -> int:
             report["metrics"] = hold["metrics"]  # where run_baseline's rows read it
             report["gps_free"] = ekf["gps_free"]
             report["gps_ok"] = gps_as_expected(prof, ekf)
-            report["vision_fused"] = ekf["vision_fused"]
+            report["vision_fused"] = source_fused(prof, ekf)
             if "flight" in report:
                 judge_hold_on_truth(report["flight"], hold, args.drift_tol)
                 report["flight_ok"] = bool(report["flight"].get("passed"))

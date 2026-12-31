@@ -1,0 +1,10 @@
+# As flow, but over water that runs at 0.3 m/s along the wall and a little toward it
+# (docs/flow-only.md): a flow sensor cannot tell a moving floor from a moving drone.
+name: flow_water_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+flow:
+  lost_every_s: 20.0
+  floor_mps: [0.05, 0.3]

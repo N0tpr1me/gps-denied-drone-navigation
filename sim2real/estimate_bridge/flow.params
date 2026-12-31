@@ -1,0 +1,14 @@
+# PX4 parameters laid over the benchmark's set when a profile has a `flow` block (the runners do
+# this themselves): no camera tracking, a downward flow sensor and rangefinder instead
+# (sim2real/estimate_bridge/flow.py, docs/flow-only.md).
+#
+# EKF2_EV_CTRL 0: no vision. EKF2_OF_CTRL 1: fuse the flow sensor's speed (PX4's default).
+# EKF2_HGT_REF 0: the barometer stays the height reference, so that EKF2 keeps a terrain state and
+#   the range under the drone serves the flow. EKF2_RNG_CTRL 1: PX4's default (conditional).
+# SENS_FLOW_MINHGT / MAXHGT: what the bridge's sensor can see. SENS_FLOW_RATE 0: no averaging.
+1	1	EKF2_EV_CTRL	0	6
+1	1	EKF2_OF_CTRL	1	6
+1	1	EKF2_HGT_REF	0	6
+1	1	EKF2_RNG_CTRL	1	6
+1	1	SENS_FLOW_MINHGT	0.08	9
+1	1	SENS_FLOW_MAXHGT	8.0	9

@@ -50,6 +50,10 @@ stays NaN and EKF2's heading comes from the compass.
 Doors: a profile with a ``doors`` block (``doors.py``) also steps PX4's barometer height, by
 setting ``SENS_BARO_QNH`` on the same link at ``DOOR_RATE_HZ`` while a step is on its way.
 
+Flow: a profile with a ``flow`` block (``flow.py``) has no camera tracking. No ODOMETRY is sent;
+OPTICAL_FLOW_RAD and a downward DISTANCE_SENSOR go out instead. The corruptor still runs for the
+fault clock, and its trace is what a VIO would have said.
+
 Rangefinder: a profile with a ``rangefinder`` entry (``run_gazebo --rangefinder``) also
 gets a forward DISTANCE_SENSOR (MAV_SENSOR_ROTATION_NONE, i.e. forward facing) on the same
 link, computed from the same truth pose against the scenario's wall (``bridge.Rangefinder``),
@@ -111,6 +115,8 @@ class Bridge:
         self.last_door_t = -1e9
         self.vision_yaw = self.profile.vision_yaw
         self.quat_enu_flu = (1.0, 0.0, 0.0, 0.0)  # Gazebo's latest true attitude
+        self.flow = (None if self.profile.flow is None
+                     else self.profile.flow.unit(self.profile.seed))
         self.ranges_sent = 0
         self.gps_sent = 0
         self.origin = (args.origin_lat, args.origin_lon, args.origin_alt)
@@ -139,6 +145,10 @@ class Bridge:
             print(f"bridge: vision yaw sent, heading off by {v.offset_deg:+.1f} deg, drifting "
                   f"{v.drift_rate_deg_s:+.2f} deg/s up to {v.drift_max_deg:.1f} deg from "
                   f"{v.drift_at_s:.1f} s after the anchor", flush=True)
+        if self.flow is not None:
+            print(f"bridge: no vision; flow sensor at {self.flow.cfg.rate_hz:.0f} Hz, scale "
+                  f"{self.flow.scale:.3f}, at rest {self.flow.bias.round(4).tolist()} rad/s, "
+                  f"{len(self.flow.blank)} blank stretches of floor", flush=True)
         if self.profile.gps is not None:
             print(f"bridge: GPS at {self.profile.gps.rate_hz:.0f} Hz, {self.profile.gps.fix}, "
                   f"{len(self.profile.gps_faults)} scripted faults", flush=True)
@@ -180,6 +190,8 @@ class Bridge:
                 self.send_range(t, pose)
             if self.doors is not None and self.bridge.anchored:
                 self.send_doors(t)
+            if self.flow is not None:
+                self.send_flow(t, pose)
             was_anchored = self.bridge.anchored
             if self.first_z is None:
                 self.first_z = pose.position.z
@@ -199,7 +211,9 @@ class Bridge:
                       f"anchored at {self.profile.fault_anchor_s:.1f} s (step {sample.step})",
                       flush=True)
             self.trace.write(sample)
-            if sample.publish:
+            if self.flow is not None:
+                pass  # no camera: send_flow has spoken
+            elif sample.publish:
                 self.send(sample)
                 self.sent += 1
             else:
@@ -277,6 +291,23 @@ class Bridge:
             int(round(self.rangefinder.max_m * 100)), int(round(r * 100)),
             mavlink.MAV_DISTANCE_SENSOR_LASER, 0, mavlink.MAV_SENSOR_ROTATION_NONE, 0)
         self.ranges_sent += 1
+
+    def send_flow(self, t: float, pose) -> None:
+        """The flow sensor's reading and the range beside it, PX4 stamps both on arrival."""
+        q = pose.orientation
+        f = self.flow.update(t, (pose.position.x, pose.position.y, pose.position.z),
+                             (q.w, q.x, q.y, q.z), self.bridge.t_rel(t))
+        if f is None:
+            return
+        if f.range_m is not None:
+            self.mav.mav.distance_sensor_send(
+                int(t * 1000) & 0xFFFFFFFF, int(round(self.flow.cfg.min_m * 100)),
+                int(round(self.flow.cfg.max_m * 100)), int(round(f.range_m * 100)),
+                mavlink.MAV_DISTANCE_SENSOR_LASER, 1, mavlink.MAV_SENSOR_ROTATION_PITCH_270, 0)
+        self.mav.mav.optical_flow_rad_send(
+            int(round(t * 1e6)), 0, int(round(f.dt * 1e6)), float(f.flow[0]), float(f.flow[1]),
+            float(f.angle[0]), float(f.angle[1]), float(f.angle[2]), 0, f.quality, 0, -1.0)
+        self.sent += 1
 
     def send_doors(self, t: float) -> None:
         """The barometer's height error now, as PX4's sea level pressure (doors.py)."""

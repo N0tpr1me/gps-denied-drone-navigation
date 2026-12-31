@@ -1,0 +1,9 @@
+# No camera tracking (docs/flow-only.md): a downward flow sensor and rangefinder, a floor with enough
+# on it to see most of the time and a blank stretch of 0.3 to 3 s about every 20 s.
+name: flow_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+flow:
+  lost_every_s: 20.0

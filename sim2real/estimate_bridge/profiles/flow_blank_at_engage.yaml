@@ -1,0 +1,9 @@
+# As flow, and the floor goes blank for 6 s, 20 s into the hold (docs/flow-only.md): EKF2 is left with
+# the accelerometer, and gives its position up after 5.
+name: flow_blank_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+flow:
+  lost_at_s: [20.0, 6.0]

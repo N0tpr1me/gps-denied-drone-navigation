@@ -77,6 +77,7 @@ DEFAULT_PARAMS = HERE / "ekf2_ev.params"
 GPS_ON_PARAMS = HERE / "gps_on.params"
 GPS_LOGGED_PARAMS = HERE / "gps_logged.params"
 VISION_YAW_PARAMS = HERE / "vision_yaw.params"
+FLOW_PARAMS = HERE / "flow.params"
 NAV_OFFBOARD = 14  # vehicle_status.nav_state (ulog_checks.NAV_STATE)
 PASS_SETTLE_S = 2.0  # the switch transient left out of the scored pass, as the hold runner's
 PASS_DRIFT_TOL_M = 1.0  # run_gazebo's --drift-tol, on truth
@@ -87,12 +88,14 @@ def px4_params_for(profile, params_path: Path) -> dict[str, int | float]:
     profile carries the scripted GPS (the bridge is then the receiver EKF2 fuses), or
     ``gps_logged.params`` when that receiver is only logged (``gps.fused`` false), and
     ``vision_yaw.params`` when it carries a scripted heading error (EKF2 takes its heading
-    from the vision stream's attitude)."""
+    from the vision stream's attitude), or ``flow.params`` when it flies on a flow sensor."""
     params = read_params(params_path)
     if profile.gps is not None:
         params.update(read_params(GPS_ON_PARAMS if profile.gps.fused else GPS_LOGGED_PARAMS))
     if getattr(profile, "vision_yaw", None) is not None:
         params.update(read_params(VISION_YAW_PARAMS))
+    if getattr(profile, "flow", None) is not None:
+        params.update(read_params(FLOW_PARAMS))
     return params
 
 
@@ -101,6 +104,14 @@ def gps_as_expected(profile, ekf: dict[str, Any]) -> bool:
     GPS-on flights must have."""
     used = not ekf["gps_free"]
     return used if profile.gps is not None and profile.gps.fused else not used
+
+
+def source_fused(profile, ekf: dict[str, Any]) -> bool:
+    """Whether EKF2 flew on the position source the profile says: the vision stream, or the
+    flow sensor and no vision."""
+    if getattr(profile, "flow", None) is None:
+        return bool(ekf["vision_fused"])
+    return bool(ekf["flow_fused"] and not ekf["vision_fused"])
 
 
 def docker_command(image: str, out: Path, pose: str, altitude: float, hover_s: float,
@@ -360,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
             report["metrics"] = metrics
             report["gps_free"] = ekf["gps_free"]
             report["gps_ok"] = gps_as_expected(prof, ekf)
-            report["vision_fused"] = ekf["vision_fused"]
+            report["vision_fused"] = source_fused(prof, ekf)
         except Exception as exc:  # the flight already happened; record why scoring failed
             report["ulog_error"] = f"{type(exc).__name__}: {exc}"
             report["gps_free"] = report["gps_ok"] = report["vision_fused"] = False
