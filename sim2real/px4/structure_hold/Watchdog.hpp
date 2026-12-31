@@ -605,7 +605,7 @@ public:
 
 		case Trip::EstimateFrozen: return "position fix stopped moving for SH_WD_FRZ_T";
 
-		case Trip::EstimateRunaway: return "VIO velocity ran away from the IMU's, past SH_WD_VIO_DV or _SLOW_DV";
+		case Trip::EstimateRunaway: return "VIO velocity ran off from the IMU's (SH_WD_VIO_DV or _SLOW_DV)";
 
 		case Trip::BlindClose: return "no position fix, and closer to the wall than SH_WALL_MIN";
 		}
