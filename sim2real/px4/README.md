@@ -202,7 +202,11 @@ What it does today:
   (`estimate_frozen`, trip 9) and refuses an engage. Not a trip in Structure Hover or
   Land, where Position mode would only fly the same frozen estimate without the wall guard;
   with `SH_HB_RANGE` 1 Structure Hover counts a frozen fix as no estimate and holds the wall
-  distance on the rangefinder until the fix moves again.
+  distance on the rangefinder until the fix moves again. EKF2 would go on fusing the frozen fix
+  and hold its height on it, so with `SH_WD_EV_CUT` 1 (default) the module takes its height and
+  velocity out of `EKF2_EV_CTRL` at once and its position half a second after anything but that hover
+  flies, and gives them back once the fix has been moving for a second (`VisionCut.hpp`,
+  `docs/frozen-camera.md`).
 - **Blind and too close** (`BlindClose` in `Watchdog.hpp`, trip 11 `blind_close`; decided
   2026-12-26, `docs/decisions.md`). A silent camera leaves EKF2 on the IMU, and it calls its position
   valid for another 4.5 s; with the speed already wrong from dust the policy then flew into the wall
@@ -295,7 +299,7 @@ sim2real/px4/
   run_gazebo.py          the same flight in Gazebo with wind and the corrupted estimate
                          (Docker image, sim2real/estimate_bridge), scored on the truth
   tests/                 test_watchdog.cpp, test_wall_guard.cpp, test_keep_out.cpp, test_policy.cpp (+ PolicyTestVectors.hpp),
-                         test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_policy_header.py,
+                         test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_vision_cut.cpp, test_policy_header.py,
                          test_param_limits.py
 ```
 
@@ -513,6 +517,8 @@ g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equ
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_range_hover.cpp -o test_range_hover && ./test_range_hover
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
+    -I../structure_hold test_vision_cut.cpp -o test_vision_cut && ./test_vision_cut
+g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_pass_path.cpp -o test_pass_path && ./test_pass_path
 python -m pytest sim2real/px4/tests
 ```
@@ -530,6 +536,7 @@ flies the range hover on a point mass with a tilt lag (a 4 m/s wind into the wal
 without the wind feed-forward, a drifting entry, an entry inside the standoff, dust on the range,
 an accelerometer that is off, a slide along the wall after a frozen camera, an alarm at every
 moment of a recorded dust burst);
+`test_vision_cut.cpp` walks what EKF2 may still fuse of a VIO that ran away or froze, whoever flies;
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);
