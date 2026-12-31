@@ -45,9 +45,9 @@ about the wall itself:
 
 1. **v24 touches nothing** (0.40 m, true position) in the 24 flights, whatever it hands back to.
 2. **v24 keeps its distance**: the 95 % distance error to the wall, averaged over 8 seeds, is at most
-   0.30 m on the good floor, and lower than tuned PX4's on every floor.
-3. **On the good floor nothing trips**: 8 of 8 flights hold to the end.
-4. **Along the wall v24 drifts no more than tuned PX4** on the good floor (median of 8, within
+   0.30 m on the `flow` floor, and lower than tuned PX4's on every floor.
+3. **On the `flow` floor nothing trips**: 8 of 8 flights hold to the end.
+4. **Along the wall v24 drifts no more than tuned PX4** on the `flow` floor (median of 8, within
    0.3 m). It has nothing to do better with.
 
 Written down, not marked: how far each drifts along the wall on water, and what the module says.
