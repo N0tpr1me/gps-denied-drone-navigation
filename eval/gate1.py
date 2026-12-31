@@ -50,6 +50,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from envs.faces import FACES
 from envs.structure_hold.baseline import CascadedPd
 from envs.structure_hold.config import StructureHoldConfig
 from envs.structure_hold.env import OBS, TERM_REASONS, StructureHoldEnv
@@ -97,6 +98,7 @@ def fly(env: StructureHoldEnv, controller: Callable[[torch.Tensor], torch.Tensor
     sp[0] = hold
     passing = env.passes.active.cpu().numpy().copy()
     pass_end = env.passes.end_s.cpu().numpy().copy()
+    face_at = env.face_at.cpu().numpy().copy()
     alive = torch.ones(n, dtype=torch.bool, device=env.device)
     end = np.full(n, steps, dtype=np.int64)
     reason = np.full(n, TIMEOUT, dtype=np.int64)
@@ -143,6 +145,13 @@ def fly(env: StructureHoldEnv, controller: Callable[[torch.Tensor], torch.Tensor
         if passing[i]:
             # Done only if the episode outlived the path: a crash or a short cell cuts it.
             row["pass_done"] = bool(length * env.dt >= pass_end[i])
+        if cfg.wall_face is not None:  # the true distance to it (eval/pass_score.py's wall_p95_m)
+            surface = Surface(point=np.array([0.0, face_at[i], 0.0]),
+                              normal=np.array([1.0, 0.0, 0.0]), face=np.array(FACES[cfg.wall_face]))
+            away = surface.distance(pos[: length + 1, i].astype(np.float64))
+            row["closest_m"] = float(away.min())
+            row["wall_p95_m"] = float(np.percentile(
+                np.abs(away - surface.distance(sp[:1, i].astype(np.float64))[0]), 95))
         if length >= 2:
             # The standoff: the error along the wall normal alone, the inspection number on a
             # pass (the camera's distance to the surface), reported beside the 3-D p95.
@@ -265,6 +274,11 @@ def describe(rows: list[dict[str, Any]], idx: np.ndarray) -> dict[str, Any]:
         "contact_rate": sum(1 for r in rows if r["reason"] == "contact") / n,
         "heading_err_deg_mean": float(np.mean([r["heading_err_deg"] for r in rows])),
         "standoff_p95_m_mean": _mean_of(rows, "standoff_p95_m"),
+        # A structure that is not flat (cfg.wall_face): the distance to it, as Gazebo scores it.
+        **({"wall_p95_m_mean": _mean_of(rows, "wall_p95_m"),
+            "closest_m": min(r["closest_m"] for r in rows),
+            "closest_m_p1": float(np.percentile([r["closest_m"] for r in rows], 1))}
+           if any("closest_m" in r for r in rows) else {}),
         # Surface passes: the share of pass episodes that flew the whole path.
         "pass_done_rate": (float(np.mean([r["pass_done"] for r in rows if "pass_done" in r]))
                            if any("pass_done" in r for r in rows) else math.nan),
@@ -450,6 +464,17 @@ def markdown(report: dict[str, Any]) -> str:
                 f"{d['worst_toward_surface_m']:.2f} | {d['heading_err_deg_mean']:.1f} | "
                 f"{d.get('rate_roughness_rad_s2_mean', math.nan):.0f} / "
                 f"{d.get('thrust_roughness_1_s_mean', math.nan):.1f} |")
+    if any("closest_m" in d for c in report["cells"] for d in c["controllers"].values()):
+        lines += ["", "| Cell | Controller | Distance to the face, p95 error (m) | Closest, worst "
+                  "1 % (m) | Contacts | Pass flown to the end |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for c in report["cells"]:
+            for name in names:
+                d = c["controllers"][name]
+                if "closest_m" in d:
+                    lines.append(f"| {c['label']} | {name} | {d['wall_p95_m_mean']:.3f} | "
+                                 f"{d['closest_m_p1']:.2f} | {d['contact_rate']:.1%} | "
+                                 f"{d['pass_done_rate']:.0%} |")
     lines += ["", f"| Cell | {gate} p95 vs PD | Crash difference | Hold | Safety | Verdict |",
               "| --- | --- | --- | --- | --- | --- |"]
     for c in report["cells"]:

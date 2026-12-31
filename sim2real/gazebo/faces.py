@@ -2,12 +2,11 @@
 
     python -m sim2real.gazebo.faces          # writes worlds/<face>.sdf for every face
 
-A face is one line seen from above, the same at every height: points ``(along, depth)``, metres
-to the right of someone facing it and behind the scenario's wall plane (``wall.point``); a point
-that stands out toward the drone has a negative depth. The line is the one description of the
-structure: the world is drawn from it, the estimate bridge's rangefinder reads it
-(``bridge.Rangefinder.face``) and the scorer measures the drone's distance to it
-(``eval.metrics.Surface.face``). The wind's shelter and edge flow still see the flat wall plane.
+A face is one line seen from above (``envs/faces.py``; here along and behind the scenario's
+``wall.point``), the one description of the structure: the world is drawn from it, the estimate
+bridge's rangefinder reads it (``bridge.Rangefinder.face``) and the scorer measures the drone's
+distance to it (``eval.metrics.Surface.face``). The wind's shelter and edge flow still see the
+flat wall plane.
 """
 
 from __future__ import annotations
@@ -18,43 +17,12 @@ from pathlib import Path
 
 import numpy as np
 
+from envs.faces import FACES
+
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "worlds" / "wall_slab.sdf"
 HEIGHT_M = 6.0
 THICK_M = 0.1  # of the plates the face is drawn with, on the structure's side of the line
-FACET_M = 0.25  # a round face is drawn, read and scored as flat pieces this long (2 mm off)
-HALF_LENGTH_M = 10.0  # of a straight face, as wall_slab's
-
-
-def _round(radius_m: float, reach_m: float) -> tuple[tuple[float, float], ...]:
-    """Part of a round pier or tank, nearest (positive radius: seen from outside) or furthest
-    (negative: from inside) at 0, as far as ``reach_m`` to either side."""
-    r = abs(radius_m)
-    n = max(2, math.ceil(2 * r * math.asin(min(reach_m / r, 1.0)) / FACET_M))
-    angle = np.linspace(-1.0, 1.0, n + 1) * math.asin(min(reach_m / r, 1.0))
-    depth = (1.0 - np.cos(angle)) * r * math.copysign(1.0, radius_m)
-    return tuple((round(float(r * math.sin(a)), 4), round(float(d), 4))
-                 for a, d in zip(angle, depth, strict=True))
-
-
-def _proud(blocks: list[tuple[float, float, float]]) -> tuple[tuple[float, float], ...]:
-    """A flat wall with ``(from, to, proud)`` blocks standing out of it."""
-    points = [(-HALF_LENGTH_M, 0.0)]
-    for a, b, proud in blocks:
-        points += [(a, 0.0), (a, -proud), (b, -proud), (b, 0.0)]
-    return (*points, (HALF_LENGTH_M, 0.0))
-
-
-FACES: dict[str, tuple[tuple[float, float], ...]] = {
-    # A round bridge pier or a storage tank from outside, 10 m across.
-    "pier_round": _round(5.0, 4.9),
-    # The inside of a tank or a silo, 12 m across: whoever flies straight on flies into it.
-    "tank_inside": _round(-6.0, 5.9),
-    # A flat wall with a column 1.2 m wide that stands out by half a metre.
-    "wall_column": _proud([(-0.6, 0.6, 0.5)]),
-    # Ribs (sheet piles, stiffeners, formwork beams): 12 cm wide, 25 cm deep, one a metre.
-    "wall_ribs": _proud([(k - 0.06, k + 0.06, 0.25) for k in range(-9, 10)]),
-}
 
 
 def world_path(name: str) -> Path:

@@ -13,6 +13,7 @@ from envs.estimate import EstimateCorruptionConfig
 from envs.estimate.ekf import FusionConfig
 from envs.estimate.floor import FloorConfig
 from envs.estimate.heading import HeadingErrorConfig
+from envs.faces import FACES
 from envs.sims import QuadParams, RatePidGains
 from envs.structure_hold.airframes import airframe_config
 from eval.metrics import CONTACT_RADIUS_M
@@ -591,6 +592,11 @@ class StructureHoldConfig:
     range: RangeSensor = field(default_factory=RangeSensor)
     # Surface passes: the hold point moves along the wall (SurfacePass; off by default).
     surface_pass: SurfacePass = field(default_factory=SurfacePass)
+    # A structure that is not flat (a name in envs/faces.py; docs/uneven-faces.md): what the
+    # rangefinder reads and the props touch. The hold starts ``wall_face_from_m`` before the
+    # middle of the face, on the side its pass comes from. The wind still sees the plane.
+    wall_face: str | None = None
+    wall_face_from_m: float = 0.0
     vision_offset_down_m: float = 0.0
     fusion: FusionConfig = field(default_factory=FusionConfig)
     # What the downward rangefinder sees under the drone: a sloped ground, things on it
@@ -619,6 +625,8 @@ class StructureHoldConfig:
             if lo > hi or lo <= self.contact_radius_m + 0.2:
                 raise ValueError("deck_clearance: need contact_radius_m + 0.2 < min <= max, "
                                  f"got {self.deck_clearance}")
+        if self.wall_face is not None and self.wall_face not in FACES:
+            raise ValueError(f"wall_face must be one of {sorted(FACES)}")
         if self.max_rate_rad_s <= 0:
             raise ValueError("max_rate_rad_s must be positive")
         if self.engage_obs_cap_s <= 0:
