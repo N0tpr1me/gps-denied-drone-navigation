@@ -323,7 +323,9 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   the drone answers (rotor lag up to about 40 ms for v22, 60 ms for v24; at 120 ms, assumed
   for a 16 kg drone on 33 inch props, nothing holds, the PD included). `v27` (wide airframe
   spread) and `v27 heavy` (rotor lag to 150 ms, `airframe_rand.rate_loop_follows_lag`) are
-  server training recipes, not trained yet. No Gazebo model of the other sizes exists.
+  server training recipes, not trained yet. In Gazebo
+  the 300 g and the 3 kg drone fly since 2026-12-31 (`docs/sizes-gazebo.md`), each against a tuned PX4 of
+  its own (`eval/baselines/px4_tuned_<size>.params`): v24 0.18 and 0.21 m, tuned PX4 0.34 m on both.
 - VIO fit (`docs/vio-fit.md`): Basalt on EuRoC (2026-11-01), then Basalt and OpenVINS on
   UZH-FPV and TUM-VI in the cloud (2026-11-26; the dataset hosts are allowed in the cloud
   environment, EuRoC's host answers 429). Drift goes with distance flown: near hover the

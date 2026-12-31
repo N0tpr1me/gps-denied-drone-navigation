@@ -48,6 +48,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | Passes round a pier, inside a tank, past a column and along ribs, error in the distance to the surface | **0.12 to 0.41 m**, touched nothing in 32 flights | 0.33 to 1.28 m, and into the wall in the tank; closer than its props allow in 11 of 32 | `docs/uneven-faces.md` |
 | Between two bridges, 7 m/s with strong up and down gusts | **0.18 m**, 0 crashes | 0.35 m | `docs/wind-by-place.md` |
 | 5 m pass into a 12 m/s jet at a corner or in a gap, error in the distance to the wall | **0.15 to 0.16 m** | 0.42 m | `docs/wind-by-place.md` |
+| Other drone sizes, 8 m/s wind: 300 g and 3 kg, each against a PX4 tuned for that drone | **0.18 m and 0.21 m**, no touch in 16 | 0.34 m and 0.34 m | `docs/sizes-gazebo.md` |
 | No camera at all, only a flow sensor underneath and the forward rangefinder: blank floors and running water | touched the wall in **0 of 24** flights; drifts along the wall with the water | 13 of 24 | `docs/flow-only.md` |
 | A chipped propeller, a weak motor, or a load hung to one side, 8 m/s wind | **0.19 to 0.20 m**, as on a healthy drone, 0 crashes in 32 | 0.33 to 0.34 m | `docs/damaged-prop.md` |
 | Errors of a real camera program (Basalt) recorded in clear air, dust and the dark, played back in flight | touched the wall in **0 of 32** flights, none flew off (one did, until a fix on 2026-12-26) | 2 of 32, three flew off | `docs/vio-render.md` |

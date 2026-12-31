@@ -85,6 +85,10 @@ it.
    setpoint has still left the place it was holding. Structure Hold's hold point is fixed
    already. A surface pass keeps its moving reference and only loses the offset.
 
+The scored window of a stock flight runs from 2 s after the true height comes within 0.3 m of the hover height
+until it leaves it to land (`ulog_checks.hover_window`). Since 2026-12-31 a landing that goes wrong and
+bounces back up through that height no longer stretches it.
+
 Each flight's metrics also carry `p95_logged_setpoint_m` (the p95 against the setpoint
 exactly as logged, the number in every Gazebo table before 2026-11-10), `ground_offset_m`
 and `setpoint_moved_m`. `python -m eval.baselines.run_baseline --rescore <batch.json>` scores
