@@ -383,11 +383,10 @@ private:
  *   error. A third distance replaces the one remembered. Short returns off dust are surface
  *   changes too: the vehicle holds, rather than backing off as it did before 2026-12-10
  *   (the wall guard still takes them on its own gate, and moves the point back).
- * - With no estimate (``along_m`` not finite, as in the range hover), after a gap: a shorter
- *   step is a move, on the sensor's word (away from the wall), and a longer one is not used
- *   until the readings come back to within the gate of the last accepted distance, or of the
- *   distance the range hover itself keeps: in dust that last one may have been a short return
- *   just inside the gate, and the wall was then refused until the hover gave up.
+ * - With no estimate (``along_m`` not finite), after a gap: a shorter step is a move, on the
+ *   sensor's word (away from the wall), and a longer one is not used until the readings come
+ *   back to within the gate of the last accepted distance. (Structure Hover on the rangefinder
+ *   alone has a memory of its own, WallTrack in RangeHover.hpp.)
  *
  * What this gives up: a move during a range dropout that the estimate did not see (its
  * error grew while the sensor was out), or a move faster than the gate between two quick
@@ -456,18 +455,15 @@ public:
 	/**
 	 * One tick, after WallGuard::apply; ``sample_us`` is the reading's own timestamp and
 	 * ``along_m`` the estimated position along the wall normal (pos . n), ``speed_mps`` the
-	 * estimated speed toward the wall. NaN: no estimate. ``expected_m`` is the reading the caller
-	 * expects from the distance it keeps itself (the range hover's): one within the gate of it is
-	 * the surface seen before, whatever the last accepted reading was. NaN: not known.
+	 * estimated speed toward the wall. NaN: no estimate.
 	 */
-	void update(const WallGuardOutput &w, uint64_t sample_us, float along_m, float speed_mps = NAN,
-		    float expected_m = NAN)
+	void update(const WallGuardOutput &w, uint64_t sample_us, float along_m, float speed_mps = NAN)
 	{
 		if (!w.range_ok) { return; }
 
 		if (sample_us != _sample_us) {  // a new reading: through the gate once
 			_sample_us = sample_us;
-			step(w.wall_m, sample_us, along_m, speed_mps, expected_m);
+			step(w.wall_m, sample_us, along_m, speed_mps);
 		}
 
 		if (!_valid && _sample_ok) {
@@ -505,14 +501,14 @@ public:
 	float surfaceOffset() const { return _off_m; }
 
 private:
-	void step(float wall_m, uint64_t sample_us, float along_m, float speed_mps, float expected_m)
+	void step(float wall_m, uint64_t sample_us, float along_m, float speed_mps)
 	{
 		// A return a little short passes the gate as motion; the wall behind it is a step from that
 		// one, but not from the distance followed with the vehicle's speed, which it did not move.
 		const bool followed = !_fresh && std::fabs(wall_m - _track_m) <= _gate_m;
 
 		if (!(_gate_m > 0.f) || !_have_accepted || std::fabs(wall_m - _accepted_m) <= _gate_m
-		    || followed || std::fabs(wall_m - expected_m) <= _gate_m) {
+		    || followed) {
 			const float track = slide(wall_m, sample_us, speed_mps);
 			accept(wall_m, sample_us, along_m);  // first, gate off, or inside the gate
 			_track_m = track;

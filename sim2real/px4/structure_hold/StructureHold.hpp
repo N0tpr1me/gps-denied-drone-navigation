@@ -321,7 +321,6 @@ private:
 	structure_hold::WallGuard _wall_guard{};
 	structure_hold::WallGuardOutput _wall_out{};
 	structure_hold::RangeReference _range_ref{};  // the wall-range input's reference
-	structure_hold::RangeReference _hover_surface{};  // the surfaces the range hover sees
 
 	// Keep-out from PX4's collision-prevention data (KeepOut.hpp): the newest
 	// obstacle_distance scan, and per distance_sensor instance the newest reading of a
@@ -344,6 +343,7 @@ private:
 	// wind the vehicle leaned into while the estimate was good, when a usable range was
 	// last seen, and since when the estimate has been back.
 	structure_hold::RangeHover _range_hover{};
+	structure_hold::WallTrack _wall_track{};  // the wall in front, kept up in every module mode
 	structure_hold::WindFeedForward _wind_ff{};
 	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
 	hrt_abstime _wind_ff_us{0};

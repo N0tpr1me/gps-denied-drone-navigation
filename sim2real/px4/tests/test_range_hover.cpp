@@ -8,10 +8,10 @@
 // controller exists for: the vehicle stays off the wall and settles back to the reference.
 
 #include "RangeHover.hpp"
-#include "WallGuard.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace structure_hold;
 
@@ -26,6 +26,20 @@ static int failures = 0;
 	} while (0)
 
 static bool near(float a, float b, float tol = 1e-4f) { return std::fabs(a - b) <= tol; }
+
+/** A second of 20 Hz readings up to ``now_us``, the wall coming closer at ``v`` until it is
+ * ``wall_m`` away: what the module's track has when an alarm hands over to the range hover. */
+static WallTrack seen(float wall_m, float v = 0.f, uint64_t now_us = 1000000)
+{
+	WallTrack track;
+
+	for (int i = 20; i >= 0; i--) {
+		const uint64_t t_us = now_us - static_cast<uint64_t>(i) * 50000;
+		track.update(wall_m + v * 0.05f * static_cast<float>(i), t_us, t_us, 0.05f, 0.f);
+	}
+
+	return track;
+}
 
 struct FlightResult {
 	float min_wall_m;
@@ -46,7 +60,8 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 			bool speed_seen = true)
 {
 	RangeHover h;
-	h.start(wall0_m, min_standoff_m, ff_n, 0.f, speed_seen ? v0 : 0.f);
+	WallTrack track = seen(wall0_m, speed_seen ? v0 : 0.f);
+	h.start(track, min_standoff_m, ff_n, 0.f);
 	const float dt = 0.01f;
 	float wall = wall0_m, v = v0, a_lag = ff_n, acc = 0.f;
 	uint64_t t_us = 1000000, last_reading_us = 0;
@@ -59,7 +74,8 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 			last_reading_us = t_us;
 		}
 
-		const float a_cmd = h.step(wall, last_reading_us, dt, acc + imu_bias);
+		track.update(wall, last_reading_us, t_us, dt, acc + imu_bias);
+		const float a_cmd = h.step(track, track.seeing(t_us), dt);
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
 		acc = a_lag + drag * (wind_toward_mps - v);
 		v += acc * dt;
@@ -89,7 +105,7 @@ struct Noise {
 
 /**
  * A minute in the dust of the Gazebo profiles (5 cm of noise on every reading, two in ten
- * missing, one in ten a short return off the dust), through the module's spike gate, with
+ * missing, one in ten a short return off the dust), through the module's own track, with
  * the drone as Gazebo flies it: it follows a commanded tilt after 70 ms with an 80 ms lag,
  * and the rangefinder sits 0.24 m below the centre, so every tilt moves the reading too.
  * 4 m/s of wind with gusts of 1 m/s. ``speed_rms`` is the vehicle's own, from 5 s on.
@@ -97,17 +113,13 @@ struct Noise {
 static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 {
 	RangeHover h;
-	WallGuard gate;
-	WallGuardLimits limits{};
-	limits.spike_gate_m = 0.25f;
-	gate.setLimits(limits);
+	WallTrack track = seen(1.f);
 	Noise n{seed};
 	const float dt = 0.012f, drag = 0.25f, ff = -drag * 4.f;
-	h.start(1.f, 0.7f, ff, 0.f);
+	h.start(track, 0.7f, ff, 0.f);
 	float x = 1.f, v = 0.f, tilt = ff, acc = 0.f, gust = 0.f, held = 1.f, sum = 0.f;
 	float queue[6] = {ff, ff, ff, ff, ff, ff};
 	uint64_t t_us = 1000000, last_reading_us = t_us, next_us = t_us;
-	gate.acceptWall(t_us, x);
 	FlightResult r{x, x, x};
 	int count = 0;
 
@@ -125,9 +137,10 @@ static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 			}
 		}
 
-		const bool usable = t_us - last_reading_us < 200000 && gate.acceptWall(last_reading_us, held);
+		const bool usable = t_us - last_reading_us < 200000;
 		gust += -gust * dt / 2.f + std::sqrt(2.f * dt / 2.f) * n.normal();
-		const float a_cmd = h.step(usable ? held : NAN, last_reading_us, dt, acc + imu_bias);
+		track.update(usable ? held : NAN, last_reading_us, t_us, dt, acc + imu_bias);
+		const float a_cmd = h.step(track, track.seeing(t_us), dt);
 		const float delayed = queue[i % 6];
 		queue[i % 6] = a_cmd;
 		tilt += (delayed - tilt) * (dt / (0.08f + dt));
@@ -150,17 +163,16 @@ static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 
 /**
  * The same point mass, calm, with the beam through glass for half of every second (2 m too
- * far, ``through_from_s`` on). ``tracked``: the readings go through RangeReference with no
- * estimate, as the module's range hover does since 2026-12-10; otherwise raw.
+ * far, ``through_from_s`` on; the second before the start is all of the face or all behind).
  */
-static FlightResult flyGlass(bool tracked, float through_from_s)
+static FlightResult flyGlass(float through_from_s)
 {
 	RangeHover h;
-	RangeReference surface{};
-	surface.setSpikeGate(0.25f);
 	const float dt = 0.01f;
 	float wall = 1.f, v = 0.f, a_lag = 0.f, held = NAN, acc = 0.f;
-	uint64_t t_us = 1000000, last_reading_us = 0;
+	WallTrack track = seen(through_from_s > 0.f ? 1.f : 3.f);
+	h.start(track, 0.7f, 0.f, 0.f);
+	uint64_t t_us = 1000000, last_reading_us = t_us;
 	FlightResult r{wall, wall, wall};
 
 	for (int i = 0; i < 3000; i++) {  // 30 s
@@ -171,21 +183,10 @@ static FlightResult flyGlass(bool tracked, float through_from_s)
 			last_reading_us = t_us;
 			const bool through = t >= through_from_s && std::fmod(t - through_from_s, 1.f) < 0.5f;
 			held = wall + (through ? 2.f : 0.f);
-
-			if (tracked) {
-				WallGuardOutput w{};
-				w.range_ok = true;
-				w.wall_m = held;
-				w.clearance_m = held;
-				surface.update(w, last_reading_us, NAN);
-				float unused = 0.f;
-				held = surface.error(w, unused) ? held - surface.surfaceOffset() : NAN;
-			}
-
-			if (i == 0) { h.start(held, 0.7f, 0.f, 0.f); }
 		}
 
-		const float a_cmd = h.step(held, last_reading_us, dt, acc);
+		track.update(held, last_reading_us, t_us, dt, acc);
+		const float a_cmd = h.step(track, track.seeing(t_us), dt);
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
 		acc = a_lag - 0.35f * v;
 		v += acc * dt;
@@ -198,93 +199,202 @@ static FlightResult flyGlass(bool tracked, float through_from_s)
 	return r;
 }
 
+/**
+ * The burst of dust that put the range hover into the wall on three Gazebo flights
+ * (docs/range-hover-dust.md): the readings of seed 7 from 2 s before it, as their error against
+ * the distance then, on flyDust's point mass closing in at ``v0``. ``alarm`` is the reading the
+ * hover starts at.
+ */
+static float flyBurst(int alarm, float v0)
+{
+	static const float t_s[] = {
+		0.00f, 0.06f, 0.12f, 0.18f, 0.24f, 0.30f, 0.36f, 0.48f, 0.54f, 0.60f, 0.66f, 0.72f, 0.78f,
+		0.90f, 0.96f, 1.02f, 1.08f, 1.14f, 1.26f, 1.32f, 1.44f, 1.49f, 1.55f, 1.61f, 1.67f, 1.79f,
+		1.85f, 1.91f, 1.97f, 2.03f, 2.09f, 2.15f, 2.21f, 2.27f, 2.33f, 2.39f, 2.45f, 2.51f, 2.57f,
+		2.63f, 2.81f, 2.87f, 2.93f, 2.99f, 3.05f, 3.11f, 3.17f, 3.23f, 3.29f, 3.35f, 3.53f, 3.59f,
+		3.64f, 3.82f, 3.88f, 4.00f, 4.12f, 4.18f, 4.24f, 4.42f, 4.48f, 4.54f
+	};
+	static const float read_m[] = {
+		0.94f, 1.04f, 1.02f, 0.93f, 0.98f, 0.96f, 0.99f, 1.02f, 0.23f, 0.82f, 0.97f, 0.99f, 0.98f,
+		1.02f, 0.93f, 1.00f, 0.13f, 0.96f, 1.10f, 1.04f, 1.02f, 0.96f, 0.95f, 0.99f, 0.96f, 1.05f,
+		1.02f, 0.97f, 0.98f, 0.62f, 0.46f, 0.84f, 0.57f, 0.91f, 0.18f, 0.81f, 0.93f, 0.93f, 0.82f,
+		0.95f, 0.82f, 0.33f, 0.82f, 0.88f, 0.83f, 0.89f, 0.81f, 0.92f, 0.82f, 0.68f, 0.91f, 0.97f,
+		1.00f, 1.08f, 1.05f, 1.16f, 1.08f, 1.22f, 1.25f, 1.15f, 1.24f, 1.20f
+	};
+	static const float wall_m[] = {
+		0.97f, 0.97f, 0.97f, 0.97f, 0.97f, 0.97f, 0.97f, 0.97f, 0.98f, 0.98f, 0.98f, 0.98f, 0.98f,
+		0.99f, 0.99f, 1.00f, 1.00f, 1.01f, 1.01f, 1.02f, 1.02f, 1.02f, 1.02f, 1.02f, 1.02f, 1.01f,
+		1.00f, 1.00f, 0.99f, 0.98f, 0.97f, 0.96f, 0.95f, 0.94f, 0.93f, 0.92f, 0.90f, 0.89f, 0.88f,
+		0.87f, 0.84f, 0.84f, 0.83f, 0.84f, 0.84f, 0.84f, 0.85f, 0.86f, 0.87f, 0.89f, 0.93f, 0.95f,
+		0.97f, 1.03f, 1.05f, 1.09f, 1.12f, 1.14f, 1.15f, 1.18f, 1.19f, 1.19f
+	};
+	const int n = sizeof(t_s) / sizeof(t_s[0]);
+	RangeHover h;
+	WallTrack track;
+	const float dt = 0.012f, t_alarm = t_s[alarm];
+	float x = 1.f + v0 * t_alarm, v = v0, tilt = 0.f, acc = 0.f, held = NAN, closest = 9.f;
+	float queue[6] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+	uint64_t last_reading_us = 0;
+	int next = 0;
+
+	for (int i = 0; next < n; i++) {
+		const float t = static_cast<float>(i) * dt;
+		const uint64_t t_us = 1000000 + static_cast<uint64_t>(i) * 12000;
+		const float now_m = x + 0.24f * tilt / 9.81f;
+
+		if (t >= t_s[next]) {
+			const float off = read_m[next] - wall_m[next];
+			held = off < -0.15f ? now_m * read_m[next] / wall_m[next] : now_m + off;
+			last_reading_us = t_us;
+			++next;
+		}
+
+		track.update(t_us - last_reading_us < 200000 ? held : NAN, last_reading_us, t_us, dt, acc);
+
+		if (t >= t_alarm) {
+			if (!h.active()) { h.start(track, 0.7f, 0.f, 0.f); }
+
+			const float a_cmd = h.step(track, track.seeing(t_us), dt);
+			const float delayed = queue[i % 6];
+			queue[i % 6] = a_cmd;
+			tilt += (delayed - tilt) * (dt / (0.08f + dt));
+			acc = tilt - 0.25f * v;
+			v += acc * dt;
+			closest = std::fmin(closest, x - v * dt);
+		}
+
+		x -= v * dt;
+	}
+
+	return closest;
+}
+
 int main()
 {
-	// Glass (a wet face, water): the beam reads 2 m too far half of the time. Raw, the range
-	// hover closes the gap into the wall; through the surface memory it holds its 1 m, from
-	// the face or from what is behind it at the start.
+	// Glass (a wet face, water): the beam reads 2 m too far half of the time. Followed, the range
+	// hover would close the gap into the wall; the track keeps the two surfaces apart and it holds
+	// its 1 m, from the face or from what is behind it at the start.
 	{
-		const FlightResult raw = flyGlass(false, 1.f);
-		CHECK(raw.min_wall_m < 0.4f);  // the hazard: it reached the wall (prop radius 0.4 m)
-		const FlightResult face = flyGlass(true, 1.f);
+		const FlightResult face = flyGlass(1.f);
 		CHECK(face.min_wall_m > 0.9f && face.max_wall_m < 1.1f);
-		const FlightResult behind = flyGlass(true, 0.f);  // started with the beam through
+		const FlightResult behind = flyGlass(0.f);  // started with the beam through
 		CHECK(behind.min_wall_m > 0.9f && behind.max_wall_m < 1.1f);
-		std::printf("glass: raw closest %.2f m; tracked %.2f to %.2f m, started behind %.2f to %.2f m\n",
-			    (double)raw.min_wall_m, (double)face.min_wall_m, (double)face.max_wall_m,
+		std::printf("glass: %.2f to %.2f m, started behind %.2f to %.2f m\n",
+			    (double)face.min_wall_m, (double)face.max_wall_m,
 			    (double)behind.min_wall_m, (double)behind.max_wall_m);
+	}
+
+	// The burst: whichever of its readings the alarm comes on, and closing in as those flights did.
+	{
+		float closest = 9.f;
+
+		for (int alarm = 25; alarm < 42; alarm++) {
+			for (const float v0 : {0.f, 0.15f, 0.3f}) { closest = std::fmin(closest, flyBurst(alarm, v0)); }
+		}
+
+		std::printf("burst of short returns at the alarm: closest %.2f m\n", static_cast<double>(closest));
+		CHECK(closest > 0.6f);
 	}
 
 	// Reference: the distance at the start, never under the minimum standoff.
 	{
 		RangeHover h;
-		h.start(1.2f, 0.7f, 0.f, 0.f);
-		CHECK(h.active() && near(h.reference(), 1.2f));
-		h.start(0.5f, 0.7f, 0.f, 0.f);
+		WallTrack far = seen(1.2f), close = seen(0.5f);
+		h.start(far, 0.7f, 0.f, 0.f);
+		CHECK(h.active() && near(h.reference(), 1.2f) && near(h.error(), 0.f));
+		h.start(close, 0.7f, 0.f, 0.f);
 		CHECK(near(h.reference(), 0.7f) && near(h.error(), -0.2f));
 		h.stop();
-		CHECK(!h.active() && near(h.step(1.f, 1, 0.01f), 0.f));
+		CHECK(!h.active() && near(h.step(far, true, 0.01f), 0.f));
 	}
 
 	// At the reference and still: the output is the feed-forward alone.
 	{
 		RangeHover h;
-		h.start(1.f, 0.7f, -1.2f, 0.4f);
-		CHECK(near(h.step(1.f, 1000, 0.01f), -1.2f) && near(h.alongWall(0.f), 0.4f));
-		CHECK(near(h.step(1.f, 51000, 0.01f), -1.2f));
+		WallTrack track = seen(1.f);
+		h.start(track, 0.7f, -1.2f, 0.4f);
+		CHECK(near(h.step(track, true, 0.01f), -1.2f) && near(h.alongWall(0.f), 0.4f));
 	}
 
-	// Too close: accelerate away (negative); too far: toward (positive); clamped.
-	{
-		RangeHover h;
-		h.start(1.f, 0.7f, 0.f, 0.f);
-		CHECK(h.step(0.8f, 1000, 0.01f) < 0.f);
-		h.start(1.f, 0.7f, 0.f, 0.f);
-		CHECK(h.step(1.3f, 1000, 0.01f) > 0.f);
-		h.start(1.f, 0.7f, 0.f, 0.f);
-		CHECK(near(h.step(9.f, 1000, 0.01f), h.gains().max_correction));
-	}
-
-	// The rate: from the IMU between readings, corrected by the readings, each of them once.
-	{
-		RangeHover h;
-		h.start(1.f, 0.7f, 0.f, 0.f, 0.3f);
-		CHECK(near(h.rate(), -0.3f));  // the speed toward the wall at the start
-		CHECK(h.step(1.f, 1000, 0.01f) < 0.f);  // closing in: away, at zero error
-
-		h.start(1.f, 0.7f, 0.f, 0.f);
-		h.step(1.f, 1000, 0.01f);
-
-		for (int k = 0; k < 10; k++) { h.step(NAN, 1000, 0.01f, 1.f); }  // 0.1 s at 1 m/s^2
-
-		CHECK(near(h.rate(), -0.1f, 1e-3f) && h.error() < 0.f);
-		const float rate = h.rate();
-		h.step(0.9f, 101000, 0.f);
-		CHECK(h.rate() < rate);  // closer than carried: faster than thought
-		const float corrected = h.rate();
-		h.step(0.9f, 101000, 0.f);
-		CHECK(near(h.rate(), corrected));  // the same reading again: nothing
-		// After a long gap the reading is taken as it is, and the rate stays the IMU's.
-		h.step(1.2f, 101000 + 2000000, 0.f);
-		CHECK(near(h.error(), 0.2f) && near(h.rate(), corrected));
-		// A NaN acceleration does no harm.
-		h.step(NAN, 101000 + 2000000, 0.01f, NAN);
-		CHECK(near(h.rate(), corrected));
-	}
-
+	// Too close: accelerate away (negative); too far: toward (positive); closing in: away; clamped.
 	// Without a reading the integral does not move, and it is clamped.
 	{
 		RangeHover h;
-		h.start(1.f, 0.7f, 0.f, 0.f);
-		h.step(1.2f, 1000, 0.1f);
-		const float i0 = h.integral();
-		CHECK(i0 > 0.f);
-		h.step(NAN, 1000, 0.1f);
-		CHECK(near(h.integral(), i0) && near(h.error(), 0.2f));
+		WallTrack at = seen(1.f), near_by = seen(0.8f), far = seen(1.3f), closing = seen(1.f, 0.3f), away = seen(9.f);
+		h.start(at, 0.7f, 0.f, 0.f);
+		CHECK(h.step(near_by, false, 0.01f) < 0.f && h.step(far, false, 0.01f) > 0.f);
+		CHECK(near(h.integral(), 0.f));
+		CHECK(near(closing.rate(), -0.3f, 0.03f) && h.step(closing, false, 0.01f) < 0.f);
+		CHECK(near(h.step(away, false, 0.01f), h.gains().max_correction));
+		h.step(far, true, 0.1f);
+		CHECK(near(h.integral(), 0.03f, 1e-3f));
 
-		for (int k = 0; k < 10000; k++) { h.step(5.f, 1000, 0.1f); }
+		for (int k = 0; k < 10000; k++) { h.step(away, true, 0.1f); }
 
 		CHECK(near(h.integral(), h.gains().max_integral));
+	}
+
+	// The track: carried by the IMU between readings, corrected by them, each of them once.
+	{
+		WallTrack track = seen(1.f);
+		uint64_t t = 1000000;
+
+		for (int k = 0; k < 10; k++) { track.update(NAN, t, t, 0.01f, 1.f); }  // 0.1 s at 1 m/s^2
+
+		t += 100000;
+
+		CHECK(near(track.rate(), -0.1f, 1e-3f) && track.distance() < 1.f);
+		const float rate = track.rate();
+		track.update(0.9f, t, t, 0.f, 0.f);
+		CHECK(track.rate() < rate);  // closer than carried: faster than thought
+		const float corrected = track.rate();
+		track.update(0.9f, t, t, 0.f, 0.f);
+		CHECK(near(track.rate(), corrected));  // the same reading again: nothing
+		track.update(NAN, t, t + 10000, 0.01f, NAN);  // a NaN acceleration does no harm
+		CHECK(near(track.rate(), corrected));
+		CHECK(track.seeing(t + 200000) && !track.seeing(t + 200001));
+		track.update(NAN, t, t + 1000001, 0.f, 0.f);  // a second without the wall: forgotten
+		CHECK(!track.valid());
+	}
+
+	// It begins, and changes surface, on readings that agree; one or two short ones are dust, and
+	// the first surface seen again takes over at once.
+	{
+		WallTrack track;
+		uint64_t t = 1000000;
+		const auto read = [&](float m) {
+			t += 50000;
+			track.update(m, t, t, 0.05f, 0.f);
+		};
+		read(1.f);
+		read(0.4f);
+		read(0.4f);
+		CHECK(!track.valid());
+		read(1.f);
+
+		for (int k = 0; k < 8; k++) { read(1.f); }
+
+		CHECK(track.valid() && near(track.distance(), 1.f));
+
+		for (const float m : {0.46f, 0.57f, 0.5f, 1.f}) { read(m); }  // three that agree, then the wall
+
+		CHECK(near(track.nearest(), 1.f, 0.01f) && near(track.distance(), 1.f, 0.01f));
+
+		for (int k = 0; k < WallTrack::TRACK_VOTES; k++) { read(0.5f); }  // a column
+
+		CHECK(near(track.nearest(), 0.5f, 0.01f) && near(track.distance(), 1.f, 0.01f));
+		// The hover keeps its place to the first surface, and the standoff to the nearer one.
+		RangeHover h;
+		WallTrack wall = seen(1.f);
+		h.start(wall, 0.7f, 0.f, 0.f);
+		CHECK(h.step(track, true, 0.01f) < 0.f && near(h.error(), -0.2f, 0.01f));
+		read(1.f);
+		CHECK(near(track.nearest(), 1.f, 0.01f));
+
+		for (int k = 0; k < WallTrack::TRACK_VOTES; k++) { read(0.5f); }
+
+		track.hold();  // the hover begins at the column: that is the surface to keep from
+		CHECK(near(track.distance(), 0.5f, 0.01f) && near(track.nearest(), 0.5f, 0.01f));
 	}
 
 	// Dust (docs/combined-faults.md): ten minutes of it, the accelerometer right, then 0.3
@@ -419,6 +529,7 @@ int main()
 			InertialVelocity coast;
 			const float dt = 0.01f, drag = 0.05f, bias = 0.03f;
 			float v = 0.6f, y = 0.f, a = 0.f, a_lag = 0.f, v_est = 0.6f;
+			WallTrack track = seen(1.f);
 
 			for (int i = 0; i < 2300; i++) {
 				const float t = static_cast<float>(i) * dt - 3.f;  // the trip at 0
@@ -437,7 +548,7 @@ int main()
 					a_lag = drag * 0.6f;  // the pass at a steady speed
 
 				} else {
-					if (!h.active()) { h.start(1.f, 0.7f, 0.f, drag * 0.6f + 0.12f); }
+					if (!h.active()) { h.start(track, 0.7f, 0.f, drag * 0.6f + 0.12f); }
 
 					const float cmd = h.alongWall(brake ? coast.x() : 0.f);
 					a_lag += (cmd - a_lag) * (dt / (0.15f + dt));
