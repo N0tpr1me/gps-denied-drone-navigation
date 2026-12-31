@@ -47,7 +47,7 @@ RUN python3 -m pip install --break-system-packages "mavsdk==${MAVSDK_VERSION}" \
     && rm -rf /root/.cache/pip
 
 COPY docker/entrypoint.sh docker/hover_test.py docker/add_payload.py docker/damage_prop.py \
-     /opt/sitl/
+     docker/resize_model.py /opt/sitl/
 RUN chmod +x /opt/sitl/entrypoint.sh
 
 # The worlds (wall_slab, bridge_deck, bridge_pier) and the StructureHoldWind system plugin

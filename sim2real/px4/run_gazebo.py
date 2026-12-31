@@ -70,6 +70,7 @@ from eval.metrics import Surface, compute_metrics
 from eval.pass_score import moving_trace, pass_numbers
 from eval.ulog import gazebo_reference, reference_numbers, trace_from_topics
 from eval.ulog import load_topics as load_trace_topics
+from eval.vio_live.server import camera_server
 from sim2real.estimate_bridge.bridge import Rangefinder
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import to_environment
@@ -79,6 +80,7 @@ from sim2real.estimate_bridge.run_estimate import (
     gps_as_expected,
     px4_params_for,
     second_surface,
+    source_fused,
 )
 from sim2real.estimate_bridge.ulog_checks import analyse
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
@@ -94,7 +96,13 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
+from sim2real.gazebo.scenario import (
+    check_drone,
+    load_scenario,
+    model_environment,
+    sample_scenario,
+    vehicle_params,
+)
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -109,8 +117,9 @@ def docker_command(image: str, out: Path, pose: str, altitude: float, hold_s: fl
                    settle_s: float, drift_tol: float, params: list[str], name: str,
                    env: dict[str, str], watch: bool = False, land: str = "structure",
                    cpuset: str | None = None, world: str = WORLD,
-                   flight_args: list[str] | None = None) -> list[str]:
-    """``flight_args``: more sitl_test.py options (a scenario's surface pass)."""
+                   flight_args: list[str] | None = None, sim_speed: float = 1.0) -> list[str]:
+    """``flight_args``: more sitl_test.py options (a scenario's surface pass). ``sim_speed`` below
+    1: the simulation is slowed for a live camera, and the flight script's clock with it."""
     cmd = ["docker", "run", "--rm", "--name", name, *isolation_options(name, cpuset),
            "-v", f"{out}:/out", "-v", f"{REPO_ROOT}:/repo:ro",
            "-e", f"PX4_GZ_WORLD={world}", "-e", f"PX4_GZ_MODEL_POSE={pose}",
@@ -121,7 +130,12 @@ def docker_command(image: str, out: Path, pose: str, altitude: float, hold_s: fl
         cmd += ["-e", f"{k}={v}"]
     if watch:
         cmd += watch_options()
-    cmd += [image, "hold-test", "--altitude", str(altitude), "--hold-s", str(hold_s),
+    script = ["hold-test"]
+    if sim_speed != 1.0:
+        script = ["with-sitl", "python3", "/repo/sim2real/docker/slow_clock.py", str(sim_speed),
+                  "/repo/sim2real/px4/sitl_test.py", "--out", "/out/summary.json",
+                  "--ready-timeout-s", "300"]
+    cmd += [image, *script, "--altitude", str(altitude), "--hold-s", str(hold_s),
             "--settle-s", str(settle_s), "--drift-tol", str(drift_tol), "--land", land]
     for p in params:
         cmd += ["--param", p]
@@ -470,9 +484,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.seed is not None:
         prof = prof.with_seed(args.seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # only an "altitude" anchor changes
+    prof = prof.with_wall(sc)
     if args.rangefinder:
         prof = dataclasses.replace(prof, rangefinder=Rangefinder.for_scenario(sc))
-    px4_params = px4_params_for(prof, args.params)
+    px4_params = {**px4_params_for(prof, args.params), **vehicle_params(sc)}
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(args.runs_dir, f"{stamp}_sitl_hold_{sc.name}_{prof.name}_{commit}")
@@ -496,12 +511,15 @@ def main(argv: list[str] | None = None) -> int:
                          args.settle_s, args.drift_tol, args.param, args.container_name,
                          {**to_environment(px4_params), **model_environment(sc)},
                          watch=args.watch, land=args.land,
-                         cpuset=args.cpuset, world=sc.world, flight_args=flight_args)
+                         cpuset=args.cpuset, world=sc.world, flight_args=flight_args,
+                         sim_speed=prof.sim_speed)
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     if args.watch:
         print("watch live:", watch_url(), "(the view appears once Gazebo is up)", flush=True)
-    flight_status = subprocess.run(cmd).returncode
+    with camera_server(prof, out):
+        flight_status = subprocess.run(cmd).returncode
+    check_drone(sc, out)
 
     report: dict[str, Any] = {
         "scenario": sc.name, "profile": prof.name, "seed": prof.seed, "commit": commit,
@@ -552,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
             report["metrics"] = hold["metrics"]  # where run_baseline's rows read it
             report["gps_free"] = ekf["gps_free"]
             report["gps_ok"] = gps_as_expected(prof, ekf)
-            report["vision_fused"] = ekf["vision_fused"]
+            report["vision_fused"] = source_fused(prof, ekf)
             if "flight" in report:
                 judge_hold_on_truth(report["flight"], hold, args.drift_tol)
                 report["flight_ok"] = bool(report["flight"].get("passed"))

@@ -1,0 +1,22 @@
+# A warehouse (docs/route-places.md): up one aisle 1.7 m wide, across at its end and down the next,
+# then across to the start: 50 m past racks with empty bays, 2.7 m up, the height of the second
+# shelf. A little draught.
+name: warehouse_aisles
+seed: 1
+kind: open
+scene: warehouse
+waypoints:
+  - [0.0, 0.0, 2.7]
+  - [20.85, 0.0, 2.7]
+  - [20.85, 4.1, 2.7]
+  - [0.0, 4.1, 2.7]
+  - [0.0, 0.0, 2.7]
+speed_mps: 1.0
+accel_mps2: 0.5
+end_hold_s: 5.0
+draft: along
+disturbance:
+  mean_speed: [0.0, 0.5]
+  gust_speed: [0.0, 1.0]
+  gust_start: [32.0, 90.0]
+  turb_sigma: [0.0, 0.2]

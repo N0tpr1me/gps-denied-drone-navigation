@@ -293,28 +293,56 @@ HEAVY_ESC_RAD_S = (56.0, 377.0)  # 3600 rpm at full command (assumed; only scale
 HEAVY_VISION_OFFSET_DOWN_M = 0.15  # assumed
 
 
-def scaled_quad(*, mass: float, diagonal: float, prop_radius: float, rotor_thrust: float,
+# What is published (or assumed) of each, by airframe name.
+SIZES: dict[str, dict[str, Any]] = {
+    "small_300g": dict(
+        mass=SMALL_MASS, diagonal=SMALL_DIAGONAL, prop_radius=SMALL_PROP_RADIUS,
+        rotor_thrust=SMALL_ROTOR_THRUST, rotor_mass=SMALL_ROTOR_MASS, tau_up=SMALL_TAU_UP,
+        tau_down=SMALL_TAU_DOWN, esc_rad_s=SMALL_ESC_RAD_S,
+        vision_offset_down_m=SMALL_VISION_OFFSET_DOWN_M),
+    "mid_3kg": dict(
+        mass=MID_MASS, diagonal=MID_DIAGONAL, prop_radius=MID_PROP_RADIUS,
+        rotor_thrust=MID_ROTOR_THRUST, rotor_mass=MID_ROTOR_MASS, tau_up=MID_TAU_UP,
+        tau_down=MID_TAU_DOWN, esc_rad_s=MID_ESC_RAD_S,
+        vision_offset_down_m=MID_VISION_OFFSET_DOWN_M),
+    "heavy_16kg": dict(
+        mass=HEAVY_MASS, diagonal=HEAVY_DIAGONAL, prop_radius=HEAVY_PROP_RADIUS,
+        rotor_thrust=HEAVY_ROTOR_THRUST, rotor_mass=HEAVY_ROTOR_MASS, tau_up=HEAVY_TAU_UP,
+        tau_down=HEAVY_TAU_DOWN, esc_rad_s=HEAVY_ESC_RAD_S,
+        vision_offset_down_m=HEAVY_VISION_OFFSET_DOWN_M),
+}
+
+
+def rotor_model(*, mass: float, diagonal: float, prop_radius: float, rotor_thrust: float,
                 rotor_mass: float, tau_up: float, tau_down: float, esc_rad_s: Any,
                 vision_offset_down_m: float) -> dict[str, Any]:
-    """A quadrotor of another size, built from its published mass, motor-to-motor diagonal,
-    prop size and thrust per rotor, with the rest scaled from the x500 (module docstring):
-    the vehicle, the rate gains a tune would give it, then the PX4 pieces of
-    ``gz_x500_sitl`` and the wind's drag scaled to its frontal area."""
+    """The Gazebo-style rotor model of a quadrotor of another size (``quad_from_rotors``'s
+    arguments but the rate gains), from its published mass, motor-to-motor diagonal, prop size
+    and thrust per rotor, with the rest scaled from the x500 (module docstring).
+    ``sim2real/gazebo/airframe.py`` builds the Gazebo model from the same numbers."""
     arm = diagonal / (2 * math.sqrt(2))  # x and y of each rotor
     base_mass = mass - 4 * rotor_mass
     scale = (base_mass / X500_BASE_MASS) * (arm / 0.174) ** 2
     rotor_scale = (rotor_mass / X500_ROTOR_MASS) * (prop_radius / X500_PROP_RADIUS) ** 2
-    rotors = tuple((math.copysign(arm, x), math.copysign(arm, y), d) for x, y, d in X500_ROTORS)
-    ca_rotors = tuple((math.copysign(arm, x), math.copysign(arm, y), km)
-                      for x, y, km in X500_CA_ROTORS)
-    cfg = quad_from_rotors(
-        base_mass=base_mass, base_inertia=tuple(i * scale for i in X500_BASE_INERTIA),
-        rotor_mass=rotor_mass,
-        rotor_inertia=tuple(i * rotor_scale for i in X500_ROTOR_INERTIA),
-        motor_constant=rotor_thrust / esc_rad_s[1] ** 2,
-        moment_constant=X500_MOMENT_CONSTANT * prop_radius / X500_PROP_RADIUS,
-        tau_up=tau_up, tau_down=tau_down, esc_rad_s=esc_rad_s,
-        rotors=rotors, ca_rotors=ca_rotors, rate_gains=PX4_TUNED_V1_RATE_GAINS)
+    return {
+        "base_mass": base_mass, "base_inertia": tuple(i * scale for i in X500_BASE_INERTIA),
+        "rotor_mass": rotor_mass,
+        "rotor_inertia": tuple(i * rotor_scale for i in X500_ROTOR_INERTIA),
+        "motor_constant": rotor_thrust / esc_rad_s[1] ** 2,
+        "moment_constant": X500_MOMENT_CONSTANT * prop_radius / X500_PROP_RADIUS,
+        "tau_up": tau_up, "tau_down": tau_down, "esc_rad_s": esc_rad_s,
+        "rotors": tuple((math.copysign(arm, x), math.copysign(arm, y), d)
+                        for x, y, d in X500_ROTORS),
+        "ca_rotors": tuple((math.copysign(arm, x), math.copysign(arm, y), km)
+                           for x, y, km in X500_CA_ROTORS),
+    }
+
+
+def scaled_quad(**size: Any) -> dict[str, Any]:
+    """A quadrotor of another size (:func:`rotor_model`'s arguments): the vehicle, the rate
+    gains a tune would give it, then the PX4 pieces of ``gz_x500_sitl`` and the wind's drag
+    scaled to its frontal area."""
+    cfg = quad_from_rotors(**rotor_model(**size), rate_gains=PX4_TUNED_V1_RATE_GAINS)
     # Autotune's equal rise time: the x500's loop gain per axis, every PID term alike; with
     # rotors slower than the x500's the loop is slower in proportion (it cannot outrun them).
     x500 = gz_x500()
@@ -329,37 +357,25 @@ def scaled_quad(*, mass: float, diagonal: float, prop_radius: float, rotor_thrus
                             for k in ("gyro_cutoff_hz", "yaw_torque_cutoff_hz")})
     cfg["dt"] = sitl["dt"]
     cfg["fusion"] = dict(sitl["fusion"])
-    cfg["vision_offset_down_m"] = vision_offset_down_m
-    area = (diagonal / X500_DIAGONAL) ** 2
+    cfg["vision_offset_down_m"] = size["vision_offset_down_m"]
+    area = (size["diagonal"] / X500_DIAGONAL) ** 2
     cfg["disturbance"] = {"k_quad": (0.8 * NOMINAL_K_QUAD * area, 1.2 * NOMINAL_K_QUAD * area)}
     return cfg
 
 
 def small_300g() -> dict[str, Any]:
     """The ``small_300g`` config mapping (module docstring)."""
-    return scaled_quad(
-        mass=SMALL_MASS, diagonal=SMALL_DIAGONAL, prop_radius=SMALL_PROP_RADIUS,
-        rotor_thrust=SMALL_ROTOR_THRUST, rotor_mass=SMALL_ROTOR_MASS, tau_up=SMALL_TAU_UP,
-        tau_down=SMALL_TAU_DOWN, esc_rad_s=SMALL_ESC_RAD_S,
-        vision_offset_down_m=SMALL_VISION_OFFSET_DOWN_M)
+    return scaled_quad(**SIZES["small_300g"])
 
 
 def mid_3kg() -> dict[str, Any]:
     """The ``mid_3kg`` config mapping (module docstring)."""
-    return scaled_quad(
-        mass=MID_MASS, diagonal=MID_DIAGONAL, prop_radius=MID_PROP_RADIUS,
-        rotor_thrust=MID_ROTOR_THRUST, rotor_mass=MID_ROTOR_MASS, tau_up=MID_TAU_UP,
-        tau_down=MID_TAU_DOWN, esc_rad_s=MID_ESC_RAD_S,
-        vision_offset_down_m=MID_VISION_OFFSET_DOWN_M)
+    return scaled_quad(**SIZES["mid_3kg"])
 
 
 def heavy_16kg() -> dict[str, Any]:
     """The ``heavy_16kg`` config mapping (module docstring)."""
-    return scaled_quad(
-        mass=HEAVY_MASS, diagonal=HEAVY_DIAGONAL, prop_radius=HEAVY_PROP_RADIUS,
-        rotor_thrust=HEAVY_ROTOR_THRUST, rotor_mass=HEAVY_ROTOR_MASS, tau_up=HEAVY_TAU_UP,
-        tau_down=HEAVY_TAU_DOWN, esc_rad_s=HEAVY_ESC_RAD_S,
-        vision_offset_down_m=HEAVY_VISION_OFFSET_DOWN_M)
+    return scaled_quad(**SIZES["heavy_16kg"])
 
 
 AIRFRAMES = {

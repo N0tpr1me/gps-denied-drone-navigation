@@ -21,7 +21,8 @@ when ``params.policies`` maps names to ``policy.onnx`` files), on each condition
 ``params.yardsticks`` false leaves the yardsticks out, for more policies on routes they have
 already been scored on (the seed fixes the routes), and a list names the ones to fly.
 ``params.first_only`` scores each env's first flight only and writes every flight to
-``flights_<set>.json``, for sets where many crash and flight-by-flight comparisons.
+``flights_<set>.json``, for sets where many crash and flight-by-flight comparisons. A set with a
+``route_file`` flies that Gazebo route (``eval/route_places.py``) instead of random ones.
 """
 
 from __future__ import annotations
@@ -143,10 +144,12 @@ def compare(cfg: RouteFollowConfig,
             policy: Callable[[RouteFollowEnv], Any] | dict[str, Callable] | None, *,
             num_envs: int, episodes: int, seed: int, device: str = "cpu",
             sim: str = "torch", yardsticks: bool | list[str] = True, first_only: bool = False,
-            keep: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, dict[str, Any]]:
+            keep: dict[str, list[dict[str, Any]]] | None = None,
+            route_file: str | None = None) -> dict[str, dict[str, Any]]:
     """Headline per controller (``policy`` first when given, or each of a name -> maker
     mapping of policies, then the yardsticks, or the named ones). ``first_only`` and ``keep``
-    (controller -> its rows): ``score_controller``."""
+    (controller -> its rows): ``score_controller``. ``route_file``: every drone on that Gazebo
+    route instead of its own draw (``eval/route_places.py``)."""
     if policy is None:
         policy = {}
     elif not isinstance(policy, dict):
@@ -156,7 +159,14 @@ def compare(cfg: RouteFollowConfig,
     makers = policy | {name: YARDSTICKS[name] for name in yardsticks}
     out = {}
     for name, make in makers.items():
-        env = RouteFollowEnv(cfg, num_envs, seed=seed, device=device, sim=sim)
+        if route_file:
+            from eval.route_places import PlaceEnv
+            from sim2real.route_follow.world import load_route_world
+
+            env = PlaceEnv(cfg, load_route_world(route_file), num_envs, seed=seed, device=device,
+                           sim=sim)
+        else:
+            env = RouteFollowEnv(cfg, num_envs, seed=seed, device=device, sim=sim)
         rows = None if keep is None else keep.setdefault(name, [])
         out[name] = score_controller(env, make(env), episodes, first_only, rows)
     return out
@@ -205,7 +215,7 @@ def run(cfg: dict[str, Any], device: str, writer: RunWriter) -> dict[str, Any]:
         res = compare(env_cfg, policy, num_envs=int(p["num_envs"]),
                       episodes=int(p.get("episodes", 1)), seed=seed + i, device=device,
                       sim=str(p.get("sim", "torch")), yardsticks=p.get("yardsticks", True),
-                      first_only=first_only, keep=rows)
+                      first_only=first_only, keep=rows, route_file=s.get("route_file"))
         if rows is not None:
             (Path(writer.run_dir) / f"flights_{s['name']}.json").write_text(json.dumps(rows))
         for ctl, h in res.items():

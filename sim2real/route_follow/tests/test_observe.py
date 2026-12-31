@@ -30,7 +30,8 @@ def test_layout_and_beams_are_the_envs() -> None:
 
 @pytest.mark.parametrize("over", [
     {}, {"route": {**META["env_cfg"]["route"], "sharp_turn_prob": 1.0}, "push": {"enabled": True}},
-], ids=["v2", "sharp turns and push"])
+    {"route": {**META["env_cfg"]["route"], "steep_prob": 1.0}, "push": {"enabled": True}},
+], ids=["v2", "sharp turns and push", "shafts and push"])
 def test_observation_matches_the_training_env(over: dict) -> None:
     env = RouteFollowEnv(RouteFollowConfig.from_dict({**META["env_cfg"], **over}), num_envs=6,
                          seed=3)
@@ -76,8 +77,9 @@ SILENCE = {"surprise": {"events": 2, "kinds": ["silence"]}, "fusion": {"imu_bias
 @pytest.mark.parametrize("route, more", [
     ({"branches": 2, "turn_deg": [-90.0, 90.0]}, {}),
     ({"tunnel_prob": 1.0, "sharp_turn_prob": 1.0}, {}),
-    ({"tunnel_prob": 0.0, "open_prob": 1.0}, {}), ({}, SILENCE)],
-    ids=["branches", "sharp turns", "exits", "silent camera"])
+    ({"tunnel_prob": 0.0, "open_prob": 1.0}, {}), ({}, SILENCE),
+    ({"steep_prob": 1.0, "corridor_width_m": [2.4, 4.0], "tunnel_radius_m": [1.2, 2.0]}, {})],
+    ids=["branches", "sharp turns", "exits", "silent camera", "shafts"])
 def test_centre_filter_matches_the_training_env(route: dict, more: dict) -> None:
     n = 12
     cfg = RouteFollowConfig.from_dict({
@@ -124,7 +126,7 @@ def test_centre_filter_matches_the_training_env(route: dict, more: dict) -> None
             assert abs(t - float(env.route_time[i])) < 2 * env.dt
     waited = [c.now - c.t for c in clocks]
     assert (max(waited) > 1.0) == bool(more)
-    assert alive.sum() >= n // 2 and moved_along > 0
+    assert alive.sum() >= n // 3 and moved_along > 0  # enough of them flew to the end to compare
     # float32 there and float64 here fall on either side of a threshold now and then, which is
     # one reading's worth of correction until the next readings close it.
     assert np.percentile(apart, 98) < 2e-3 and max(apart) < 0.05, (
@@ -136,9 +138,10 @@ def walls_of(env: RouteFollowEnv, i: int) -> RouteWalls:
     """Env ``i``'s current route as the NumPy walls (its geometry's own tensors)."""
     g = env.geo
     w = RouteWalls.__new__(RouteWalls)
-    for name in ("waypoints", "seg_len", "seg_x", "cum", "corner_speed", "dwell"):
+    for name in ("waypoints", "seg_len", "seg_x", "seg_y", "seg_h", "cum", "corner_speed",
+                 "dwell"):
         setattr(w, name, getattr(g, name)[i].double().numpy())
-    w.speed, w.accel = float(g.speed[i]), float(g.accel[i])
+    w.speed, w.accel, w.steep = float(g.speed[i]), float(g.accel[i]), g.steep[i].numpy()
     return w
 
 

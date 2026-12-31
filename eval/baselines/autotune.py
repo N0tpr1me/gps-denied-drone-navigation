@@ -2,6 +2,8 @@
 
     python -m eval.baselines.autotune
     python -m eval.baselines.autotune --params eval/baselines/px4_tuned_v1.params  # re-check
+    python -m eval.baselines.autotune --scenario autotune_open_calm_small_300g \
+        --params <python -m sim2real.gazebo.airframe small_300g>   # another drone's own tune
 
 Flies ``autotune_open_calm`` (still air, 4 m from the wall) on the clean vision estimate
 with the EKF2 settings of ``--params`` plus ``MC_AT_EN 1`` and ``MC_AT_APPLY 1``, through the
@@ -30,7 +32,12 @@ from sim2real.estimate_bridge.params import FLOAT, read_params, to_environment
 from sim2real.estimate_bridge.run_estimate import DEFAULT_PARAMS
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import DEFAULT_IMAGE, git_commit
-from sim2real.gazebo.scenario import load_scenario, sample_scenario
+from sim2real.gazebo.scenario import (
+    load_scenario,
+    model_environment,
+    sample_scenario,
+    vehicle_params,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AUTOTUNE_PARAMS = {"MC_AT_EN": 1, "MC_AT_APPLY": 1}
@@ -55,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     sc, prof = load_scenario(args.scenario), load_profile(args.profile)
     extra = {k: float(v) if "." in v else int(v)
              for k, v in (item.split("=", 1) for item in args.set)}
-    px4_params = {**read_params(args.params), **AUTOTUNE_PARAMS, **extra}
+    px4_params = {**read_params(args.params), **vehicle_params(sc), **AUTOTUNE_PARAMS, **extra}
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = REPO_ROOT / "runs" / f"{stamp}_px4_autotune_{commit}"
@@ -74,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
            "-e", "STRUCTURE_HOLD_WIND_PARAMS=/out/wind_params.txt",
            "-e", "STRUCTURE_HOLD_WIND_TRACE=/out/wind_trace.csv",
            "-e", "ESTIMATE_BRIDGE_PROFILE=/out/estimate_config.yaml"]
-    for k, v in to_environment(px4_params).items():
+    for k, v in {**to_environment(px4_params), **model_environment(sc)}.items():
         cmd += ["-e", f"{k}={v}"]
     cmd += [args.image, "with-sitl", "python3", "/repo/eval/baselines/autotune_flight.py",
             "--out", "/out/autotune.json", "--altitude", str(sc.hover.altitude)]

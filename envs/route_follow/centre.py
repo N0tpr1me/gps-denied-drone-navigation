@@ -43,6 +43,10 @@ a beam hits serves as a mark that stands still (``_marks``): the wall ahead for 
 side walls where they cannot be paired once the drone waits (``WaitInput``). When the camera is back
 the estimate jumps to it, and what was learned since it went is let go.
 
+**Up a shaft.** The up and down beams look along it, so the place across it that the side beams do
+not see is the forward beam's (``_shaft``): in a round or square shaft the wall in front belongs
+as far away as the side walls. In a steep pipe the up and down beams still cross it, at a slant.
+
 Out in the open the offset is let go, and the ground stays no nearer than the floor was.
 
 What it assumes is what the range inputs and the centring yardstick always assumed: the route
@@ -60,9 +64,13 @@ import math
 import torch
 
 from envs.route_follow.config import CentreInput
+from envs.route_follow.routes import STEEP_DEG
 
 # (the beam towards plus, the one towards minus, the body axis they lie on): RANGE_DIRS.
 PAIRS = ((1, 2, 1), (3, 4, 2))
+STEEP_RISE = math.sin(math.radians(STEEP_DEG))
+PLUMB_RISE = 0.95  # a passage that rises more than this per metre is a shaft
+STEEP_COS = 0.5  # the up and down beams are used up to this slant in a steep pipe
 
 
 class CentreFilter:
@@ -129,6 +137,8 @@ class CentreFilter:
         self.last, r = last[:, 1:], last.median(1).values
         ok = torch.isfinite(r)
         straight = half > 0.5 * self.width
+        rise = frame[:, 2, 0].abs()
+        steep, plumb = rise > STEEP_RISE, rise > PLUMB_RISE
         lone = stale & (moved <= 1e-6)
         for i, (plus, minus, ax) in enumerate(PAIRS):
             across = frame[:, :, 1 + i]
@@ -136,7 +146,8 @@ class CentreFilter:
             ahead = cos > 0  # else the drone faces back along the passage
             a = torch.where(ahead, r[:, plus], r[:, minus]) * cos.abs()
             b = torch.where(ahead, r[:, minus], r[:, plus]) * cos.abs()
-            seen = ok[:, plus] & ok[:, minus] & (cos.abs() > c.min_cos) & straight[:, i]
+            slant = torch.where(steep, STEEP_COS, c.min_cos) if i else c.min_cos
+            seen = ok[:, plus] & ok[:, minus] & (cos.abs() > slant) & straight[:, i]
             y = ((pos + self.offset - line) * across).sum(-1)
             wall_a, wall_b = y + a, y - b
             # The first reading: a little off the middle is the estimate's error since the
@@ -171,21 +182,23 @@ class CentreFilter:
             both = stale | (seen & near & (i == 0))
             self.rate -= gains[i][1] * (share * both)[:, None] * err
             self._forget(torch.where(both, 0.0, fade), across)
-            lone = lone & ~seen if i == 0 else lone
+            if i == 0:
+                lone, known = lone & ~seen, seen & near
             self.width[:, i] = torch.where(seen, width, self.width[:, i])
             self.new_width[:, i] = torch.where(seen, new, self.new_width[:, i])
             self.new_for[:, i] = torch.where(seen, belief, self.new_for[:, i])
+        self._shaft(gain, rate_gain * share, pos, line, frame, body, r, plumb & known & ok[:, 0])
         self.widest = torch.maximum(self.widest, self.width[:, 0])
         solid = self._solid(moved, pos, body, r, ok)
         down = self._ahead(gain, rate_gain * stale, pos, line, frame, left, turn, body, r, ok,
                            solid)
         self._marks(gain, rate_gain, pos, body, r, ok,
-                    torch.stack([stale & down, lone, lone], -1))
+                    torch.stack([stale & (down | plumb), lone, lone], -1))
         # Out in the open (the floor still there and no roof) a GPS fix takes over from the drift
         # the offset stood for, so it is let go. The ground stays no nearer than the passage's
         # floor was: EKF2 steps its height by up to a metre when that fix comes, and with no roof
         # to hit, up is the safe way out.
-        self.open_s = torch.where(ok[:, 4] & ~ok[:, 3], self.open_s + dt, 0.0)
+        self.open_s = torch.where(ok[:, 4] & ~ok[:, 3] & ~steep, self.open_s + dt, 0.0)
         in_open = self.open_s > c.open_after_s
         self.offset *= torch.where(in_open, math.exp(-dt / c.open_tau_s), 1.0)[:, None]
         up = frame[:, :, 2]
@@ -197,6 +210,22 @@ class CentreFilter:
 
     def _forget(self, share: torch.Tensor, axis: torch.Tensor) -> None:
         self.rate -= (share * (self.rate * axis).sum(-1))[:, None] * axis
+
+    def _shaft(self, gain: float, rate_gain: torch.Tensor, pos: torch.Tensor,
+               line: torch.Tensor, frame: torch.Tensor, body: torch.Tensor, r: torch.Tensor,
+               use: torch.Tensor) -> None:
+        """In a shaft whose width is known, the wall in front as far off as the side walls. A
+        shaft that is no wider in front than ``start_max_m`` allows is round or square; in any
+        other the route is not where the front wall would put it, and nothing is done."""
+        c = self.cfg
+        level = -torch.sign(frame[:, 2, 0])[:, None] * frame[:, :, 2]  # the way the drone faces
+        cos = (body[:, :, 0] * level).sum(-1)
+        reach = torch.where(use, r[:, 0], torch.zeros_like(r[:, 0]))
+        err = ((pos + self.offset - line) * level).sum(-1) + reach * cos - 0.5 * self.width[:, 0]
+        use = use & (cos > c.ahead_cos) & (err.abs() <= c.start_max_m)
+        err = torch.where(use, err.clamp(-c.max_step_m, c.max_step_m), 0.0)[:, None] * level
+        self.offset -= gain * err
+        self.rate -= rate_gain[:, None] * err
 
     def _solid(self, moved: torch.Tensor, pos: torch.Tensor, body: torch.Tensor,
                r: torch.Tensor, ok: torch.Tensor) -> torch.Tensor:

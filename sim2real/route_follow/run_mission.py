@@ -75,7 +75,11 @@ from eval.baselines.run_baseline import cpu_slots, host_label
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.gps import enu_to_lat_lon_alt
 from sim2real.estimate_bridge.params import read_params, to_environment
-from sim2real.estimate_bridge.run_estimate import gps_as_expected, px4_params_for
+from sim2real.estimate_bridge.run_estimate import (
+    gps_as_expected,
+    px4_params_for,
+    source_fused,
+)
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import (
@@ -188,7 +192,7 @@ def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = N
                 "hover_thrust_n": cfg.quad.mass * GRAVITY,
                 "thrust_cmd_range": list(cfg.actuation.thrust_cmd_range),
                 **({} if rw.events is None else {"events": rw.events.listed()})}
-    pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from)
+    pack(path, rw.routes, parse_mlp(onnx), settings, rw.open_from, rw.solids)
     return settings
 
 
@@ -373,7 +377,7 @@ def fly_one(rw: RouteWorld, profile: str, seed: int, params_path: Path, image: s
             ekf = scored["ekf"]
             report["gps_free"] = bool(ekf["gps_free"])
             report["gps_as_expected"] = gps_as_expected(prof, ekf)
-            report["vision_fused"] = bool(ekf["vision_fused"])
+            report["vision_fused"] = source_fused(prof, ekf)
             report["failsafe_fraction"] = (ekf.get("modes") or {}).get("failsafe_fraction")
             report["modes"] = (ekf.get("modes") or {}).get("sequence")
         except Exception as exc:  # the flight happened; record why scoring failed

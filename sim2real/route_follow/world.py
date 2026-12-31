@@ -9,7 +9,9 @@ systems and wind plugin) with the wall-and-slab structure replaced by the route'
 
     name: tunnel_bend
     seed: 1                  # the wind draw; run_mission's --scenario-seed overrides it
-    kind: tunnel             # tunnel (round), corridor (rectangle) or arched (a mine drift)
+    kind: tunnel             # tunnel (round), corridor (rectangle), arched (a mine drift) or
+                             # open (over the ground, among the boxes of a scene)
+    scene: warehouse         # open: which boxes (scenes.py)
     radius_m: 1.5            # tunnel
     width_m: 3.0             # corridor and arched
     height_m: 2.6
@@ -28,6 +30,8 @@ systems and wind plugin) with the wall-and-slab structure replaced by the route'
     wind_inside: 0.1         # with open_from: the share of the wind that gets into the tunnel
     branches:                # optional side tunnels, corridor only: metres along the segment to
       - {segment: 0, at_m: 8, side: left, length_m: 5, scale: 0.8}  # the opening's middle
+    events:                  # optional: what goes wrong on the way, envs/route_follow/surprise.py's
+      - {kind: fog, at_s: 0, duration_s: 90, size: 0.25}  # kinds; beam and direction as there
 
 **The walls are drawn, not solid.** Gazebo shows them (watch image) but they have no
 collision: a wall contact is judged on the true position against the route's exact walls,
@@ -64,13 +68,14 @@ from envs.disturbance import DisturbanceConfig, DisturbanceParams, sample_params
 from envs.disturbance.core import WindZone
 from envs.route_follow.config import tunnel_air
 from envs.route_follow.routes import Routes, corner_speeds, plan_speeds
-from envs.route_follow.surprise import Events
+from envs.route_follow.surprise import NAMES, Events
+from sim2real.route_follow.scenes import SCENES, Solids
 from sim2real.route_follow.walls import RouteWalls, left_of
 
 HERE = Path(__file__).resolve().parent
 ROUTE_DIR = HERE / "routes"
 TEMPLATE = HERE.parent / "gazebo" / "worlds" / "wall_slab.sdf"
-KINDS = ("tunnel", "corridor", "arched")
+KINDS = ("tunnel", "corridor", "arched", "open")
 # The four routes of the Mission baseline (docs/route-follow.md), and what a batch flies when no
 # route is named. The other files in routes/ are single scenarios, each with its own page.
 BENCHMARK = ("corridor_ramp", "drift_arched", "pipe_narrow", "tunnel_bend")
@@ -94,10 +99,11 @@ class RouteWorld:
     open_from: int | None = None  # the waypoint where the tunnel ends
     wind_inside: float = 0.1  # the share of the wind inside the tunnel, with open_from
     events: Events | None = None  # what goes wrong on the way (surprise.py)
+    solids: Solids | None = None  # kind open: the boxes (scenes.py)
 
     @property
     def walls(self) -> RouteWalls:
-        return RouteWalls(self.routes, open_from=self.open_from)
+        return RouteWalls(self.routes, open_from=self.open_from, solids=self.solids)
 
     @property
     def world_name(self) -> str:
@@ -153,13 +159,17 @@ def route_world_from_dict(d: dict[str, Any]) -> RouteWorld:
     d = dict(d)
     known = {"name", "seed", "kind", "radius_m", "width_m", "height_m", "waypoints",
              "segment_scale", "speed_mps", "accel_mps2", "corner_speed_min_frac",
-             "end_hold_s", "draft", "disturbance", "open_from", "wind_inside", "branches"}
+             "end_hold_s", "draft", "disturbance", "open_from", "wind_inside", "branches",
+             "scene", "events"}
     unknown = set(d) - known
     if unknown:
         raise ValueError(f"unknown route world keys: {sorted(unknown)}")
     kind = str(d.get("kind", "tunnel"))
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
+    if (kind == "open") != (d.get("scene") in SCENES):
+        raise ValueError(f"kind open, and only that, needs a scene: one of {sorted(SCENES)}")
+    solids = SCENES[d["scene"]]() if kind == "open" else None
     wp = np.asarray(d["waypoints"], dtype=float)
     if wp.ndim != 2 or wp.shape[1] != 3 or len(wp) < 2:
         raise ValueError("waypoints need at least two [x, y, z] points")
@@ -191,12 +201,13 @@ def route_world_from_dict(d: dict[str, Any]) -> RouteWorld:
                     **_branches(d.get("branches") or [], wp, kind))
     open_from = d.get("open_from")
     if open_from is not None:
-        if kind != "tunnel" or not 0 < int(open_from) < s:
-            raise ValueError("open_from is a tunnel's waypoint, neither the first nor the last")
+        if kind not in ("tunnel", "open") or not 0 < int(open_from) < s:
+            raise ValueError("open_from is a tunnel's or a scene's waypoint, neither the first "
+                             "nor the last")
         if abs(wp[int(open_from), 2] - wp[int(open_from) - 1, 2]) > 1e-6:
             raise ValueError("the tunnel must be level where it opens")
     # The floor is the ground: the lowest point of each segment's cross-section at or above 0.
-    half = radius if kind == "tunnel" else half_h
+    half = {"tunnel": radius, "open": 0.5}.get(kind, half_h)
     floor = np.minimum(wp[:-1, 2], wp[1:, 2]) - half * scale
     if np.any(floor[:open_from] < -FLOOR_TOL_M):
         raise ValueError(f"the route dips {-floor.min():.2f} m into the ground: raise its "
@@ -216,7 +227,22 @@ def route_world_from_dict(d: dict[str, Any]) -> RouteWorld:
                       routes=routes, end_hold_s=float(d.get("end_hold_s", 5.0)),
                       disturbance=dist, draft_heading_deg=heading,
                       open_from=None if open_from is None else int(open_from),
-                      wind_inside=float(d.get("wind_inside", 0.1)))
+                      wind_inside=float(d.get("wind_inside", 0.1)), solids=solids,
+                      events=_events(d.get("events") or []))
+
+
+def _events(items: list[dict[str, Any]]) -> Events | None:
+    if not items:
+        return None
+    unknown = {k for e in items for k in e} - {"kind", "at_s", "duration_s", "size", "direction",
+                                               "beam"}
+    if unknown:
+        raise ValueError(f"unknown event keys: {sorted(unknown)}")
+    col = lambda k, default: np.array([[e.get(k, default) for e in items]])  # noqa: E731
+    return Events(kind=np.array([[NAMES.index(e["kind"]) for e in items]]),
+                  at=col("at_s", 0.0).astype(float), duration=col("duration_s", math.inf),
+                  size=col("size", 1.0).astype(float),
+                  direction=col("direction", [1.0, 0.0, 0.0]).astype(float), beam=col("beam", 0))
 
 
 def _branches(items: list[dict[str, Any]], wp: np.ndarray, kind: str) -> dict[str, np.ndarray]:
@@ -328,6 +354,10 @@ def wall_panels(rw: RouteWorld) -> list[str]:
     """The route's walls as thin visual boxes: a 16-sided tube per tunnel segment; walls,
     floor and ceiling (or an arched roof) per corridor segment, mitred at the corners, with
     end walls where the mock's boxes end."""
+    if rw.solids is not None:
+        s = rw.solids
+        return [_panel(i, c, rot, tuple(2 * h), "0.55 0.55 0.5")
+                for i, (c, h, rot) in enumerate(zip(s.center, s.half, s.rot, strict=True))]
     w = rw.walls
     wp, turn = w.waypoints, _turns(w.waypoints)
     out: list[str] = []
