@@ -29,6 +29,8 @@ below is ``CleanInertial.hpp`` (``SH_WD_SLOW_DV``, docs/slow-drift.md) as the mo
 vio_runaway_limits.yaml``, docs/runaway-limit.md), and ``replay`` runs them over a flight's log:
 
     python -m eval.vio_runaway replay <flight.ulg> 0.8 0.6 0.4
+
+``params.only`` runs some of the sets (parts of a long config side by side).
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ WINDOW_US = 3_000_000
 IMU_GAP_US = 500_000
 FIX_GAP_US = 2_000_000
 TRIP_SLOTS = 2
-LEVEL_TAU_S = 3.0  # CleanInertial.hpp's average of EKF2's level
+LEVEL_TAU_S = 8.0  # CleanInertial.hpp's average of EKF2's level
 
 
 class RunawayFix:
@@ -136,11 +138,7 @@ class RunawayFix:
         full = idx[self.count[idx] > self.slots]
         if full.size == 0:
             return
-        newest = (self.head[full] - 1) % (self.slots + 1)
-        span = self.ring_t[full, newest] - self.ring_t[full, self.head[full]]
-        scale = np.where(span > self.window_us, self.window_us / np.maximum(span, 1), 1.0)
-        change = self.ring[full, newest] - self.ring[full, self.head[full]]
-        d = scale * np.linalg.norm(change + self._known(full, span * 1e-6), axis=1)
+        d = np.linalg.norm(self._ran_off(full), axis=1)
         self.disagreement[full] = d
         # TRIP_SLOTS (2) in a row over the limit: the lower of the two is what the limit must beat.
         self.level[full] = np.maximum(self.level[full], np.minimum(self.last[full], d))
@@ -149,21 +147,26 @@ class RunawayFix:
         self.over[full] = np.where(over, self.over[full] + 1, 0)
         self.runaway[full] |= self.over[full] >= TRIP_SLOTS
 
-    def _known(self, full: np.ndarray, span_s: np.ndarray) -> Any:
-        """What of the change over the window is not the VIO's: nothing, for this check."""
-        return 0.0
+    def _ran_off(self, full: np.ndarray) -> np.ndarray:
+        """The change of the VIO's velocity error over the window."""
+        newest = (self.head[full] - 1) % (self.slots + 1)
+        span = self.ring_t[full, newest] - self.ring_t[full, self.head[full]]
+        scale = np.where(span > self.window_us, self.window_us / np.maximum(span, 1), 1.0)
+        return scale[:, None] * (self.ring[full, newest] - self.ring[full, self.head[full]])
 
 
 class SlowRunaway(RunawayFix):
-    """``CleanInertial.hpp`` for the mock: the same slots over 6 s, against an IMU nothing
-    corrects. ``inertial`` takes the acceleration before EKF2's correction; what EKF2 held that
-    correction to be (its level and accelerometer bias, ``ekf``) counts as it was over the
-    seconds before the window began, and the attitude carried on from there turns by
-    ``gyro_error`` (rad/s: what is wrong with EKF2's gyro bias, as the lean it makes north and
-    east)."""
+    """``CleanInertial.hpp`` for the mock: how steadily the VIO's velocity runs off over 6 s from
+    an IMU nothing corrects, less half of what it did in the 6 s before. ``inertial`` takes the
+    acceleration before EKF2's correction; what EKF2 held that correction to be (its level and
+    accelerometer bias, ``ekf``) counts as it was, averaged, when the window began, and the
+    attitude carried on from there turns by ``gyro_error`` (rad/s: what is wrong with EKF2's
+    gyro bias, as the lean it makes north and east)."""
 
-    slots = 24
+    window = 24
+    slots = 2 * window
     window_us = 6_000_000
+    prior = 0.5
 
     def __init__(self, n: int, limit_mps: Any, gyro_error: np.ndarray | None = None):
         super().__init__(n, limit_mps)
@@ -180,9 +183,20 @@ class SlowRunaway(RunawayFix):
         self.ring_c[m, self.head[m]] = self.correction[m]
         super()._close(m)
 
-    def _known(self, full: np.ndarray, span_s: np.ndarray) -> Any:
-        h = span_s[:, None]
-        return self.ring_c[full, self.head[full]] * h - 0.5 * 9.81 * self.gyro_error[full] * h * h
+    def _ran_off(self, full: np.ndarray) -> np.ndarray:
+        order = (self.head[full, None] + np.arange(self.slots + 1)) % (self.slots + 1)
+        at = full[:, None]
+        start = order[:, self.window]  # the slot the latest window begins with
+        h = ((self.ring_t[at, order] - self.ring_t[full, start][:, None]) * 1e-6)[..., None]
+        e = (self.ring[at, order] + self.ring_c[full, start][:, None] * h
+             - 0.5 * 9.81 * self.gyro_error[at] * h * h)
+
+        def slope(part: slice) -> np.ndarray:
+            w = h[:, part] - h[:, part].mean(1, keepdims=True)
+            return (w * e[:, part]).sum(1) / (w * w).sum(1)
+
+        return self.window_us * 1e-6 * (slope(slice(self.window, None))
+                                        - self.prior * slope(slice(self.window + 1)))
 
 
 def fly_set(env: Any, controller: Any, p: dict[str, Any], seed: int,
@@ -357,6 +371,8 @@ def run(cfg: dict[str, Any], device: str, writer: Any) -> dict[str, Any]:
     t0 = time.perf_counter()
     step = 0
     for s in p["sets"]:
+        if p.get("only") and s["name"] not in p["only"]:
+            continue
         env_over = merge(p["base_env"], s.get("env"))
         if p.get("episode_length_s") is not None:  # the smoke's shorter flights
             env_over["episode_length_s"] = float(p["episode_length_s"])

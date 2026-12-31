@@ -11,7 +11,7 @@ expected_hours: 0.8
 gpus: 1
 params:
   limits_mps: [0.8]
-  slow_limits_mps: [0.8, 0.9, 1.0, 1.2]
+  slow_limits_mps: [0.7, 0.8, 0.9, 1.0]
   gyro_error_dps: 0.05
   fix_rate_hz: 50.0
   imu_bias_mps2: 0.1

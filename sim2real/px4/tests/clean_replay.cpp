@@ -1,5 +1,5 @@
 // Replays one flight's IMU, EKF2 and fix samples through CleanInertial.hpp, for
-// eval/slow_drift.py. One sample per line of numbers on stdin, the first a kind:
+// eval/tests/test_vio_runaway.py. One sample per line of numbers on stdin, the first a kind:
 //   0 <limit m/s>                                     first line
 //   1 <t_us> <gyro 3> <accel 3>                       an IMU sample (sensor_combined)
 //   2 <t_us> <q 4> <reset counter> <v 3>              EKF2's attitude and velocity

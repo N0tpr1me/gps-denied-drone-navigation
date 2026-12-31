@@ -8,25 +8,30 @@
  * well, and after an alarm EKF2's velocity along the wall has the wrong sign
  * (docs/slow-drift.md).
  *
- * What EKF2 cannot change is its attitude of six seconds ago. This class runs the raw gyro and
+ * What EKF2 cannot change is what it held to be level seconds ago. This class runs the raw gyro and
  * accelerometer on in a frame of their own that nothing corrects. Every slot of 0.25 s it notes
- * how that frame lay in EKF2's (north, east, down) at the time. Seen from such a slot on, the
- * change of velocity is the inertial sensors' alone:
+ * how that frame lay in EKF2's (north, east, down) at the time, averaged over the seconds before.
+ * Seen from such a slot on, the change of velocity is the inertial sensors' alone:
  *
- *     dv = R(slot) (V_now - V_slot) + g t      (R averaged over the seconds before the slot)
+ *     dv = R(slot) (V_now - V_slot) + g t
  *
- *   - fix() compares the VIO's velocity with it over WINDOW_US. A runaway of a m/s^2 shows as a
- *     times 6 s, about six seconds after it began; once the window has begun later than it did,
- *     EKF2's level at the slot hides it here as well. Past the limit for two slots in a row it is
- *     a runaway, until the VIO reports a restart or the vehicle disarms (as RunawayFix).
+ *   - fix() asks how steadily the VIO's velocity has run off from that over the last WINDOW: the
+ *     slope of the difference (least squares, so that dust does little), as m/s over the 6 s. A
+ *     level that is wrong at the slot makes a slope as well, but it made the same one in the 6 s
+ *     before: PRIOR of that is taken off (all of it would bring in twice the gyro's bias), and
+ *     until there is such a window, 13 s from the start or a restart, it says nothing: EKF2's
+ *     biases may not have settled either. A runaway of a m/s^2 shows as a times 6 s, about six
+ *     seconds after it began, and fades as the slots before it go. Past the limit for two slots
+ *     in a row it is a runaway, until the VIO reports a restart or the vehicle disarms (as
+ *     RunawayFix).
  *   - hold() is called when an alarm has come, from whichever check: the oldest slot kept, from
  *     before the runaway, stays the reference. velocity() then says how the vehicle really moves,
  *     and lean() puts right the level PX4 leans it by, which is EKF2's and still wrong. The error
  *     grows with the gyro's bias (0.03 deg/s makes 0.25 m/s in 10 s and 1 m/s in 20 s), so both
  *     count for less with time, and after a minute it lets go.
  *
- * What bounds it: an attitude 0.5 deg wrong at the slot is 0.5 m/s after 6 s, a gyro bias
- * 0.1 deg/s wrong 0.3 m/s. A VIO that drifts off with less than about 0.15 m/s^2 stays hidden.
+ * What bounds it: a gyro bias EKF2 has wrong by 0.1 deg/s is 0.45 m/s. A VIO that drifts off with
+ * less than about 0.17 m/s^2 stays under the limit.
  *
  * Plain C++, no PX4 headers, no heap: tests/test_clean_inertial.cpp.
  */
@@ -44,17 +49,19 @@ class CleanInertial
 public:
 	static constexpr float GRAVITY = 9.80665f;
 	static constexpr uint64_t SLOT_US = 250000;
-	static constexpr int SLOTS = 24;                // compared this many slots apart
-	static constexpr uint64_t WINDOW_US = 6000000;
+	static constexpr int SLOTS = 24;                // the window
+	static constexpr float WINDOW_S = 6.f;
+	static constexpr float PRIOR = 0.5f;            // of the window before it, taken off
 	static constexpr uint64_t IMU_GAP_US = 50000;   // a longer gap loses the rotation in it
 	static constexpr uint64_t FIX_GAP_US = 2000000; // the VIO was lost: the window starts over
 	static constexpr int TRIP_SLOTS = 2;
-	static constexpr int KEEP = 32;                 // slots kept: hold() goes back to the oldest
+	static constexpr int KEEP = 2 * SLOTS + 1;      // slots kept
+	static constexpr int HOLD_SLOTS = 32;           // hold() goes back this far, 8 s
 	static constexpr int MIN_HOLD_SLOTS = 8;        // under 2 s of slots there is no "before"
 	static constexpr uint64_t EKF_MATCH_US = 3000;  // EKF2's attitude belongs to the IMU sample this near
 	// EKF2's level is shaken by a noisy VIO: in dust by up to 0.2 m/s^2, which over the window is
 	// the limit. How the own frame lies in EKF2's hardly changes, so it is averaged this long.
-	static constexpr float LEVEL_TAU_S = 3.f;
+	static constexpr float LEVEL_TAU_S = 8.f;
 	// How long an alarm's reference counts, sized on a point mass with gusts and a gyro bias of
 	// 0.01 to 0.06 deg/s: braking on it for longer, or learning the wind from it, slid farther.
 	static constexpr float BRAKE_FULL_S = 3.f;
@@ -187,6 +194,7 @@ public:
 		for (int i = 0; i < 3; i++) {
 			_fix_sum[i] += v[i];
 			_v_sum[i] += _v[i];
+			_ekf_sum[i] += _v_ekf[i];
 		}
 
 		// The IMU's time, not the fix's: the own velocity loses g every second, so 10 ms of a late
@@ -196,7 +204,7 @@ public:
 	}
 
 	bool runaway() const { return _runaway; }
-	/** The latest change in the VIO's velocity error over the window, m/s (0 until it is full). */
+	/** How far the VIO's velocity ran off over the latest window, m/s (0 until there are two). */
 	float disagreement() const { return _disagreement; }
 
 	/** An alarm: from here on the reference is the oldest slot, and nothing of EKF2's comes in
@@ -207,7 +215,7 @@ public:
 			return;
 		}
 
-		_ref = _ring[_count < KEEP ? 0 : _head];
+		_ref = back(_count > HOLD_SLOTS ? HOLD_SLOTS : _count - 1);
 		copy3(_bg, _ref.bg);
 		copy3(_ba, _ref.ba);
 		_hold_t = _t;
@@ -260,7 +268,7 @@ public:
 	}
 
 	/** On disarm: everything starts over but the limit and the sensors' biases. In place: a copy
-	 * of this class is 3 KB, more than the module's work queue has for its stack. */
+	 * of this class is 5 KB, more than the module's work queue has for its stack. */
 	void reset()
 	{
 		lose();
@@ -276,7 +284,7 @@ private:
 		float fix[3] {0.f, 0.f, 0.f};        // the VIO's mean velocity
 		float v[3] {0.f, 0.f, 0.f};          // the inertial velocity, own frame
 		float frame[4] {1.f, 0.f, 0.f, 0.f}; // own frame to NED, as EKF2 had it
-		float v_ekf[3] {0.f, 0.f, 0.f};
+		float v_ekf[3] {0.f, 0.f, 0.f};      // EKF2's mean velocity
 		float bg[3] {0.f, 0.f, 0.f};
 		float ba[3] {0.f, 0.f, 0.f};
 	};
@@ -353,7 +361,7 @@ private:
 		_disagreement = 0.f;
 
 		for (int i = 0; i < 3; i++) {
-			_fix_sum[i] = _v_sum[i] = 0.f;
+			_fix_sum[i] = _v_sum[i] = _ekf_sum[i] = 0.f;
 		}
 	}
 
@@ -375,6 +383,40 @@ private:
 		_v[0] = _v[1] = _v[2] = 0.f;
 	}
 
+	/** The slot kept ``n`` before the newest. */
+	const Slot &back(int n) const { return _ring[(_head + 2 * KEEP - 1 - n) % KEEP]; }
+
+	/** The slope of the VIO's velocity against the inertial one over the window that ends at
+	 * back(``end``), as m/s over WINDOW_S; the level is that of the latest window's first slot. */
+	void runOff(int end, float d[3]) const
+	{
+		const Slot &first = back(end + SLOTS);
+		float t[SLOTS + 1], mean = 0.f, tt = 0.f, v[3] {0.f, 0.f, 0.f};
+		d[0] = d[1] = d[2] = 0.f;
+
+		for (int k = 0; k <= SLOTS; k++) {
+			t[k] = static_cast<float>(back(end + k).t - first.t) * 1e-6f;
+			mean += t[k] / static_cast<float>(SLOTS + 1);
+		}
+
+		for (int k = 0; k <= SLOTS; k++) {
+			const Slot &s = back(end + k);
+			const float w = t[k] - mean;
+			tt += w * w;
+
+			for (int i = 0; i < 3; i++) {
+				d[i] += w * (s.fix[i] - first.fix[i]);
+				v[i] += w * (s.v[i] - first.v[i]);
+			}
+		}
+
+		rotate(back(SLOTS).frame, v, v);
+
+		for (int i = 0; i < 3; i++) {
+			d[i] = WINDOW_S * ((d[i] - v[i]) / tt - (i == 2 ? GRAVITY : 0.f));
+		}
+	}
+
 	void closeSlot()
 	{
 		const float n = static_cast<float>(_n);
@@ -384,13 +426,13 @@ private:
 		for (int i = 0; i < 3; i++) {
 			s.fix[i] = _fix_sum[i] / n;
 			s.v[i] = _v_sum[i] / n - _v[i];
-			_fix_sum[i] = _v_sum[i] = 0.f;
+			s.v_ekf[i] = _ekf_sum[i] / n;
+			_fix_sum[i] = _v_sum[i] = _ekf_sum[i] = 0.f;
 		}
 
 		_t_sum = 0.f;
 		_n = 0;
 		copy4(s.frame, _level);
-		copy3(s.v_ekf, _v_ekf);
 		copy3(s.bg, _bg);
 		copy3(s.ba, _ba);
 
@@ -410,23 +452,19 @@ private:
 			++_count;
 		}
 
-		if (_count <= SLOTS) {
-			return;  // the window is not full yet
+		if (_count < KEEP) {
+			return;  // no window yet, or none before it to compare with
 		}
 
-		const Slot &o = _ring[(_head + KEEP - 1 - SLOTS) % KEEP];
-		const uint64_t span = s.t - o.t;
-		float dv[3], sum = 0.f;
-		change(o, s.v, static_cast<float>(span) * 1e-6f, dv);
+		float d[3], before[3];
+		runOff(0, d);
+		runOff(SLOTS, before);
 
 		for (int i = 0; i < 3; i++) {
-			const float e = s.fix[i] - o.fix[i] - dv[i];
-			sum += e * e;
+			d[i] -= PRIOR * before[i];
 		}
 
-		// Across tracking losses the slots span more than the window: scaled back to it.
-		const float scale = span > WINDOW_US ? static_cast<float>(WINDOW_US) / static_cast<float>(span) : 1.f;
-		_disagreement = scale * std::sqrt(sum);
+		_disagreement = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 		_over = (_limit > 0.f && _disagreement > _limit) ? _over + 1 : 0;
 
 		if (_over >= TRIP_SLOTS) {
@@ -458,6 +496,7 @@ private:
 	// The slot being filled, and those kept (the next to go at _head once full).
 	float _fix_sum[3] {0.f, 0.f, 0.f};
 	float _v_sum[3] {0.f, 0.f, 0.f};
+	float _ekf_sum[3] {0.f, 0.f, 0.f};
 	float _t_sum{0.f};
 	int _n{0};
 	uint64_t _slot_t{0};

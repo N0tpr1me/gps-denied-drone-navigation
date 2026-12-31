@@ -183,7 +183,7 @@ void testSlowRunawayThatEkf2TiltsAfter()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.run_accel = 0.2;
 	const double s = f.until(1.0);
 	CHECK(s < 0);
@@ -197,7 +197,7 @@ void testSlowRunawayThatEkf2TiltsAfter()
 void testSpeaksAboutTheRunawayTimesTheWindow()
 {
 	Flight f;
-	f.run(12.0);
+	f.run(14.0);
 	f.runaway(0.15);
 	f.run(3.2);
 	CHECK(!f.c.runaway());  // no limit set
@@ -211,7 +211,7 @@ void testALevelShakenByDustIsNotARunaway()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.shake = 0.012;  // 0.24 m/s^2 at the worst, 1.4 m/s if one moment's level were carried on
 	float worst = 0.f;
 
@@ -225,11 +225,33 @@ void testALevelShakenByDustIsNotARunaway()
 	CHECK(f.until(9.0) > 3.0);
 }
 
+void testALevelWrongAllAlongCountsForHalf()
+{
+	Flight f;
+	f.c.setLimit(0.8f);
+	f.known_accel_bias[0] += 0.15;  // 0.9 m/s over the window, in every window
+	f.run(30.0);
+	CHECK(!f.c.runaway());
+	CHECK(std::fabs(f.c.disagreement() - 0.45f) < 0.15f);
+}
+
+void testNothingIsSaidBeforeThereIsAWindowToCompareWith()
+{
+	Flight f;
+	f.c.setLimit(0.8f);
+	f.known_gyro_bias[1] += 0.002;  // EKF2 has not settled yet: over the limit by itself
+	f.run(8.0);
+	CHECK(!f.c.runaway() && !(f.c.disagreement() > 0.f));
+	f.known_gyro_bias[1] -= 0.002;
+	f.run(6.0);
+	CHECK(!f.c.runaway() && f.c.disagreement() > 0.f);
+}
+
 void testRestartOfTheVioClearsIt()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.run_accel = 0.4;
 	CHECK(f.until(8.0) > 0);
 	f.c.hold();
@@ -247,7 +269,7 @@ void testAStepWithoutARestartIsARunaway()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.run_v = 1.5;
 	CHECK(f.until(1.5) >= 0);
 }
@@ -256,10 +278,10 @@ void testEkf2TurningNorthIsNotARunaway()
 {
 	Flight f;
 	f.c.setLimit(0.5f);
-	f.run(12.0);
+	f.run(14.0);
 	f.yaw = 1.5;
 	f.q_counter = 1;
-	f.run(12.0);
+	f.run(14.0);
 	CHECK(!f.c.runaway());
 	CHECK(f.c.disagreement() > 0.f);  // and it is watching again
 }
@@ -268,7 +290,7 @@ void testSilenceStartsTheWindowOver()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.fixes = false;
 	f.run(1.0);
 	f.fixes = true;
@@ -289,25 +311,25 @@ void testAHoleInTheImuStartsOver()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.imu = false;
 	f.run(0.3);
 	f.imu = true;
 	f.run(3.0);
 	CHECK(!(f.c.disagreement() > 0.f));
-	f.run(10.0);
+	f.run(12.0);
 	CHECK(f.c.disagreement() > 0.f && !f.c.runaway());
 }
 
 void testAnotherGyroStartsOver()
 {
 	Flight f;
-	f.run(12.0);
+	f.run(14.0);
 	CHECK(f.c.disagreement() > 0.f);
 	f.c.sensorChanged();
 	f.run(3.0);
 	CHECK(!(f.c.disagreement() > 0.f));
-	f.run(6.0);
+	f.run(12.0);
 	CHECK(f.c.disagreement() > 0.f);
 }
 
@@ -315,13 +337,13 @@ void testBadNumbersAreLeftOut()
 {
 	Flight f;
 	f.c.setLimit(0.5f);
-	f.run(12.0);
+	f.run(14.0);
 	const float bad[3] = {NAN, 0.f, 0.f}, zero[3] = {0.f, 0.f, 0.f};
 	const uint64_t us = static_cast<uint64_t>(f.t * 1e6) + 1000;
 	f.c.imu(us, bad, zero);
 	f.c.bias(bad, zero);
 	f.c.fix(us, NAN, NAN, NAN, 0);
-	f.run(12.0);
+	f.run(14.0);
 	CHECK(std::isfinite(f.c.disagreement()) && f.c.disagreement() > 0.f && !f.c.runaway());
 }
 
@@ -329,7 +351,7 @@ void testAfterTheAlarmItKnowsTheTrueVelocity()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.runaway(0.3);
 	CHECK(f.until(4.0) >= 0);
 	// EKF2 blames its sensors as well, just before the alarm.
@@ -338,14 +360,14 @@ void testAfterTheAlarmItKnowsTheTrueVelocity()
 	f.run(0.3);
 	f.c.hold();
 	CHECK(f.c.holding());
-	CHECK(f.velocityError() < 0.15);
+	CHECK(f.velocityError() < 0.05);
 	// And goes on being wrong, in everything it says.
 	f.v_ekf_error = 3.0;
 	f.tilt_rate = 0.003;
 	f.q_counter = 1;
 	f.run(10.0);
 	CHECK(f.c.holding());
-	CHECK(f.velocityError() < 0.15);
+	CHECK(f.velocityError() < 0.1);
 	f.run(45.0);
 	CHECK(f.c.holding() && f.velocityError() < 0.4);
 }
@@ -361,7 +383,7 @@ void testNothingToHoldOnToRightAfterTheStart()
 void testLeanInEkf2sLevel()
 {
 	Flight f;
-	f.run(12.0);
+	f.run(14.0);
 	f.c.hold();
 	f.tilt = 0.04;
 	f.q_counter = 1;
@@ -386,7 +408,7 @@ void testLeanInEkf2sLevel()
 void testItsWordCountsForLessWithTime()
 {
 	Flight f;
-	f.run(12.0);
+	f.run(14.0);
 	CHECK(!(f.c.trust() > 0.f));  // not holding
 	f.c.hold();
 	CHECK(f.c.trust() > 0.99f);
@@ -418,14 +440,14 @@ void testDisarmStartsOver()
 {
 	Flight f;
 	f.c.setLimit(1.f);
-	f.run(12.0);
+	f.run(14.0);
 	f.run_accel = 0.4;
 	CHECK(f.until(8.0) > 0);
 	f.c.hold();
 	f.c.reset();
 	CHECK(!f.c.runaway() && !f.c.holding() && !(f.c.disagreement() > 0.f));
 	f.run_accel = 0;
-	f.run(12.0);
+	f.run(14.0);
 	CHECK(!f.c.runaway());
 	f.run_accel = 0.4;
 	CHECK(f.until(8.0) > 0);  // the limit is still set
@@ -439,6 +461,8 @@ int main()
 	testSlowRunawayThatEkf2TiltsAfter();
 	testSpeaksAboutTheRunawayTimesTheWindow();
 	testALevelShakenByDustIsNotARunaway();
+	testALevelWrongAllAlongCountsForHalf();
+	testNothingIsSaidBeforeThereIsAWindowToCompareWith();
 	testRestartOfTheVioClearsIt();
 	testAStepWithoutARestartIsARunaway();
 	testEkf2TurningNorthIsNotARunaway();
