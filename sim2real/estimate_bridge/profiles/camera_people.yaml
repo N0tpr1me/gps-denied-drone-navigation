@@ -1,0 +1,7 @@
+# A live camera tracker in the loop (docs/camera-live.md): someone walking past between the drone and the wall every 6 s.
+# Both controllers fly this file. Nothing is made up: the estimate is Basalt's own.
+name: camera_people
+seed: 1
+estimate: clean
+camera:
+  condition: {name: people, people_every_s: 6.0, floor_z_m: 0.0}

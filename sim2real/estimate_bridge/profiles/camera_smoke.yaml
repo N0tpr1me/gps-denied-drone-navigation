@@ -1,0 +1,7 @@
+# A live camera tracker in the loop (docs/camera-live.md): smoke in drifting patches.
+# Both controllers fly this file. Nothing is made up: the estimate is Basalt's own.
+name: camera_smoke
+seed: 1
+estimate: clean
+camera:
+  condition: {name: smoke, smoke_visibility_m: 3.0}

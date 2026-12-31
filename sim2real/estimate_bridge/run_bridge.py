@@ -66,14 +66,19 @@ the beam misses the wall or the reading is out of range, as a real sensor report
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import math
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+from gz.msgs10.boolean_pb2 import Boolean
+from gz.msgs10.imu_pb2 import IMU
+from gz.msgs10.physics_pb2 import Physics
 from gz.msgs10.pose_v_pb2 import Pose_V
 from gz.transport13 import Node
 from pymavlink import mavutil
@@ -81,6 +86,7 @@ from pymavlink.dialects.v20 import common as mavlink
 
 from envs.frames import enu_to_ned
 from sim2real.estimate_bridge.bridge import TraceWriter, odometry_ned
+from sim2real.estimate_bridge.camera import CameraClient
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.doors import QNH_PARAM, qnh_hpa
 from sim2real.estimate_bridge.gps import SATELLITES, WORLD_ORIGIN, enu_to_lat_lon_alt
@@ -120,6 +126,8 @@ class Bridge:
         self.quat_enu_flu = (1.0, 0.0, 0.0, 0.0)  # Gazebo's latest true attitude
         self.flow = (None if self.profile.flow is None
                      else self.profile.flow.unit(self.profile.seed))
+        self.camera = (None if self.profile.camera is None
+                       else CameraClient(self.profile.camera, args.trace.parent))
         self.ranges_sent = 0
         self.gps_sent = 0
         self.origin = (args.origin_lat, args.origin_lon, args.origin_alt)
@@ -180,6 +188,30 @@ class Bridge:
         if not self.node.subscribe(Pose_V, topic, self.on_pose):
             raise RuntimeError(f"could not subscribe to {topic}")
         print(f"bridge: subscribed to {topic}, model {self.model}", flush=True)
+        if self.camera is not None:
+            self.start_camera(args.world)
+
+    def start_camera(self, world: str) -> None:
+        """Slow the world down to the camera server's speed, and listen to the drone's IMU."""
+        speed = self.camera.link.sim_speed
+        done, reply = self.node.request(f"/world/{world}/set_physics",
+                                        Physics(real_time_factor=speed), Physics, Boolean, 5000)
+        if not (done and reply.data):
+            raise RuntimeError(f"Gazebo did not take a speed of {speed:g}")
+        # PX4's heartbeat goes by simulated time, and MAVSDK gives up after 3 s without one.
+        px4 = Path(os.environ["PX4_DIR"]) / "build/px4_sitl_default/bin/px4-mavlink"
+        subprocess.run([str(px4), "stream", "-u", "14580", "-s", "HEARTBEAT", "-r", "10"],
+                       check=True, capture_output=True, timeout=30)
+        topic = f"/world/{world}/model/{self.model}/link/base_link/sensor/imu_sensor/imu"
+        if not self.node.subscribe(IMU, topic, self.on_imu):
+            raise RuntimeError(f"could not subscribe to {topic}")
+        print(f"bridge: live camera, scene {self.camera.link.condition['name']}, simulation at "
+              f"{speed:g} of real time", flush=True)
+
+    def on_imu(self, msg: IMU) -> None:
+        w, a = msg.angular_velocity, msg.linear_acceleration
+        self.camera.imu(msg.header.stamp.sec + msg.header.stamp.nsec * 1e-9,
+                        (w.x, w.y, w.z), (a.x, a.y, a.z))
 
     def on_pose(self, msg: Pose_V) -> None:
         for pose in msg.pose:
@@ -197,6 +229,9 @@ class Bridge:
                 self.send_doors(t)
             if self.flow is not None:
                 self.send_flow(t, pose, with_range=not ahead)
+            if self.camera is not None:
+                self.camera.pose(t, (pose.position.x, pose.position.y, pose.position.z),
+                                 (q.w, q.x, q.y, q.z))
             was_anchored = self.bridge.anchored
             if self.first_z is None:
                 self.first_z = pose.position.z
@@ -218,6 +253,11 @@ class Bridge:
             self.trace.write(sample)
             if self.flow is not None:
                 pass  # no camera: send_flow has spoken
+            elif self.camera is not None:
+                fix = self.camera.due(t, self.profile.dt)
+                if fix is not None:
+                    self.send(dataclasses.replace(sample, est_pos=fix[0], est_vel=fix[1]))
+                    self.sent += 1
             elif sample.publish:
                 self.send(sample)
                 self.sent += 1
@@ -348,6 +388,10 @@ class Bridge:
     def close(self) -> None:
         with self.lock:
             self.trace.close()
+            if self.camera is not None:
+                self.camera.close()
+                print(f"bridge: camera fixes sent {self.camera.sent}, later than "
+                      f"{self.camera.link.delay_s:g} s {self.camera.late}", flush=True)
         print(f"bridge: done, received {self.received} sent {self.sent} withheld "
               f"{self.dropped} ranges {self.ranges_sent} gps {self.gps_sent}", flush=True)
 

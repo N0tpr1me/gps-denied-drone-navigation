@@ -51,6 +51,7 @@ from eval.pass_score import moving_trace, pass_numbers
 from eval.ulog import SETPOINT, gazebo_reference, reference_numbers, trace_from_topics
 from eval.ulog import load_topics as load_trace_topics
 from eval.ulog import ned_to_enu as ulog_ned_to_enu
+from eval.vio_live.server import camera_server
 from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import read_params, to_environment
 from sim2real.estimate_bridge.ulog_checks import STATUS, analyse, hover_window, load_topics
@@ -123,9 +124,10 @@ def source_fused(profile, ekf: dict[str, Any]) -> bool:
 def docker_command(image: str, out: Path, pose: str, altitude: float, hover_s: float,
                    name: str, env: dict[str, str], watch: bool = False,
                    cpuset: str | None = None, world: str = WORLD,
-                   pass_args: list[str] | None = None) -> list[str]:
+                   pass_args: list[str] | None = None, sim_speed: float = 1.0) -> list[str]:
     """``pass_args``: the scenario's surface pass as pass_flight.py options; the flight is
-    then that script (Offboard for ``hover_s``) instead of the hover test."""
+    then that script (Offboard for ``hover_s``) instead of the hover test. ``sim_speed`` below 1:
+    the simulation is slowed for a live camera, and the hover test's clock with it."""
     cmd = ["docker", "run", "--rm", "--name", name, *isolation_options(name, cpuset),
            "-v", f"{out}:/out", "-v", f"{REPO_ROOT}:/repo:ro",
            "-e", f"PX4_GZ_WORLD={world}", "-e", f"PX4_GZ_MODEL_POSE={pose}",
@@ -140,7 +142,12 @@ def docker_command(image: str, out: Path, pose: str, altitude: float, hover_s: f
         return cmd + [image, "with-sitl", "python3", "/repo/sim2real/px4/pass_flight.py",
                       "--out", "/out/summary.json", "--altitude", str(altitude),
                       "--hold-s", str(hover_s), *pass_args]
-    cmd += [image, "hover-test", "--altitude", str(altitude), "--hover-s", str(hover_s),
+    script = ["hover-test"]
+    if sim_speed != 1.0:
+        script = ["with-sitl", "python3", "/repo/sim2real/docker/slow_clock.py", str(sim_speed),
+                  "/repo/sim2real/docker/hover_test.py", "--out", "/out/summary.json",
+                  "--ready-timeout-s", "300"]
+    cmd += [image, *script, "--altitude", str(altitude), "--hover-s", str(hover_s),
             "--local-position-only"]
     return cmd
 
@@ -296,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.seed is not None:
         prof = prof.with_seed(args.seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # "altitude" anchor: the hover window
+    prof = prof.with_wall(sc)
     px4_params = {**px4_params_for(prof, args.params), **vehicle_params(sc)}
     hover_s = args.hover_s if args.hover_s is not None else sc.hover.hover_s
     commit = git_commit()
@@ -326,12 +334,13 @@ def main(argv: list[str] | None = None) -> int:
                          args.container_name,
                          {**to_environment(px4_params), **model_environment(sc)},
                          watch=args.watch, cpuset=args.cpuset, world=sc.world,
-                         pass_args=pass_args)
+                         pass_args=pass_args, sim_speed=prof.sim_speed)
     print("run folder:", out)
     print("$", " ".join(cmd), flush=True)
     if args.watch:
         print("watch live:", watch_url(), "(the view appears once Gazebo is up)", flush=True)
-    hover_status = subprocess.run(cmd).returncode
+    with camera_server(prof, out):
+        hover_status = subprocess.run(cmd).returncode
     check_drone(sc, out)
 
     report: dict[str, Any] = {

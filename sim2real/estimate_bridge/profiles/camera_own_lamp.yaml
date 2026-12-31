@@ -1,0 +1,7 @@
+# A live camera tracker in the loop (docs/camera-live.md): the drone's own lamp in a glossy wall.
+# Both controllers fly this file. Nothing is made up: the estimate is Basalt's own.
+name: camera_own_lamp
+seed: 1
+estimate: clean
+camera:
+  condition: {name: own_lamp, glare: 8.0, glare_veil: 0.3, lamp_on_drone: true, lamp_m: [0.0, 0.0, 0.15]}
