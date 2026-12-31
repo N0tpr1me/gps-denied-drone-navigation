@@ -77,6 +77,7 @@ void StructureHold::updateVisionCut(const hrt_abstime now)
 	in.now_us = now;
 	in.enabled = _param_wd_ev_cut.get() != 0;
 	in.armed = _armed;
+	in.landed = _landed;
 	in.in_charge = leaving || _state == structure_hold_status_s::STATE_HOVER;
 	in.landing = _state == structure_hold_status_s::STATE_LANDING;
 	in.on_range = leaving || rangeHoverWanted(now);

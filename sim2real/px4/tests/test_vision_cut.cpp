@@ -139,6 +139,27 @@ void testFrozenWithoutTheHover()
 	CHECK(d.run(frozen(land), 0.05f) == VisionUse::None);
 }
 
+void testStillOnTheGround()
+{
+	// The mode switch on Structure Hold before the take-off: refused, and the module is in
+	// charge for one step. A VIO that is still to a tenth of a millimetre is what a parked
+	// vehicle should show; taken out here, the vehicle takes off with no position at all.
+	Loop l;
+	VisionCut::Input parked = frozen(holding());
+	parked.landed = true;
+	CHECK(l.run(parked, 0.05f) == VisionUse::All);
+	VisionCut::Input waiting = frozen(standby(holding()));
+	waiting.landed = true;
+	CHECK(l.run(waiting, 10.f) == VisionUse::All);
+	CHECK(l.run(standby(holding()), 5.f) == VisionUse::All);  // the take-off
+	CHECK(l.run(holding(), 5.f) == VisionUse::All);
+	CHECK(l.run(frozen(holding()), 0.05f) == VisionUse::Position);  // and it still works in the air
+
+	// Taken out in the air, it is not handed back frozen at the touchdown.
+	CHECK(l.run(frozen(standby(holding())), 0.6f) == VisionUse::None);
+	CHECK(l.run(waiting, 2.f) == VisionUse::None);
+}
+
 void testNotTheModulesFlight()
 {
 	// On standby from the start: PX4's vehicle, PX4's parameters.
@@ -186,6 +207,7 @@ int main()
 	testFrozenBesideTheWall();
 	testPictureComesBack();
 	testFrozenWithoutTheHover();
+	testStillOnTheGround();
 	testNotTheModulesFlight();
 	testRunaway();
 	std::printf("vision cut tests: all passed\n");
