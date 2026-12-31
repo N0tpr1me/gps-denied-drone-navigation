@@ -273,7 +273,11 @@ class Rangefinder:
 
     ``recesses`` are stretches where the beam goes past the wall's front, as (from, to, depth):
     metres along the wall from ``wall_point``, + to the right of someone facing it, and how far
-    behind the front it ends (a warehouse rack, docs/racking.md). The same at every height."""
+    behind the front it ends (a warehouse rack, docs/racking.md). The same at every height.
+
+    ``face`` is a wall that is not flat (``sim2real/gazebo/faces.py``, docs/uneven-faces.md): its
+    line seen from above, (along, depth) points in the same metres, negative depths standing out
+    toward the vehicle. The reading is then the first piece the beam meets."""
 
     wall_point: tuple[float, float, float]
     normal_toward: tuple[float, float, float]
@@ -284,8 +288,11 @@ class Rangefinder:
     # wall (about 78 deg); the module itself ignores readings beyond 35 deg off axis.
     min_cos: float = 0.2
     recesses: tuple[tuple[float, float, float], ...] = ()
+    face: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
+        if self.face and (len(self.face) < 2 or self.recesses):
+            raise ValueError("a rangefinder face needs two points or more, and no recesses")
         if any(not (a < b and depth >= 0) for a, b, depth in self.recesses):
             raise ValueError("a rangefinder recess needs from < to and depth >= 0")
         if not (self.rate_hz > 0 and 0 <= self.min_m < self.max_m):
@@ -295,11 +302,14 @@ class Rangefinder:
 
     @classmethod
     def for_scenario(cls, sc) -> Rangefinder:
-        """The rangefinder facing a Gazebo scenario's wall, or its rack."""
+        """The rangefinder facing a Gazebo scenario's wall, its rack or its uneven face."""
+        from sim2real.gazebo.faces import FACES  # host side only, as the rack
+
         recesses = ()
         if sc.world == "racking":
-            from sim2real.gazebo.racking import FACE as recesses  # noqa: N811 (host side only)
-        return cls(sc.wall_point, sc.wall_normal_toward, recesses=recesses)
+            from sim2real.gazebo.racking import FACE as recesses  # noqa: N811
+        return cls(sc.wall_point, sc.wall_normal_toward, recesses=recesses,
+                   face=FACES.get(sc.world, ()))
 
     def range_m(self, pos_enu, quat_wxyz) -> float | None:
         """Distance along body x to the wall, or None when the beam misses it or the reading
@@ -311,6 +321,9 @@ class Rangefinder:
         if cos < self.min_cos:
             return None
         perp = float((np.asarray(self.wall_point, dtype=float) - np.asarray(pos_enu)) @ n)
+        if self.face:
+            r = self._to_face(np.asarray(pos_enu, dtype=float), body_x, n, perp)
+            return r if r is not None and self.min_m <= r <= self.max_m else None
         if self.recesses:
             right = np.cross(n, [0.0, 0.0, 1.0])
             slope = float(body_x @ right) / cos
@@ -318,6 +331,21 @@ class Rangefinder:
             perp += self._behind_front(at, slope)
         r = perp / cos
         return r if self.min_m <= r <= self.max_m else None
+
+    def _to_face(self, pos: np.ndarray, body_x: np.ndarray, n: np.ndarray, perp: float
+                 ) -> float | None:
+        """Along the beam to the first piece of ``face`` it meets, or None."""
+        right = np.cross(n, [0.0, 0.0, 1.0])
+        at = np.array([(pos - np.asarray(self.wall_point)) @ right, -perp])
+        beam = np.array([body_x @ right, body_x @ n])  # per metre of beam, (along, depth)
+        face = np.asarray(self.face)
+        piece, to = np.diff(face, axis=0), face[:-1] - at
+        across = beam[0] * piece[:, 1] - beam[1] * piece[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = (to[:, 0] * piece[:, 1] - to[:, 1] * piece[:, 0]) / across
+            part = (to[:, 0] * beam[1] - to[:, 1] * beam[0]) / across
+        hit = (np.abs(across) > 1e-12) & (part >= -1e-9) & (part <= 1 + 1e-9) & (r > 0)
+        return float(r[hit].min()) if hit.any() else None
 
     def _behind_front(self, at: float, slope: float) -> float:
         """How far behind the front the beam ends when it crosses it at ``at``, leaning
@@ -338,12 +366,14 @@ class Rangefinder:
         d = {k: list(v) if isinstance(v, tuple) else v
              for k, v in dataclasses.asdict(self).items()}
         d["recesses"] = [list(r) for r in self.recesses]
+        d["face"] = [list(p) for p in self.face]
         return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Rangefinder:
         d = dict(d)
-        d["recesses"] = tuple(tuple(float(v) for v in r) for r in d.get("recesses") or ())
+        for k in ("recesses", "face"):
+            d[k] = tuple(tuple(float(v) for v in r) for r in d.get(k) or ())
         for k in ("wall_point", "normal_toward"):
             if k in d:
                 d[k] = tuple(float(v) for v in d[k])

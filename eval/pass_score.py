@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from eval.metrics import Trace
+from eval.metrics import Surface, Trace
 
 MOVING_MPS = 0.02  # the reference counts as moving above this speed
 
@@ -59,10 +59,12 @@ def moving_trace(trace: Trace, ref_t: np.ndarray, ref_pos: np.ndarray,
                  meta={**trace.meta, "reference": "moving"})
 
 
-def pass_numbers(trace: Trace, window: tuple[float, float], normal_toward) -> dict[str, Any]:
+def pass_numbers(trace: Trace, window: tuple[float, float], normal_toward,
+                 surface: Surface | None = None) -> dict[str, Any]:
     """The pass in ``window``: how far the reference moved and for how long, and the error
     along the wall normal and along the pass. ``normal_toward`` points from the drone into
-    the wall (the scenario's)."""
+    the wall (the scenario's). With a ``surface`` whose face is not flat, ``wall_p95_m`` is about
+    the distance to that face, and ``face_min_m`` and ``face_max_m`` are its least and greatest."""
     inside = (trace.t >= window[0]) & (trace.t <= window[1])
     if inside.sum() < 2:
         raise ValueError("fewer than two samples in the window")
@@ -86,6 +88,10 @@ def pass_numbers(trace: Trace, window: tuple[float, float], normal_toward) -> di
         "standoff_max_toward_m": float(max((err @ n).max(), 0.0)),
         "error_max_m": float(np.linalg.norm(err, axis=1).max()),
     }
+    if surface is not None and surface.face is not None:
+        gap = surface.distance(pos)
+        out["wall_p95_m"] = float(np.percentile(np.abs(gap - surface.distance(sp[:1])[0]), 95))
+        out["face_min_m"], out["face_max_m"] = float(gap.min()), float(gap.max())
     # Where the vehicle ended up: its mean position over the last 3 s against the
     # reference's last point.
     last = t >= t[-1] - 3.0

@@ -65,10 +65,15 @@ CONTACT_RADIUS_M = 0.25  # centre-to-wall distance at which the props touch (5-i
 
 @dataclass
 class Surface:
-    """A planar wall: any point on it and the unit normal pointing from the drone toward it."""
+    """A planar wall: any point on it and the unit normal pointing from the drone toward it.
+
+    ``face`` is for a wall that is not flat (``sim2real/gazebo/faces.py``): its line seen from
+    above, ``(M, 2)`` points of metres to the right of ``point`` for someone facing the wall and
+    metres behind the plane, the same at every height."""
 
     point: np.ndarray
     normal: np.ndarray
+    face: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.point = np.asarray(self.point, dtype=float).reshape(3)
@@ -77,10 +82,23 @@ class Surface:
         if norm == 0:
             raise ValueError("surface normal must be non-zero")
         self.normal = n / norm
+        if self.face is not None:
+            self.face = np.asarray(self.face, dtype=float).reshape(-1, 2)
 
     def distance(self, pos: np.ndarray) -> np.ndarray:
-        """Distance from each position (N, 3) to the plane, positive on the drone's side."""
-        return (self.point - pos) @ self.normal
+        """Distance from each position (N, 3) to the plane, or to the nearest point of the
+        ``face``, positive on the drone's side."""
+        ahead = (self.point - pos) @ self.normal
+        if self.face is None:
+            return ahead
+        right = np.cross(self.normal, [0.0, 0.0, 1.0])
+        at = np.stack([(pos - self.point) @ right, -ahead], axis=-1)[:, None, :]
+        a, piece = self.face[:-1], np.diff(self.face, axis=0)
+        along = np.sum((at - a) * piece, axis=-1) / np.sum(piece**2, axis=-1)
+        nearest = a + np.clip(along, 0.0, 1.0)[..., None] * piece
+        d = np.linalg.norm(at - nearest, axis=-1).min(axis=1)
+        inside = -ahead > np.interp(at[:, 0, 0], self.face[:, 0], self.face[:, 1])
+        return np.where(inside, -d, d)
 
 
 @dataclass

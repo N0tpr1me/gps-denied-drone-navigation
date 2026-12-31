@@ -55,6 +55,7 @@ from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import read_params, to_environment
 from sim2real.estimate_bridge.ulog_checks import STATUS, analyse, hover_window, load_topics
 from sim2real.estimate_bridge.verify_trace import verify as verify_estimate
+from sim2real.gazebo.faces import FACES
 from sim2real.gazebo.params_io import write_params
 from sim2real.gazebo.run_scenario import (
     DEFAULT_IMAGE,
@@ -145,6 +146,11 @@ def offboard_window(topics, start_us: int, settle_s: float = PASS_SETTLE_S
     return (t0, t1) if t1 > t0 else None
 
 
+def first_surface(sc) -> Surface:
+    """The scenario's wall to score against: the plane, or its face where it is not flat."""
+    return Surface(sc.wall_point, sc.wall_normal_toward, FACES.get(sc.world))
+
+
 def second_surface(sc) -> Surface | None:
     """The second surface to score against: None without one, or when it is only a wake."""
     if sc.surface2_normal_toward is None or not sc.surface2_solid:
@@ -174,7 +180,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
                           sp_t[flown], sp_pos[flown])
     # The reference moves because the pass tells it to; only the ground offset comes out.
     trace = gazebo_reference(logged, trace_topics, start_us2, window, fixed=False)
-    surface = Surface(sc.wall_point, sc.wall_normal_toward)
+    surface = first_surface(sc)
     surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]
@@ -182,7 +188,7 @@ def score_pass_ulog(ulog: Path, sc, params, altitude: float
     metrics.update(reference_numbers(trace, logged, window))
     metrics["window_s"] = list(window)
     metrics["gusts_s"] = gusts
-    metrics["pass"] = pass_numbers(trace, window, sc.wall_normal_toward)
+    metrics["pass"] = pass_numbers(trace, window, sc.wall_normal_toward, surface)
     return ekf, metrics
 
 
@@ -215,7 +221,7 @@ def score_ulog(ulog: Path, sc, params, altitude: float) -> tuple[dict[str, Any],
     logged = trace_from_topics(trace_topics, start_us2)
     logged.meta["ulog"] = str(ulog)
     trace = gazebo_reference(logged, trace_topics, start_us2, window)
-    surface = Surface(sc.wall_point, sc.wall_normal_toward)
+    surface = first_surface(sc)
     surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(params.gust_start[0], params.gust_duration[0], strict=True)]

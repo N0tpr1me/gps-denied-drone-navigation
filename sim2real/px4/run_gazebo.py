@@ -75,6 +75,7 @@ from sim2real.estimate_bridge.config import load_profile
 from sim2real.estimate_bridge.params import to_environment
 from sim2real.estimate_bridge.run_estimate import (
     DEFAULT_PARAMS,
+    first_surface,
     gps_as_expected,
     px4_params_for,
     second_surface,
@@ -309,7 +310,7 @@ def score_hold(ulog: Path, sc, wind, altitude: float, settle_s: float
     if moving is not None:
         logged = moving_trace(logged, *moving)
     trace = gazebo_reference(logged, topics, start_us2, window, fixed=moving is None)
-    surface = Surface(sc.wall_point, sc.wall_normal_toward)
+    surface = first_surface(sc)
     surface2 = second_surface(sc)
     gusts = [(float(s), float(s) + float(d))
              for s, d in zip(wind.gust_start[0], wind.gust_duration[0], strict=True)]
@@ -334,7 +335,7 @@ def score_hold(ulog: Path, sc, wind, altitude: float, settle_s: float
         hold["truth_drift"] = {"xy_max_m": float(np.hypot(err[:, 0], err[:, 1]).max()),
                                "z_max_m": float(np.abs(err[:, 2]).max())}
     if moving is not None:
-        hold["pass"] = pass_numbers(trace, window, sc.wall_normal_toward)
+        hold["pass"] = pass_numbers(trace, window, sc.wall_normal_toward, surface)
         state = np.asarray(status["pass_state"])
         hold["pass"]["state_last"] = int(state[engaged_stretches(status)[0][1] - 1])
     after = trace.t > window[1]

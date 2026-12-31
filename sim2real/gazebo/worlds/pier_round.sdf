@@ -1,0 +1,624 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  pier_round: a wall that is not flat (docs/uneven-faces.md). Written by sim2real/gazebo/faces.py:
+  change the face there, not here. Everything else is wall_slab.sdf.
+-->
+<sdf version="1.9">
+  <world name="pier_round">
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+    <scene>
+      <grid>false</grid>
+      <ambient>0.4 0.4 0.4 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+    <plugin filename="gz-sim-air-speed-system" name="gz::sim::systems::AirSpeed"/>
+    <plugin filename="gz-sim-apply-link-wrench-system" name="gz::sim::systems::ApplyLinkWrench"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <plugin filename="StructureHoldWind" name="structure_hold::WindAdapter">
+      <model_name>x500_0</model_name>
+      <link_name>base_link</link_name>
+      <params>/out/wind_params.txt</params>
+      <trace>/out/wind_trace.csv</trace>
+      <trace_every>1</trace_every>
+      <subtract_still_air_drag>true</subtract_still_air_drag>
+      <start_time>0.0</start_time>
+    </plugin>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>1 1</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode/>
+            </friction>
+            <bounce/>
+            <contact/>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>500 500</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
+        <pose>0 0 0 0 -0 0</pose>
+        <inertial>
+          <pose>0 0 0 0 -0 0</pose>
+          <mass>1</mass>
+          <inertia>
+            <ixx>1</ixx>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyy>1</iyy>
+            <iyz>0</iyz>
+            <izz>1</izz>
+          </inertia>
+        </inertial>
+        <enable_wind>false</enable_wind>
+      </link>
+      <pose>0 0 0 0 -0 0</pose>
+      <self_collide>false</self_collide>
+    </model>
+
+    <!-- The structure, piece by piece. -->
+    <model name="structure">
+      <static>true</static>
+      <link name="piece_0">
+        <pose>3.89476 4.82346 3 0 0 -2.916479</pose>
+        <collision name="collision"><geometry><box><size>0.24908 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24908 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_1">
+        <pose>3.65588 4.76243 3 0 0 -2.866435</pose>
+        <collision name="collision"><geometry><box><size>0.24917 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24917 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_2">
+        <pose>3.42032 4.68952 3 0 0 -2.816415</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_3">
+        <pose>3.18865 4.60497 3 0 0 -2.766899</pose>
+        <collision name="collision"><geometry><box><size>0.24919 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24919 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_4">
+        <pose>2.96149 4.50904 3 0 0 -2.717091</pose>
+        <collision name="collision"><geometry><box><size>0.24911 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24911 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_5">
+        <pose>2.73938 4.40192 3 0 0 -2.667357</pose>
+        <collision name="collision"><geometry><box><size>0.2492 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.2492 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_6">
+        <pose>2.52293 4.28387 3 0 0 -2.617218</pose>
+        <collision name="collision"><geometry><box><size>0.24907 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24907 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_7">
+        <pose>2.31265 4.15517 3 0 0 -2.567506</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_8">
+        <pose>2.10896 4.01612 3 0 0 -2.517752</pose>
+        <collision name="collision"><geometry><box><size>0.24925 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24925 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_9">
+        <pose>1.91245 3.86708 3 0 0 -2.467667</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_10">
+        <pose>1.72365 3.70847 3 0 0 -2.418117</pose>
+        <collision name="collision"><geometry><box><size>0.2491 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.2491 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_11">
+        <pose>1.54304 3.54069 3 0 0 -2.367832</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_12">
+        <pose>1.37096 3.36405 3 0 0 -2.318439</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_13">
+        <pose>1.20786 3.17912 3 0 0 -2.268669</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_14">
+        <pose>1.05423 2.98629 3 0 0 -2.218391</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_15">
+        <pose>0.91037 2.78599 3 0 0 -2.168929</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_16">
+        <pose>0.77662 2.57883 3 0 0 -2.119270</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_17">
+        <pose>0.65343 2.36527 3 0 0 -2.068734</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_18">
+        <pose>0.54100 2.14576 3 0 0 -2.019546</pose>
+        <collision name="collision"><geometry><box><size>0.24917 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24917 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_19">
+        <pose>0.43963 1.92099 3 0 0 -1.969416</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_20">
+        <pose>0.34958 1.69145 3 0 0 -1.919842</pose>
+        <collision name="collision"><geometry><box><size>0.24912 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24912 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_21">
+        <pose>0.27108 1.45772 3 0 0 -1.869826</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_22">
+        <pose>0.20436 1.22033 3 0 0 -1.819766</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_23">
+        <pose>0.14956 0.97991 3 0 0 -1.770002</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_24">
+        <pose>0.10679 0.73706 3 0 0 -1.720242</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_25">
+        <pose>0.07615 0.49237 3 0 0 -1.670505</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_26">
+        <pose>0.05774 0.24651 3 0 0 -1.620594</pose>
+        <collision name="collision"><geometry><box><size>0.24911 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24911 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_27">
+        <pose>0.05160 -0.00000 3 0 0 -1.570796</pose>
+        <collision name="collision"><geometry><box><size>0.2492 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.2492 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_28">
+        <pose>0.05774 -0.24651 3 0 0 -1.520998</pose>
+        <collision name="collision"><geometry><box><size>0.24911 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24911 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_29">
+        <pose>0.07615 -0.49237 3 0 0 -1.471088</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_30">
+        <pose>0.10679 -0.73706 3 0 0 -1.421351</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_31">
+        <pose>0.14956 -0.97991 3 0 0 -1.371590</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_32">
+        <pose>0.20436 -1.22033 3 0 0 -1.321827</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_33">
+        <pose>0.27108 -1.45772 3 0 0 -1.271766</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_34">
+        <pose>0.34958 -1.69145 3 0 0 -1.221751</pose>
+        <collision name="collision"><geometry><box><size>0.24912 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24912 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_35">
+        <pose>0.43963 -1.92099 3 0 0 -1.172177</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_36">
+        <pose>0.54100 -2.14576 3 0 0 -1.122046</pose>
+        <collision name="collision"><geometry><box><size>0.24917 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24917 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_37">
+        <pose>0.65343 -2.36527 3 0 0 -1.072859</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_38">
+        <pose>0.77662 -2.57883 3 0 0 -1.022323</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_39">
+        <pose>0.91037 -2.78599 3 0 0 -0.972664</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_40">
+        <pose>1.05423 -2.98629 3 0 0 -0.923201</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_41">
+        <pose>1.20786 -3.17912 3 0 0 -0.872923</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_42">
+        <pose>1.37096 -3.36405 3 0 0 -0.823154</pose>
+        <collision name="collision"><geometry><box><size>0.24915 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24915 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_43">
+        <pose>1.54304 -3.54069 3 0 0 -0.773761</pose>
+        <collision name="collision"><geometry><box><size>0.24913 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24913 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_44">
+        <pose>1.72365 -3.70847 3 0 0 -0.723475</pose>
+        <collision name="collision"><geometry><box><size>0.2491 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.2491 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_45">
+        <pose>1.91245 -3.86708 3 0 0 -0.673926</pose>
+        <collision name="collision"><geometry><box><size>0.24918 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24918 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_46">
+        <pose>2.10896 -4.01612 3 0 0 -0.623841</pose>
+        <collision name="collision"><geometry><box><size>0.24925 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24925 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_47">
+        <pose>2.31265 -4.15517 3 0 0 -0.574087</pose>
+        <collision name="collision"><geometry><box><size>0.24914 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24914 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_48">
+        <pose>2.52293 -4.28387 3 0 0 -0.524375</pose>
+        <collision name="collision"><geometry><box><size>0.24907 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24907 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_49">
+        <pose>2.73938 -4.40192 3 0 0 -0.474236</pose>
+        <collision name="collision"><geometry><box><size>0.2492 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.2492 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_50">
+        <pose>2.96149 -4.50904 3 0 0 -0.424501</pose>
+        <collision name="collision"><geometry><box><size>0.24911 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24911 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_51">
+        <pose>3.18865 -4.60497 3 0 0 -0.374694</pose>
+        <collision name="collision"><geometry><box><size>0.24919 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24919 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_52">
+        <pose>3.42032 -4.68952 3 0 0 -0.325177</pose>
+        <collision name="collision"><geometry><box><size>0.24916 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24916 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_53">
+        <pose>3.65588 -4.76243 3 0 0 -0.275157</pose>
+        <collision name="collision"><geometry><box><size>0.24917 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24917 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+      <link name="piece_54">
+        <pose>3.89476 -4.82346 3 0 0 -0.225114</pose>
+        <collision name="collision"><geometry><box><size>0.24908 0.1 6</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>0.24908 0.1 6</size></box></geometry>
+          <material><ambient>0.5 0.5 0.55 1</ambient><diffuse>0.6 0.6 0.65 1</diffuse></material>
+        </visual>
+        <enable_wind>false</enable_wind>
+      </link>
+    </model>
+
+    <light name="sunUTC" type="directional">
+      <pose>0 0 500 0 -0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1</intensity>
+      <direction>0.001 0.625 -0.78</direction>
+      <diffuse>0.904 0.904 0.904 1</diffuse>
+      <specular>0.271 0.271 0.271 1</specular>
+      <attenuation>
+        <range>2000</range>
+        <linear>0</linear>
+        <constant>1</constant>
+        <quadratic>0</quadratic>
+      </attenuation>
+      <spot>
+        <inner_angle>0</inner_angle>
+        <outer_angle>0</outer_angle>
+        <falloff>0</falloff>
+      </spot>
+    </light>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg> 8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+  </world>
+</sdf>

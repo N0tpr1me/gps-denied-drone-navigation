@@ -1,0 +1,81 @@
+# The 5 m pass along walls that are not flat, in the mock (docs/uneven-faces.md): the four faces of
+# the Gazebo flights (envs/faces.py) beside a flat wall, v24 with its rangefinder and the PD on the
+# same episodes, held-out seeds. The PD holds the drawn path and has no rangefinder, like tuned
+# PX4 in Gazebo.
+#   python -m training.launch --config eval/configs/uneven_faces.yaml --device cpu
+name: uneven_faces
+entrypoint: eval.gate1
+seed: 9001  # unused: the protocol seeds are params.seeds
+expected_hours: 0.6
+gpus: 1
+params:
+  controllers:
+    - name: v24
+      policy: training/policies/structure_hold_v24.onnx
+  gate_controller: v24
+  seeds: [9001, 9002, 9003]  # held out: eval.gate1.RESERVED_SEEDS, refused by training
+  num_envs: 256
+  bootstrap: 2000
+  base_env:
+    airframe: gz_x500
+    episode_length_s: 25.0
+    range: {present_prob: 1.0, rate_hz: 20.0, noise_std_m: 0.01, noise_frac: 0.005,
+            scale_error: [-0.02, 0.02], outlier_prob: 0.01, dropout_rate_hz: 0.05,
+            dropout_s: [0.2, 2.0], latch_reference: true}
+    fusion: {enabled: true, vision_rate_hz: 50.0, ev_delay_s: 0.1, pos_noise_m: 0.1,
+             vel_noise_mps: 0.1, gate_sd: 5.0, resets: true, height_source: baro}
+    # The standard estimate corruption, stated in full (as gate1_x500_ekf_baro_v22.yaml).
+    estimate:
+      delay_min_s: 0.05
+      delay_max_s: 0.15
+      pos_noise_std_m: 0.02
+      vel_noise_std_mps: 0.05
+      bias_walk_std_m_per_sqrt_s: 0.01
+      bias_max_m: 0.3
+      jump_rate_hz: 0.02
+      jump_min_m: 0.1
+      jump_max_m: 2.0
+      jump_decay_s: 5.0
+      dropout_rate_hz: 0.02
+      dropout_min_s: 0.2
+      dropout_max_s: 3.0
+      dropout_mode: dead_reckon
+      dropout_accel_bias_mps2: 0.3
+    contact_radius_m: 0.40  # the x500's props, as the Gazebo flights are scored
+    disturbance:
+      mean_speed: 8.0
+      num_gusts: 2
+      gust_start: [2.0, 16.0]
+      gust_duration: [0.5, 3.0]
+      gust_speed: [2.0, 4.0]
+      turb_sigma: 1.0
+    hold_distance: 1.0
+    surface_pass: {prob: 1.0, length_m: 5.0, speed_mps: 0.5, accel_mps2: 0.5, start_s: [2.0, 4.0]}
+    wall_face_from_m: 2.5
+  rules:
+    p95_headline_reduction: 0.30
+    max_pooled_crash_rate: 0.05
+  cells:
+    - {name: flat, label: "flat wall"}
+    - {name: pier_round, label: "round a pier 10 m across", env: {wall_face: pier_round}}
+    - {name: wall_column, label: "past a column 0.5 m deep", headline: true,
+       env: {wall_face: wall_column}}
+    - {name: wall_ribs, label: "along ribs 0.25 m deep", env: {wall_face: wall_ribs}}
+    # Square to the wall at the start, 3 m on: the path runs into it. The mock has no wall guard,
+    # so what keeps v24 off here is its rangefinder input alone.
+    - {name: tank_inside, label: "inside a tank 12 m across",
+       env: {wall_face: tank_inside, wall_face_from_m: 0.0, surface_pass: {length_m: 3.0},
+             disturbance: {mean_speed: 2.0, mean_heading_deg: [-90.0, -90.0],
+                           gust_speed: [1.0, 2.0], turb_sigma: 0.5}}}
+smoke:
+  num_envs: 6
+  bootstrap: 50
+  seeds: [9001]
+  base_env:
+    airframe: gz_x500
+    episode_length_s: 4.0
+    range: {present_prob: 1.0}
+    fusion: {enabled: true, vision_rate_hz: 50.0, ev_delay_s: 0.1, pos_noise_m: 0.1,
+             vel_noise_mps: 0.1, gate_sd: 5.0, resets: true, height_source: baro}
+    wall_face: wall_column
+    surface_pass: {prob: 1.0, speed_mps: 1.0, start_s: 0.5, length_m: 2.0}
