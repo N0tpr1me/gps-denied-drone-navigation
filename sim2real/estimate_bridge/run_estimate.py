@@ -68,7 +68,12 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
+from sim2real.gazebo.scenario import (
+    load_scenario,
+    model_environment,
+    sample_scenario,
+    vehicle_params,
+)
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -290,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.seed is not None:
         prof = prof.with_seed(args.seed)
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # "altitude" anchor: the hover window
-    px4_params = px4_params_for(prof, args.params)
+    px4_params = {**px4_params_for(prof, args.params), **vehicle_params(sc)}
     hover_s = args.hover_s if args.hover_s is not None else sc.hover.hover_s
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")

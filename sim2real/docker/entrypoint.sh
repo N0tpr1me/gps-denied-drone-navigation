@@ -23,11 +23,15 @@ if [[ "${WATCH:-0}" == "1" ]]; then
     start_viewer
 fi
 
-# A scenario's payload and damaged propeller (sim2real/gazebo/scenario.py): written into the
+# A scenario's drone, payload and damaged propeller (sim2real/gazebo/scenario.py): written into the
 # x500's model file before PX4 spawns it; this container is the flight's own, so the edit goes
 # with it.
 change_model() {
-    local model="${PX4_DIR}/Tools/simulation/gz/models/x500/model.sdf"
+    local models="${PX4_DIR}/Tools/simulation/gz/models"
+    local model="${models}/x500/model.sdf"
+    if [[ -n "${STRUCTURE_HOLD_AIRFRAME:-}" ]]; then
+        python3 /opt/sitl/resize_model.py "${models}" --spec "${STRUCTURE_HOLD_AIRFRAME}"
+    fi
     if [[ -n "${STRUCTURE_HOLD_PAYLOAD_KG:-}" ]]; then
         python3 /opt/sitl/add_payload.py "${model}" \
             --mass-kg "${STRUCTURE_HOLD_PAYLOAD_KG}" \

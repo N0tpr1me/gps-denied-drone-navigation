@@ -95,7 +95,12 @@ from sim2real.gazebo.run_scenario import (
     watch_options,
     watch_url,
 )
-from sim2real.gazebo.scenario import load_scenario, model_environment, sample_scenario
+from sim2real.gazebo.scenario import (
+    load_scenario,
+    model_environment,
+    sample_scenario,
+    vehicle_params,
+)
 from sim2real.gazebo.verify_trace import verify as verify_wind
 
 HERE = Path(__file__).resolve().parent
@@ -473,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     prof = prof.with_anchor_altitude(sc.hover.altitude)  # only an "altitude" anchor changes
     if args.rangefinder:
         prof = dataclasses.replace(prof, rangefinder=Rangefinder.for_scenario(sc))
-    px4_params = px4_params_for(prof, args.params)
+    px4_params = {**px4_params_for(prof, args.params), **vehicle_params(sc)}
     commit = git_commit()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = make_run_dir(args.runs_dir, f"{stamp}_sitl_hold_{sc.name}_{prof.name}_{commit}")
