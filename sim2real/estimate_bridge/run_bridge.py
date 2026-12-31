@@ -192,12 +192,11 @@ class Bridge:
             self.received += 1
             q = pose.orientation
             self.quat_enu_flu = (q.w, q.x, q.y, q.z)
-            if self.rangefinder is not None:
-                self.send_range(t, pose)
+            ahead = self.rangefinder is not None and self.send_range(t, pose)
             if self.doors is not None and self.bridge.anchored:
                 self.send_doors(t)
             if self.flow is not None:
-                self.send_flow(t, pose)
+                self.send_flow(t, pose, with_range=not ahead)
             was_anchored = self.bridge.anchored
             if self.first_z is None:
                 self.first_z = pose.position.z
@@ -291,10 +290,11 @@ class Bridge:
             int(round(v[0] * 100)), int(round(v[1] * 100)), int(round(v[2] * 100)),
             cog, SATELLITES)
 
-    def send_range(self, t: float, pose) -> None:
-        """Forward range from the truth pose, at the rangefinder's rate in sim time."""
+    def send_range(self, t: float, pose) -> bool:
+        """Forward range from the truth pose, at the rangefinder's rate in sim time; whether
+        one went out."""
         if t - self.last_range_t < 1.0 / self.rangefinder.rate_hz - 1e-6:
-            return
+            return False
         self.last_range_t = t
         q = pose.orientation
         r = self.rangefinder.range_m((pose.position.x, pose.position.y, pose.position.z),
@@ -305,21 +305,24 @@ class Bridge:
         r = self.bridge.field_faults.range_reading(r, self.rangefinder.min_m,
                                                   self.bridge.t_rel(t))
         if r is None:
-            return
+            return False
         self.mav.mav.distance_sensor_send(
             int(t * 1000) & 0xFFFFFFFF, int(round(self.rangefinder.min_m * 100)),
             int(round(self.rangefinder.max_m * 100)), int(round(r * 100)),
             mavlink.MAV_DISTANCE_SENSOR_LASER, 0, mavlink.MAV_SENSOR_ROTATION_NONE, 0)
         self.ranges_sent += 1
+        return True
 
-    def send_flow(self, t: float, pose) -> None:
-        """The flow sensor's reading and the range beside it, PX4 stamps both on arrival."""
+    def send_flow(self, t: float, pose, with_range: bool = True) -> None:
+        """The flow sensor's reading and the range beside it, PX4 stamps both on arrival. PX4
+        puts every rangefinder on one MAVLink link into one topic, so a downward reading sent
+        with a forward one would hide it from the module: that step goes without."""
         q = pose.orientation
         f = self.flow.update(t, (pose.position.x, pose.position.y, pose.position.z),
                              (q.w, q.x, q.y, q.z), self.bridge.t_rel(t))
         if f is None:
             return
-        if f.range_m is not None:
+        if with_range and f.range_m is not None:
             self.mav.mav.distance_sensor_send(
                 int(t * 1000) & 0xFFFFFFFF, int(round(self.flow.cfg.min_m * 100)),
                 int(round(self.flow.cfg.max_m * 100)), int(round(f.range_m * 100)),
