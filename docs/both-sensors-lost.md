@@ -29,10 +29,17 @@ It is only asked while `CleanInertial` holds, so for a minute after the alarm.
 ## The change
 
 - **`WallTrack::stuck()`** ends the hover on the rangefinder. So does half a second without a reading, as before, and a rangefinder in doubt after a `guard_cap` trip.
-- **The blind hold** comes next instead of the hand-over: Structure Hover holds still on the gyro and the accelerometer for 20 s, height held as before, and tells the pilot
+- **A reading that has not moved for 2 s** is asked: no lean toward the wall, and a push of 0.5 m/s^2 back from it (`WallTrack::unmoved()`). A healthy rangefinder answers within a
+  centimetre and the push is over. One that froze on just the distance the hover holds gives it nothing to lean on, so the vehicle only drifts and the comparison sees nothing: on
+  the point mass 8 of 200 reached the wall that way without the push, 0 of 200 (1 of 2,000) with it.
+- **The blind hold** comes next instead of the hand-over: Structure Hover holds still on the gyro and the accelerometer for 30 s, height held as before, and tells the pilot
   "no position and the rangefinder is stuck: TAKE OVER". Then it trips as before (`range_lost`) and hands over in the decided order. If readings come back (a sensor that was
   only silent) it takes the wall again; if the camera comes back for 2 s it holds on that.
 - **`CleanInertial` holds on at every loss of the position**, not only after a runaway: the range hover brakes along the wall on it, and it lets go when the position is back (`release()`).
+- **The lean of before a runaway stays that** (`WindFeedForward::lagged`): it was "the lean of 8 s ago", also for a hover that started 10 s after the alarm, which then leaned
+  the way the runaway had pushed the vehicle. Found in the first flights below.
+
+It changes a Decided row (2026-11-02, `SH_HB_RANGE`): the trip half a second after the last reading now comes after the blind hold.
 
 ## Pass marks
 
