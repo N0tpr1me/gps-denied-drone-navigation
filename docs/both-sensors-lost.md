@@ -1,6 +1,7 @@
 # Camera lost and rangefinder stuck: no more flying away
 
-2027-01-01, the follow-up of `docs/guard-cap.md` ("Limits", third point). Proposed.
+2027-01-01, the follow-up of `docs/guard-cap.md` ("Limits", third point). Decided
+(Zain, 2027-01-01); it amends the Decided row of 2026-11-02 (`SH_HB_RANGE`).
 
 ## What goes wrong
 
