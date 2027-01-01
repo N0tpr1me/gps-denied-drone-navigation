@@ -191,9 +191,11 @@ What it does today:
   that needs wrong). The wall is followed from the engage on, not from the alarm (`WallTrack`, since
   2026-12-31): a reading within 0.3 m of where the wall should be is the wall, anything else is dust
   until four readings agree on another surface (`docs/range-hover-dust.md`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
-  the range sees: it holds a point on the estimate again. No usable
-  range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
-  no longer needs a local position to be selected.
+  the range sees: it holds a point on the estimate again. No usable range for 0.5 s, or readings
+  that do not go with what the IMU feels (`WallTrack::stuck()`, a stuck sensor): it holds still on the
+  gyro and the accelerometer alone (`CleanInertial`), asks the pilot to take over, and after 30 s
+  trips (`range_lost`) to Position or Altitude mode, Hold, Land (`docs/both-sensors-lost.md`).
+  Structure Hover then no longer needs a local position to be selected.
 - **Frozen-fix trip** (`SH_WD_FRZ_T`, seconds, default 1.0 since 2026-11-02,
   0 = off; Decided, `docs/decisions.md`). A stuck VIO pipeline can keep sending its last pose on
   time: nothing goes stale and EKF2 keeps it valid (`docs/field-faults.md`, the freeze
@@ -437,7 +439,7 @@ variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_P
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
 0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare); with the range hover's wall track (2026-12-31) at 99.63 % (1,958,880 B, about 7.2 KB spare); with the frozen camera taken out of EKF2 (2026-12-31) at 99.66 % (1,959,352 B, about 6.7 KB spare). The slow
 runaway check (2026-12-31, `CleanInertial`) is about 5 KB, so three shell tools that no start-up script calls went out
-(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare), and with the height check (`docs/falling-water.md`) at 99.90 % (1,964,144 B, about 1.9 KB spare). Put a line
+(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare), and with the height check (`docs/falling-water.md`) at 99.90 % (1,964,144 B, about 1.9 KB spare), and with the blind hold (`docs/both-sensors-lost.md`) at 99.95 % (1,965,120 B, 960 bytes spare). Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 

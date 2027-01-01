@@ -142,8 +142,12 @@ public:
 	static constexpr uint16_t LIVE_ARRAY_ID = 0x5348;       // "SH": tells our array from another module's
 	static constexpr hrt_abstime HANDBACK_RETRY = 300_ms;  // then Position, Hold, Land
 	// Structure Hover on the range alone (SH_HB_RANGE): no usable reading for this long
-	// trips it, and the estimate must be back and fresh for this long to leave it.
+	// ends it, and the estimate must be back and fresh for this long to leave it.
 	static constexpr hrt_abstime RANGE_HOVER_LOST = 500_ms;
+	// With neither a position nor a distance it holds still on the gyro and the accelerometer for
+	// this long, and then trips: in Gazebo it stayed within 8 m for 30 s, and was 12 m off after
+	// 40 s (docs/both-sensors-lost.md).
+	static constexpr hrt_abstime BLIND_HOLD = 30_s;
 	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 2_s;
 	static constexpr float RANGE_HOVER_SPEED_OK = 0.3f;  // m/s: the estimate against the range
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good
@@ -185,6 +189,7 @@ private:
 	bool rangeHoverWanted(const hrt_abstime now) const;
 	void windLean(float lean[2]) const;
 	void rangeHoverStep(const hrt_abstime now, const matrix::Dcmf &r);
+	void blindHoldStep(const hrt_abstime now, const matrix::Dcmf &r, bool xy_valid);
 	float measuredWall(const hrt_abstime now, const matrix::Dcmf &r) const;
 	bool estimateGood() const;
 	bool fixFrozen() const;  // SH_WD_FRZ_T on and the fix has not moved for that long
@@ -372,13 +377,15 @@ private:
 	structure_hold::WallTrack _wall_track{};  // the wall in front, kept up in every module mode
 	structure_hold::WindFeedForward _wind_ff{};
 	structure_hold::InertialVelocity _coast{};  // the velocity the range hover brakes on
-	float _clean_v[2] {NAN, NAN};               // CleanInertial's after a runaway, last tick
+	float _clean_v[2] {NAN, NAN};               // CleanInertial's while it holds, last tick
 	hrt_abstime _wind_ff_us{0};
 	hrt_abstime _range_hover_seen_us{0};
 	hrt_abstime _range_hover_step_us{0};
-	hrt_abstime _range_hover_wait_us{0};  // since when its start waits for a reading, 0 = not
+	hrt_abstime _blind_us{0};  // since when there is no distance to hold either, 0 = there is
+	bool _blind_said{false};
+	bool _range_stuck{false};  // the readings did not go with the vehicle (WallTrack::stuck())
 	hrt_abstime _range_hover_xy_back_us{0};
-	bool _range_hover_handback{false};  // the handback running started from a range hover
+	bool _range_hover_handback{false};  // the handback running started from a range hover or a blind hold
 
 	// Position-fix tracking for the stale time (docs/fallback.md): a fix is a new
 	// vehicle_visual_odometry sample with a finite position (the VIO / estimate-bridge path),

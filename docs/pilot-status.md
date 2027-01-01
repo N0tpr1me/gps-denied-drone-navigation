@@ -23,6 +23,7 @@ one. All are STATUSTEXT, and all are in the flight log.
 | A surface pass ended early | warning | `Structure Hold: pass stopped after 2.4 m: keep-out` (or `wall guard cap`, `ground`) |
 | Every `SH_GCS_PER` seconds (10 s) while a mode flies | info | `Structure Hold: 0.08 m off the hold point, 1.49 m from the wall, fix 0.02 s old` |
 | The same, in Structure Hover on the rangefinder alone | info | `Structure Hover: on the rangefinder, 1.31 m from the wall, holding 1.30 m` |
+| The same, with neither a position nor a distance to hold on (`docs/both-sensors-lost.md`) | critical | `Structure Hover: holding blind, TAKE OVER` |
 | No position fix for half of `SH_WD_EST_TO` | warning | `Structure Hold: no position fix for 2.5 s, watchdog hands back at 5.0 s` |
 | The fix stopped moving for half of `SH_WD_FRZ_T` | warning | `Structure Hold: position fix has not moved for 0.5 s, watchdog trips at 1.0 s` |
 | Tilt past three quarters of `SH_WD_TILT` | warning | `Structure Hold: tilted 34 deg, watchdog trips at 45 deg` |

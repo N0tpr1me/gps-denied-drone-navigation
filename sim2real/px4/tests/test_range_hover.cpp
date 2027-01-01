@@ -45,6 +45,7 @@ struct FlightResult {
 	float min_wall_m;
 	float max_wall_m;
 	float final_wall_m;
+	bool stuck{false};  // the track called the rangefinder stuck at some point
 };
 
 /**
@@ -65,7 +66,7 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 	const float dt = 0.01f;
 	float wall = wall0_m, v = v0, a_lag = ff_n, acc = 0.f;
 	uint64_t t_us = 1000000, last_reading_us = 0;
-	FlightResult r{wall, wall, wall};
+	FlightResult r{wall, wall, wall, false};
 
 	for (int i = 0; i < static_cast<int>(seconds / dt); i++) {
 		t_us += 10000;
@@ -76,6 +77,7 @@ static FlightResult fly(float wall0_m, float v0, float wind_toward_mps, float ff
 
 		track.update(wall, last_reading_us, t_us, dt, acc + imu_bias);
 		const float a_cmd = h.step(track, track.seeing(t_us), dt);
+		r.stuck = r.stuck || track.stuck();
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
 		acc = a_lag + drag * (wind_toward_mps - v);
 		v += acc * dt;
@@ -120,7 +122,7 @@ static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 	float x = 1.f, v = 0.f, tilt = ff, acc = 0.f, gust = 0.f, held = 1.f, sum = 0.f;
 	float queue[6] = {ff, ff, ff, ff, ff, ff};
 	uint64_t t_us = 1000000, last_reading_us = t_us, next_us = t_us;
-	FlightResult r{x, x, x};
+	FlightResult r{x, x, x, false};
 	int count = 0;
 
 	for (int i = 0; i < 5000; i++) {
@@ -141,6 +143,7 @@ static FlightResult flyDust(uint32_t seed, float imu_bias, float &speed_rms)
 		gust += -gust * dt / 2.f + std::sqrt(2.f * dt / 2.f) * n.normal();
 		track.update(usable ? held : NAN, last_reading_us, t_us, dt, acc + imu_bias);
 		const float a_cmd = h.step(track, track.seeing(t_us), dt);
+		r.stuck = r.stuck || track.stuck();
 		const float delayed = queue[i % 6];
 		queue[i % 6] = a_cmd;
 		tilt += (delayed - tilt) * (dt / (0.08f + dt));
@@ -174,7 +177,7 @@ static FlightResult flyGlass(float through_from_s, float beyond_m = 2.f, float s
 	WallTrack track = seen(through_from_s > 0.f ? 1.f : 3.f);
 	h.start(track, 0.7f, 0.f, 0.f);
 	uint64_t t_us = 1000000, last_reading_us = t_us;
-	FlightResult r{wall, wall, wall};
+	FlightResult r{wall, wall, wall, false};
 
 	for (int i = 0; i < 3000; i++) {  // 30 s
 		const float t = static_cast<float>(i) * dt;
@@ -188,6 +191,7 @@ static FlightResult flyGlass(float through_from_s, float beyond_m = 2.f, float s
 
 		track.update(held, last_reading_us, t_us, dt, acc);
 		const float a_cmd = h.step(track, track.seeing(t_us), dt);
+		r.stuck = r.stuck || track.stuck();
 		a_lag += (a_cmd - a_lag) * (dt / (0.15f + dt));
 		acc = a_lag - 0.35f * v;
 		v += acc * dt;
@@ -270,8 +274,129 @@ static float flyBurst(int alarm, float v0)
 	return closest;
 }
 
+/** Still air, and a rangefinder that only knows whole centimetres: for seconds on end it says the
+ * same, and it is right. The IMU's error creeps up to ``imu_bias`` over the minute. */
+static bool calmLooksStuck(float imu_bias)
+{
+	RangeHover h;
+	WallTrack track = seen(1.f);
+	h.start(track, 0.7f, 0.f, 0.f);
+	const float dt = 0.01f;
+	float wall = 1.003f, v = 0.f, a_lag = 0.f;
+	uint64_t t_us = 1000000, last_reading_us = t_us;
+
+	for (int i = 0; i < 6000; i++) {
+		t_us += 10000;
+
+		if (t_us - last_reading_us >= 50000) { last_reading_us = t_us; }
+
+		track.update(0.01f * std::round(wall * 100.f), last_reading_us, t_us, dt,
+			     a_lag - 0.35f * v + imu_bias * static_cast<float>(i) / 6000.f);
+
+		if (track.stuck()) { return true; }
+
+		a_lag += (h.step(track, track.seeing(t_us), dt) - a_lag) * (dt / (0.15f + dt));
+		v += (a_lag - 0.35f * v) * dt;
+		wall -= v * dt;
+		CHECK(wall > 0.97f && wall < 1.05f);  // the little moves back are little
+	}
+
+	return false;
+}
+
+/** A rangefinder that sticks on ``reading_m`` (NaN: on its last reading) ``from_s`` into the
+ * range hover, in flyDust's wind and gusts with a healthy 2 cm of noise until then. Flown until
+ * the track calls it stuck. */
+struct StuckResult {
+	float after_s;      // from the moment it stuck, -1 when not called within 40 s
+	float moved_m;      // away from the wall by then, from where it stuck
+	float min_wall_m;
+};
+
+static StuckResult flyStuck(float from_s, float reading_m, uint32_t seed, float imu_bias = 0.f)
+{
+	RangeHover h;
+	WallTrack track = seen(from_s > 0.f ? 1.f : reading_m);
+	Noise n{seed};
+	const float dt = 0.012f, drag = 0.25f, ff = -drag * 4.f;
+	h.start(track, 0.7f, ff, 0.f);
+	float x = 1.f, x0 = 1.f, v = 0.f, tilt = ff, acc = 0.f, gust = 0.f, held = 1.f, closest = 1.f;
+	float queue[6] = {ff, ff, ff, ff, ff, ff};
+	uint64_t t_us = 1000000, last_reading_us = t_us, next_us = t_us;
+	bool stuck = false;
+
+	for (int i = 0; static_cast<float>(i) * dt < from_s + 40.f; i++) {
+		t_us += 12000;
+		const float t = static_cast<float>(i) * dt;
+
+		if (!stuck && t >= from_s) {
+			stuck = true;
+			x0 = x;
+
+			if (std::isfinite(reading_m)) { held = reading_m; }
+		}
+
+		if (t_us >= next_us) {
+			next_us += 50000;
+			last_reading_us = t_us;
+
+			if (!stuck) { held = x + 0.24f * tilt / 9.81f + 0.02f * n.normal(); }
+		}
+
+		gust += -gust * dt / 2.f + std::sqrt(2.f * dt / 2.f) * n.normal();
+		track.update(held, last_reading_us, t_us, dt, acc + imu_bias);
+
+		if (track.stuck()) { return {stuck ? t - from_s : -2.f, x - x0, closest}; }
+
+		const float a_cmd = h.step(track, track.seeing(t_us), dt);
+		const float delayed = queue[i % 6];
+		queue[i % 6] = a_cmd;
+		tilt += (delayed - tilt) * (dt / (0.08f + dt));
+		acc = tilt + drag * (4.f + gust - v);
+		v += acc * dt;
+		x -= v * dt;
+		closest = std::fmin(closest, x);
+	}
+
+	return {-1.f, x - x0, closest};
+}
+
 int main()
 {
+	// A rangefinder stuck on a short distance, with the camera lost: the hover backs away from a
+	// wall that never recedes. In Gazebo it flew 250 to 630 m in a minute (docs/both-sensors-lost.md). The
+	// IMU feels the vehicle go and the reading does not change.
+	for (const float from_s : {0.f, 4.f, 15.f}) {
+		for (const float bias : {-0.1f, 0.f, 0.1f}) {
+			for (uint32_t seed = 1; seed <= 20; seed++) {
+				const StuckResult r = flyStuck(from_s, 0.4f, seed, bias);
+				CHECK(r.after_s > 0.f && r.after_s < 2.5f);
+				CHECK(r.moved_m < 0.8f);
+			}
+		}
+	}
+
+	{
+		// Stuck on its last reading, whatever that was: the hover leans on an error that never
+		// goes, to one side or the other, and without the check 93 of these 200 end in the wall.
+		// Where the error is next to nothing it drifts instead, and the reading is never put to the
+		// test: so a hover whose reading stands still for two seconds moves back a little.
+		int touched = 0, missed = 0;
+		float latest = 0.f, farthest = 0.f;
+
+		for (uint32_t seed = 1; seed <= 200; seed++) {
+			const StuckResult r = flyStuck(4.f + 0.01f * static_cast<float>(seed), NAN, seed);
+			touched += r.min_wall_m < 0.35f ? 1 : 0;
+			missed += r.after_s < 0.f ? 1 : 0;
+			latest = std::fmax(latest, r.after_s);
+			farthest = std::fmax(farthest, std::fabs(r.moved_m));
+		}
+
+		std::printf("stuck on the last reading: %d of 200 reached the wall first, %d not called in 40 s, the last after %.1f s and %.2f m\n",
+			    touched, missed, static_cast<double>(latest), static_cast<double>(farthest));
+		CHECK(touched == 0 && missed == 0 && latest < 8.f && farthest < 0.7f);
+	}
+
 	// Glass (a wet face, water): the beam reads 2 m too far half of the time. Followed, the range
 	// hover would close the gap into the wall; the track keeps the two surfaces apart and it holds
 	// its 1 m, from the face or from what is behind it at the start.
@@ -436,6 +561,18 @@ int main()
 		CHECK(closest > (bias < 0.f ? 0.4f : 0.5f) && furthest < 1.5f && calm < 0.15f);
 	}
 
+	// None of that looks like a stuck rangefinder, with the IMU as good as CleanInertial's (0.02 to
+	// 0.08 m/s^2 off in Gazebo): a minute in dust, glass, a column in the beam.
+	for (const float bias : {-0.1f, 0.f, 0.1f}) {
+		for (uint32_t seed = 1; seed <= 20; seed++) {
+			float rms = 0.f;
+			CHECK(!flyDust(seed, bias, rms).stuck);
+		}
+	}
+
+	CHECK(!calmLooksStuck(-0.1f) && !calmLooksStuck(0.f) && !calmLooksStuck(0.1f));
+	CHECK(!flyGlass(1.f).stuck && !flyGlass(0.f).stuck && !flyGlass(1.f, -0.5f, 2.f).stuck);
+
 	// Closed loop, the feed-forward right: a 4 m/s wind into the wall, held in place.
 	{
 		const float wind = 4.f, drag = 0.35f;
@@ -526,6 +663,16 @@ int main()
 
 		CHECK(w.x() > 0.5f);  // the current lean has learned it
 		CHECK(w.lagged(a) && near(a[0], 0.f, 1e-3f) && near(a[1], 0.f, 1e-3f));  // 8 s ago: level
+
+		// The alarm: no good estimate any more. A hover that asks later gets the lean of before the
+		// runaway as well, not the one learned in it (docs/both-sensors-lost.md: 30 m along the wall).
+		WindFeedForward alarmed = w;
+
+		for (int i = 0; i < 2000; i++) {
+			alarmed.update(bz, 0.01f, false);
+		}
+
+		CHECK(alarmed.lagged(a) && near(a[0], 0.f, 1e-3f) && near(a[1], 0.f, 1e-3f));
 
 		for (int i = 0; i < 1200; i++) {  // 12 s more of it: the lagged lean catches up
 			w.update(bz, 0.01f, true);

@@ -451,6 +451,29 @@ void testItsWordCountsForLessWithTime()
 	CHECK(!f.c.holding());  // a gyro's drift must not count for ever
 }
 
+void testLetGoWhenThePositionIsBack()
+{
+	// The camera fell silent and came back by itself: no alarm stands, so the check goes on. The
+	// window starts over, since nothing was noted while it held on.
+	Flight f;
+	f.c.setLimit(1.f);
+	f.run(21.0);
+	f.c.hold();
+	f.run(5.0);
+	CHECK(f.c.holding());
+	f.c.release();
+	CHECK(!f.c.holding() && !(f.c.trust() > 0.f));
+	f.run(1.0);
+	f.c.hold();
+	CHECK(!f.c.holding());  // the slots of before are gone: nothing to hold on to yet
+	f.run(20.0);
+	f.run_accel = 0.4;
+	CHECK(f.until(8.0) > 0);
+	f.c.hold();
+	f.c.release();  // an alarm of its own stands until the VIO restarts
+	CHECK(f.c.holding());
+}
+
 void testDisarmStartsOver()
 {
 	Flight f;
@@ -489,6 +512,7 @@ int main()
 	testNothingToHoldOnToRightAfterTheStart();
 	testLeanInEkf2sLevel();
 	testItsWordCountsForLessWithTime();
+	testLetGoWhenThePositionIsBack();
 	testDisarmStartsOver();
 	std::printf("clean inertial: all tests passed\n");
 	return 0;

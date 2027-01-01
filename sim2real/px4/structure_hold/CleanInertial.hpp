@@ -229,6 +229,15 @@ public:
 
 	bool holding() const { return _holding; }
 
+	/** The position is back without an alarm of this check's: the window starts over. */
+	void release()
+	{
+		if (_holding && !_runaway) {
+			_holding = false;
+			restart();
+		}
+	}
+
 	/** While holding: the vehicle's velocity, NED, m/s. */
 	void velocity(float v[3]) const
 	{

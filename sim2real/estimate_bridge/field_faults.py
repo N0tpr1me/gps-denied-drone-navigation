@@ -58,6 +58,9 @@ seed meets the same failure at the same moment:
     The forward rangefinder keeps answering ``range_stuck_m`` for ``duration_s``, wherever the
     drone goes: dirt or a drop on its lens, a cable hanging in front of it. The estimate is
     left alone (docs/guard-cap.md).
+``range_freeze``, ``range_silence``
+    For ``duration_s`` the forward rangefinder keeps answering its last reading, whatever that
+    was, or nothing at all (docs/both-sensors-lost.md). The estimate is left alone.
 
 Faults apply only once the bridge's anchor is set (``start``: from the first sample) and are
 timed from it, so they do not depend on how long PX4 took to take off. The corruptor runs
@@ -75,10 +78,10 @@ from typing import Any
 import numpy as np
 
 FIELD_FAULT_KINDS = ("reset_origin", "restart", "silence", "freeze", "drift", "degrade",
-                     "runaway", "replay", "range_stuck")
+                     "runaway", "replay", "range_stuck", "range_freeze", "range_silence")
 TRACK_DIR = Path(__file__).resolve().parent / "vio_tracks"
 _NEEDS_DURATION = ("restart", "silence", "freeze", "drift", "degrade", "runaway",
-                   "range_stuck")
+                   "range_stuck", "range_freeze", "range_silence")
 _DEGRADE_KEYS = ("ramp_s", "noise_m", "vel_noise_mps", "walk_mps", "loss_hz", "loss_s",
                  "range_noise_m", "range_loss_frac", "range_short_frac")
 _ESTIMATE_STREAM, _RANGE_STREAM = 0xD0, 0xD1  # degrade draws: separate streams per seed
@@ -228,6 +231,7 @@ class FieldFaultInjector:
         self._walk = [np.zeros(3) for _ in self.faults]
         self._loss_until = [-np.inf] * len(self.faults)
         self._last_t: float | None = None
+        self._last_range: float | None = None
         self._tracks = [load_track(f.track.format(seed=int(seed))) if f.kind == "replay"
                         else None for f in self.faults]
         self._rng = np.random.default_rng([int(seed), _ESTIMATE_STREAM])
@@ -308,13 +312,18 @@ class FieldFaultInjector:
     def range_reading(self, r: float | None, min_m: float,
                       t_rel: float | None) -> float | None:
         """A rangefinder reading through the degrade faults' dust or fog: noisier, sometimes
-        missing (None), sometimes short; and a stuck one's. ``r`` is the clean reading (None: no
-        return)."""
+        missing (None), sometimes short; and a stuck or silent one's. ``r`` is the clean
+        reading (None: no return)."""
         if t_rel is None:
             return r
         for f in self.faults:
             if f.kind == "range_stuck" and f.active(t_rel):
                 r = f.range_stuck_m if r is None else min(r, f.range_stuck_m)
+            elif f.kind == "range_freeze" and f.active(t_rel) and self._last_range is not None:
+                r = self._last_range
+            elif f.kind == "range_silence" and f.active(t_rel):
+                return None
+        self._last_range = r
         if r is None:
             return r
         for f in self.faults:

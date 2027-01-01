@@ -128,8 +128,8 @@ And none of the 515 earlier flights of 30 and 31 December that are not this reco
 
 - **Along the wall and in height nothing holds the drone** after the hand-over but the camera that has just been proved wrong. It is a place to be taken over from.
 - **Position mode follows the same camera**, and will walk into the wall with it. The pilot has to fly away from the wall, not just take the sticks.
-- **The rangefinder stuck and the camera lost at once** is not covered: with no `guard_cap` trip before it, Structure Hover on the rangefinder alone still believes the
-  rangefinder, and backs away for as long as it says 0.40 m. Two faults; the next thing to close.
+- **The rangefinder stuck and the camera lost at once** was not covered: with no `guard_cap` trip before it, Structure Hover on the rangefinder alone still believed the
+  rangefinder, and backed away for as long as it said 0.40 m. Closed the same day, `docs/both-sensors-lost.md`.
 - **A camera that walks faster** than about 1 m/s away from the wall outruns the hover's push. Such a camera trips the runaway check first (`SH_WD_VIO_DV`).
 - A camera that walks **along** the wall is not seen by any of this; the rangefinder looks at the wall only.
 - Flat wall, one wind, 1 m. A surface with steps does not count as an answer (jumps are left out), so a drone that steps back from a column may keep the limit.
