@@ -84,6 +84,9 @@ Later on 2027-01-01 with the height check (`SH_WD_BARO_DZ`, `docs/falling-water.
 the source, every `SH_` parameter matches, and the acceptance flight passes on each, 23 of 23. SIH has no camera that climbs, so the check has
 tripped on v1.17.0 only, in Gazebo.
 
+And once more on 2027-01-01 with the blind hold and the check for a stuck rangefinder (`docs/both-sensors-lost.md`). It builds on all three without a change to the
+source, no parameter is new, and the acceptance flight passes on each, 23 of 23, as does one with `--range-faults` on each. SIH has no stuck rangefinder, so both have flown on v1.17.0 only, in Gazebo.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each
