@@ -132,7 +132,10 @@ flights, while the policy, with five rangefinders keeping that position to the m
 touched in none and stayed within 0.11 m of the line (`docs/route-centre-filter.md`). On random routes
 where four or five things go wrong at moments nobody planned (the camera jumps, freezes or goes
 silent, a rangefinder hangs, a blast of air), it touched a wall in 2 of 16 flights and tuned PX4 in 12
-(`docs/surprises.md`). The policy is not released and not a PX4 mode yet. Structure Hold stays the main
+(`docs/surprises.md`). On models of five real places (a warehouse, a bridge, a steep water pipe, a 35 m
+shaft and a stairwell) it came too close to something in 4 of 40 flights, all four at the corners of the
+narrow stairs, where tuned PX4 did in 10, and it stayed nearer the line in all five places
+(`docs/route-places.md`). The policy is not released and not a PX4 mode yet. Structure Hold stays the main
 product.
 
 ## Not in scope

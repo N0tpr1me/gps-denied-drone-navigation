@@ -184,6 +184,8 @@ def write_policy(path: Path, onnx: Path, rw: RouteWorld, centre: bool | None = N
     for key, on in (("centre", centre), ("guard", guard), ("wait", guard)):
         if on is not None:
             meta["env_cfg"][key] = {**(meta["env_cfg"].get(key) or {}), "enabled": on}
+    if guard is False:  # as it flew before the two: told that the camera is silent
+        meta["env_cfg"]["wait"]["tell"] = True
     cfg = RouteFollowConfig.from_dict(meta["env_cfg"])
     env_cfg = {**meta["env_cfg"],
                **{key: asdict(getattr(cfg, key)) for key in ("centre", "guard", "wait")}}
@@ -228,7 +230,9 @@ def score_route(t: np.ndarray, pos: np.ndarray, rw: RouteWorld, window: tuple[fl
     track = np.linalg.norm(pp - target, axis=-1)
     end = w.waypoints[-1]
     dist_end = np.linalg.norm(pp - end, axis=-1)
-    reached = np.flatnonzero(dist_end <= COMPLETE_TOL_M)
+    # There for good: a route can end where it began (a shaft up and down again).
+    away = np.flatnonzero(dist_end > COMPLETE_TOL_M)
+    arrived = int(away[-1]) + 1 if len(away) else 0
     contact = bool(np.any(clear < contact_radius_m))
     end_error = float(dist_end[-1])
     completed = bool(mission_finished and end_error <= COMPLETE_TOL_M and not contact)
@@ -252,7 +256,7 @@ def score_route(t: np.ndarray, pos: np.ndarray, rw: RouteWorld, window: tuple[fl
         "end_error_m": end_error,
         "progress_m": float(w.progress(pp).max()),
         "length_m": w.length,
-        "time_s": float(tt[reached[0]] - window[0]) if len(reached) else math.nan,
+        "time_s": float(tt[arrived] - window[0]) if arrived < len(tt) else math.nan,
         "planned_s": w.duration,
         "mission_finished": bool(mission_finished),
         "completed": completed,

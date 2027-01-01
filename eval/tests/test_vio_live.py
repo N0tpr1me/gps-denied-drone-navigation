@@ -51,15 +51,15 @@ class Perfect:
         return np.concatenate([r @ (pos - 5.0), quat_from_rot((r @ rot)[None])[0], r @ vel])
 
 
-@pytest.fixture
-def flown(monkeypatch, tmp_path):
-    monkeypatch.setattr(camera, "BasaltLive", Perfect)
+def fly_300(monkeypatch, tmp_path, tracker=Perfect, **params):
+    monkeypatch.setattr(camera, "BasaltLive", tracker)
     cfg = StructureHoldConfig.from_dict({
         "airframe": "gz_x500", "hold_distance": 1.5, "episode_length_s": 4.0,
         "fusion": {"enabled": True, "vision_rate_hz": 20.0, "ev_delay_s": 0.1,
                    "height_source": "baro"}})
     env = StructureHoldEnv(cfg, num_envs=1, seed=3, device="cpu")
-    est = live.LiveEstimator(env, PARAMS, {"name": "clear"}, 3, tmp_path, tmp_path / "x", "t")
+    est = live.LiveEstimator(env, {**PARAMS, **params}, {"name": "clear"}, 3, tmp_path,
+                             tmp_path / "x", "t")
     est.cam.vio.truth = lambda: (est.pos, est.vel, est.rot)
     env.estimator = est
     env.reset()
@@ -70,6 +70,33 @@ def flown(monkeypatch, tmp_path):
         obs, *_ = env.step(ctl(obs))
         states.append(est._truth())
     return env, est, states
+
+
+@pytest.fixture
+def flown(monkeypatch, tmp_path):
+    return fly_300(monkeypatch, tmp_path)
+
+
+class Sliding(Perfect):
+    """A tracker that slides off by 0.2 m/s once it has started."""
+
+    def pose(self, t_ns):
+        out = super().pose(t_ns)
+        out[0] += 0.2 * max(t_ns - self.imus[0][0] - 6e8, 0.0) * 1e-9
+        return out
+
+
+def test_with_the_loop_open_the_drone_does_not_follow_the_tracker(monkeypatch, tmp_path):
+    end, fed = {}, {}
+    for name, open_loop in (("closed", False), ("open", True)):
+        env, est, states = fly_300(monkeypatch, tmp_path, Sliding, open_loop=open_loop)
+        trace = np.array(est.log)
+        off = trace[est.delay:, 4:7] - trace[: -est.delay, 1:4]
+        assert np.linalg.norm(off[-1]) == pytest.approx(0.58, abs=0.08)  # both see it slide
+        end[name] = states[-1][0]
+        fed[name] = env.estimator.now[0] - trace[-est.delay - 1, 1:4]
+    assert np.linalg.norm(end["closed"] - end["open"]) > 0.15
+    assert np.linalg.norm(fed["open"]) < 0.05 < 0.4 < np.linalg.norm(fed["closed"])
 
 
 def test_the_imu_adds_up_to_the_flight(flown):

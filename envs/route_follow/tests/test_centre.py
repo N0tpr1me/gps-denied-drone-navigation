@@ -103,6 +103,21 @@ def test_a_passage_that_stays_wider_is_believed():
     assert float(p.f.width[0, 0]) == pytest.approx(5.0, abs=0.05)
 
 
+@pytest.mark.parametrize("empty", ["left", "right"])
+def test_an_aisle_entered_beside_an_empty_bay(empty):
+    """From an open floor, where only the nearer wall gives a width, into an aisle 1.7 m wide
+    whose rack has an empty bay on one side: the wall the drone does see is the aisle's, not
+    a hall's a metre out of place (Gazebo, warehouse seed 7: 0.9 m off, into the rack)."""
+    full = "left" if empty == "right" else "right"
+    p = Passage()
+    p.fly(3.0, **{empty: 6.4, full: 2.2})
+    assert p.fly(1.5, **{empty: 5.0, full: 0.85}).abs().max() < 0.02
+    p.fly(6.0, left=0.85, right=0.85)
+    assert float(p.f.width[0, 0]) == pytest.approx(1.7, abs=0.05)
+    p.drift = torch.tensor([0.0, 0.4, 0.0])  # and drift is still taken out in there
+    assert p.fly(5.0, left=0.85, right=0.85)[1].abs() < 0.02
+
+
 @pytest.mark.parametrize("beam", ["right", "up", "down"])
 def test_a_passage_that_opens_to_one_side_only_moves_nothing(beam):
     """The route runs down the middle: a long chamber on one side, or a beam that reads too far

@@ -87,7 +87,9 @@ it.
 
 The scored window of a stock flight runs from 2 s after the true height comes within 0.3 m of the hover height
 until it leaves it to land (`ulog_checks.hover_window`). Since 2026-12-31 a landing that goes wrong and
-bounces back up through that height no longer stretches it.
+bounces back up through that height no longer stretches it, and a drone that sinks or climbs away
+before it is told to land no longer shortens it: beside a wall with water running down it
+(`docs/camera-scenes.md`) stock PX4 sank 2 m in the minute and was scored on its first seconds only.
 
 Each flight's metrics also carry `p95_logged_setpoint_m` (the p95 against the setpoint
 exactly as logged, the number in every Gazebo table before 2026-11-10), `ground_offset_m`

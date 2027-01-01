@@ -20,7 +20,7 @@ params:
     ranges: {present_prob: 1.0, outlier_prob: 0.01, hung_s: 0.3}
     centre: {enabled: true}
     guard: {enabled: true}
-    wait: {enabled: true}
+    wait: {enabled: true, tell: false}
   sets:
     - {name: warehouse_aisles, route_file: warehouse_aisles}
     - {name: under_bridge, route_file: under_bridge}

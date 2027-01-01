@@ -1,0 +1,66 @@
+# The control for eval/configs/vio_live.yaml (docs/camera-live.md, mark 3): the same flights, but the
+# drone flies on its true position and Basalt only watches. What the loop itself adds to the tracker's
+# error is the difference. One controller, the two scenes in which the tracker goes wrong.
+name: vio_live_open
+entrypoint: eval.vio_live.fly
+seed: 1
+expected_hours: 0.3
+gpus: 1
+params:
+  open_loop: true
+  program: runs/basalt_live/basalt_live
+  jobs: 4
+  seeds: [1, 2, 3, 4]
+  controllers:
+    - {name: v24, policy: training/policies/structure_hold_v24.onnx}
+  conditions:
+    - {name: dust_cloud, dust_per_m3: 2000.0, haze_visibility_m: 8.0, dust_start_s: 20.0,
+       dust_ramp_s: 5.0}
+    - {name: wet, wet: 1.0}
+  camera_hz: 20.0
+  delay_s: 0.1  # picture to pose, what EKF2_EV_DELAY is set to
+  rest_s: 3.0  # the tracker starts on a drone that sits still
+  dust_drift_mps: [0.5, 0.2]
+  scene: {kind: wall, width_m: 10.0, height_m: 5.0, floor_z_m: 0.0, contrast: 0.6}
+  rig: {width: 640, height: 480, hfov_deg: 90.0, baseline_m: 0.08, pitch_deg: 10.0}
+  basalt: {image: dronenav-basalt}
+  env:
+    airframe: gz_x500
+    episode_length_s: 60.0
+    contact_radius_m: 0.40
+    hold_distance: 1.0
+    hold_height: 2.5
+    start_offset_std_m: 0.0
+    start_yaw_std_rad: 0.0
+    max_pos_error_m: 5.0
+    range: {present_prob: 1.0, rate_hz: 20.0, noise_std_m: 0.01, noise_frac: 0.005,
+            scale_error: [-0.02, 0.02], outlier_prob: 0.01, dropout_rate_hz: 0.05,
+            dropout_s: [0.2, 2.0], latch_reference: true}
+    # Fused at the camera's own rate, everything else as the scoring runs have it.
+    fusion: {enabled: true, vision_rate_hz: 20.0, ev_delay_s: 0.1, pos_noise_m: 0.1,
+             vel_noise_mps: 0.1, gate_sd: 5.0, resets: true, height_source: baro}
+    disturbance:
+      mean_speed: 4.0
+      num_gusts: 2
+      gust_start: [5.0, 55.0]
+      gust_duration: [0.5, 3.0]
+      gust_speed: [1.0, 4.0]
+      turb_sigma: 0.6
+smoke:
+  jobs: 2
+  seeds: [1]
+  conditions:
+    - {name: clear}
+    - {name: own_lamp, glare: 8.0, glare_veil: 0.3, lamp_on_drone: true, lamp_m: [0.0, 0.0, 0.15]}
+  controllers:
+    - {name: v24, policy: training/policies/structure_hold_v24.onnx}
+  env:
+    airframe: gz_x500
+    episode_length_s: 6.0
+    hold_distance: 1.0
+    hold_height: 2.5
+    start_offset_std_m: 0.0
+    start_yaw_std_rad: 0.0
+    range: {present_prob: 1.0, latch_reference: true}
+    fusion: {enabled: true, vision_rate_hz: 20.0, ev_delay_s: 0.1, pos_noise_m: 0.1,
+             vel_noise_mps: 0.1, gate_sd: 5.0, resets: true, height_source: baro}

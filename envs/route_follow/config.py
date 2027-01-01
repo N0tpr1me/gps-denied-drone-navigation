@@ -336,12 +336,17 @@ class WaitInput:
     """The target waits while there is no position to follow it on: once the estimate has been
     dead reckoning for ``after_s`` the route's clock slows to a stop within ``ramp_s``, and picks
     up again when the camera is back. The drone hovers where it is instead of taking the next
-    corner blind; the flight takes that much longer, by up to ``max_s``. Off by default."""
+    corner blind; the flight takes that much longer, by up to ``max_s``. Off by default.
+
+    ``tell`` False keeps the silence from the policy (the stale flag and the age read 0): it then
+    flies on the dead-reckoned estimate as on a live one. Told, v3 lets go of its position and
+    coasts, which beside a wall is the worse of the two (docs/route-places.md "Coasting")."""
 
     enabled: bool = False
     after_s: float = 0.5
     ramp_s: float = 1.0
     max_s: float = 15.0
+    tell: bool = True
 
     def __post_init__(self) -> None:
         if self.after_s < 0 or self.ramp_s <= 0 or self.max_s < 0:
