@@ -199,7 +199,7 @@ The wall guard moves the hold point back until its cap of 3 m is used up (16 s i
 input keeps the distance, swaying 0.3 m either way, until it reaches the wall 40 to 58 s in. Flown six times more: contact on 5 of 7 with
 this module, on 4 of 6 with the module of 2026-12-30, which has none of today's changes. So the 0.60 m of the one flight on 2026-12-26 was luck. The camera's speed swings with the
 drone's and does not run away: neither check speaks before the contact, the new one read 0.64 at most. What is missing is a rule for a guard at its cap with the wall inside
-`SH_WALL_MIN`: hand over to Structure Hover on the rangefinder, which does not use the camera. That is a new trip, so a decision of its own; it is an open item in the safety manual (section 7).
+`SH_WALL_MIN`: hand over to Structure Hover on the rangefinder, which does not use the camera. That is a new trip, so a decision of its own; it is an open item in the safety manual (section 7). (Built the same night: `docs/guard-cap.md`.)
 
 ## The verdict against the marks
 

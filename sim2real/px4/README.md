@@ -212,6 +212,17 @@ What it does today:
   valid for another 4.5 s; with the speed already wrong from dust the policy then flew into the wall
   (`docs/combined-faults.md`). No fix for 1 s and three readings in a row more than 0.1 m inside
   `SH_WALL_MIN` trip Structure Hold at once, when Structure Hover can take over on the rangefinder.
+- **The wall guard out of room** (`GuardSpent` in `Watchdog.hpp`, trip 12 `guard_cap`; Proposed 2026-12-31,
+  `docs/guard-cap.md`). A VIO that walks more than `SH_SHIFT_MAX` (3 m) away from the wall takes the hold point into
+  the wall once the guard may not move it any more, and the policy after it. The guard at its cap and the
+  hold point more than 0.1 m inside `SH_WALL_MIN` on three readings in a row trip Structure Hold; Structure
+  Hover takes over, on a wall guard of its own, and asks which of the two sensors is wrong
+  (`WallGuard::engage(true)`): it steps back 0.6 m at 0.3 m/s. A range that grows with the step (0.25 m,
+  smoothed over 0.5 s, jumps left out) proves the rangefinder alive and the VIO wrong, and lifts the 3 m
+  limit for that hover; without it the limit stays, which is where a stuck rangefinder comes to rest.
+  Until the range has followed, the hover does not fall back on it alone (`WallGuard::trusted`). The guard's
+  push, fed forward to PX4's position loop in Structure Hover and Land, is limited to 0.5 m/s
+  (`WallGuard::pushSpeed`): without the limit a stuck rangefinder had the vehicle chase itself.
 - **VIO runaway trip** (`SH_WD_VIO_DV`, m/s, default 0.8, 0 = off; `RunawayFix` in
   `Watchdog.hpp`; `docs/field-faults.md` "Heavy dust"). In heavy dust a VIO can keep
   running and keep its noise small while its velocity runs away; EKF2 fuses it, nothing
@@ -417,7 +428,7 @@ variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_P
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
 0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare); with the range hover's wall track (2026-12-31) at 99.63 % (1,958,880 B, about 7.2 KB spare); with the frozen camera taken out of EKF2 (2026-12-31) at 99.66 % (1,959,352 B, about 6.7 KB spare). The slow
 runaway check (2026-12-31, `CleanInertial`) is about 5 KB, so three shell tools that no start-up script calls went out
-(`gpio`, `i2cdetect`, `led_control`); with both it is at 99.75 % (1,961,104 B, about 5 KB spare). Put a line
+(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare). Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 

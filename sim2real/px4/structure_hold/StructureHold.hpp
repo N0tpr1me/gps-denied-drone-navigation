@@ -131,7 +131,6 @@ public:
 	static constexpr const char *HOVER_MODE_NAME = "Structure Hover";
 	static constexpr const char *CHECK_NAME = "Structure Hold VIO";  // the pre-arm check
 	static constexpr float HOVER_WALL_RANGE_M = 5.f;  // a trip hands back to Structure Hover inside this
-	static constexpr float GUARD_SPEED_TAU_S = 0.3f;  // low-pass on the guard's push rate (feed-forward)
 	static constexpr float LAND_SLOW_MPS = 0.3f;      // Structure Land's descent while it lags the guard
 	static constexpr float PASS_FLOOR_M = 1.f;        // a pass down the wall stops this far above the ground
 	static constexpr float PASS_AHEAD_M = 0.1f;       // a pass looks this far past its braking distance for obstacles
@@ -195,6 +194,7 @@ private:
 	void updateWindFeedForward(const hrt_abstime now);
 	void publishTrajectorySetpoint(float z_ned, const matrix::Vector3f &velocity_ned);
 	bool guardedHandbackAvailable(const hrt_abstime now) const;
+	bool guardDoubted() const;
 	void updateFix(const hrt_abstime now);
 	void updateRange();
 	bool rangeFresh(const hrt_abstime now) const;
@@ -288,7 +288,6 @@ private:
 	uint8_t _land_heading_reset_counter{0};
 	uint8_t _hold_heading_reset_counter{0};  // Structure Hold: the structure yaw follows a heading reset
 	structure_hold::HandbackPlan _handback_plan{};  // targets of the running handback (Handback.hpp)
-	float _guard_speed{0.f};            // [m/s] the guard's recent push rate, away from the wall
 	uint8_t _config_resend{0};          // which mode's control config the next poll re-sends
 	structure_hold::Watchdog _watchdog{};
 	structure_hold::HoldGains _gains{};
@@ -302,6 +301,8 @@ private:
 	float _fix_frozen_s{0.f};
 	structure_hold::BlindClose _blind_close{};  // no fix, and the wall measured inside the standoff
 	bool _too_close_blind{false};
+	structure_hold::GuardSpent _guard_spent{};  // the wall guard at its cap, the hold point too close
+	bool _no_way_back{false};
 	structure_hold::RunawayFix _runaway_fix{};  // the fix's velocity against the IMU's
 	structure_hold::CleanInertial _clean{};     // the same over 6 s, against the raw gyro and accelerometer
 	uint32_t _imu_ids[2] {0, 0};                // the gyro and accelerometer its biases are for
@@ -353,6 +354,7 @@ private:
 	bool _wall_returning{false};           // "going back toward the wall" sent since the last shift
 	bool _uneven{false};                   // the rangefinder's surface is uneven, message sent
 	bool _wall_capped_warned{false};       // the wall guard's retreat cap message sent this engage
+	bool _wall_answer_said{false};         // the range followed the hover back after a guard_cap trip: said
 	bool _keep_out_capped_warned{false};   // the keep-out's retreat cap message sent this engage
 	bool _no_room_warned{false};
 

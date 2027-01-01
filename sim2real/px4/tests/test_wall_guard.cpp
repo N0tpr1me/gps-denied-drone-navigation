@@ -44,6 +44,137 @@ static WallGuard guard(float min_standoff)
 	return g;
 }
 
+/** What the guard, a camera and a rangefinder make of each other (docs/guard-cap.md). The wall is
+ * north; the vehicle follows the hold point on the camera's position with a lag of 0.5 s. */
+struct Loop {
+	WallGuard g{};
+	float wall_m{0.75f};     // true distance to the wall
+	float camera_m{0.f};     // the camera's north
+	float hold[3] {0.f, 0.f, -2.5f};
+	float moved_m{0.f};      // truly, away from the wall
+	float nearest_m{0.75f};
+	float v_mps{0.f};        // toward the wall
+	float fastest_mps{0.f};
+	uint64_t t{NOW};
+	int reading{0};
+
+	/** ``walk_mps``: the camera walks away from the wall while the vehicle does not;
+	 * ``stuck_m`` > 0: the rangefinder answers that, whatever the wall does; ``noise_m`` on it. */
+	void fly(float seconds, float walk_mps, float stuck_m, float noise_m = 0.f, float flicker_m = 0.f)
+	{
+		const float n[2] = {1.f, 0.f}, bx[3] = {1.f, 0.f, 0.f};
+
+		for (int i = 0; i < static_cast<int>(seconds * 100.f); i++) {
+			t += 10000;
+			// PX4's position loop on the estimate, with the guard's feed-forwards (controlStep's guarded modes)
+			const float ask = 0.95f * (hold[0] - camera_m) - away;
+			const float acc = (ask - (v_mps - walk_mps)) / 0.4f;
+			v_mps += (acc > 5.f ? 5.f : (acc < -5.f ? -5.f : acc)) * 0.01f;
+			camera_m += (v_mps - walk_mps) * 0.01f;
+			wall_m -= v_mps * 0.01f;
+			moved_m -= v_mps * 0.01f;
+			nearest_m = std::fmin(nearest_m, wall_m);
+			fastest_mps = std::fmax(fastest_mps, std::fabs(v_mps));
+
+			if (i % 5 == 0) { ++reading; }
+
+			RangeSample r = range(stuck_m > 0.f ? stuck_m : wall_m);
+
+			if (flicker_m > 0.f && (reading / 10) % 2 == 1) { r.distance_m = flicker_m; }
+
+			r.distance_m += noise_m * std::sin(12.9898f * static_cast<float>(reading));
+			r.timestamp_us = t - t % 50000;
+			const float pos[3] = {camera_m, 0.f, -2.5f};
+			const WallGuardOutput o = g.apply(r, t, pos, n, bx, hold);
+			away = guarded ? g.pushSpeed(o, 0.01f) + g.backOffSpeed(o) : 0.f;
+		}
+	}
+
+	bool guarded{true};      // Structure Hover and Land; Structure Hold's policy has no feed-forward
+	float away{0.f};
+};
+
+static void testDoubtedGuard()
+{
+	WallGuardLimits l{};
+	l.min_standoff_m = 0.7f;
+	l.max_total_shift_m = 3.f;
+	l.spike_gate_m = 0.25f;
+
+	// A camera that walks on at 0.2 m/s: an ordinary hold has its 3 m used up after 15 s, and the
+	// vehicle follows the point into the wall.
+	{
+		Loop a{};
+		a.guarded = false;
+		a.g.setLimits(l);
+		a.g.engage();
+		a.fly(40.f, 0.2f, 0.f);
+		CHECK(a.g.capped() && !a.g.answered());
+		CHECK(a.nearest_m < 0.1f);
+		CHECK(a.g.trusted());
+	}
+
+	// After a guard_cap trip the hover steps back, sees the range follow, and then keeps its
+	// distance for as long as the camera walks.
+	{
+		Loop a{};
+		a.g.setLimits(l);
+		a.g.engage(true);
+		CHECK(!a.g.trusted());  // nobody knows yet which of the two is wrong
+		a.fly(5.f, 0.2f, 0.f, 0.05f);
+		CHECK(a.g.answered() && a.g.trusted());
+		CHECK(a.wall_m > 1.15f && a.wall_m < 1.5f);
+		a.fly(300.f, 0.2f, 0.f, 0.05f);
+		CHECK(!a.g.capped());
+		CHECK(a.g.totalShift() > 50.f);  // the camera's metres, not the vehicle's
+		CHECK(a.nearest_m > 0.7f && a.wall_m < 1.5f && std::fabs(a.moved_m) < 1.f);
+	}
+
+	// A rangefinder stuck at 0.40 m does not follow: the vehicle, whose camera is right, stops after
+	// the hover's 3 m. Noise on the stuck reading is no answer either.
+	for (float noise : {0.f, 0.05f}) {
+		Loop a{};
+		a.g.setLimits(l);
+		a.g.engage(true);
+		a.fly(120.f, 0.f, 0.4f, noise);
+		CHECK(!a.g.answered() && a.g.capped() && !a.g.trusted());
+		CHECK(a.moved_m > 2.f && a.moved_m < 3.7f);
+	}
+
+	// Something swinging in and out of the beam steps from one distance to another; that is no
+	// answer, or the vehicle would back away from it for ever.
+	{
+		Loop a{};
+		a.g.setLimits(l);
+		a.g.engage(true);
+		a.fly(120.f, 0.f, 0.4f, 0.f, 2.f);
+		CHECK(!a.g.answered());
+		CHECK(a.moved_m < 3.7f);
+	}
+
+	// The feed-forward must not chase the vehicle: with a stuck rangefinder the point goes back exactly as
+	// fast as the vehicle does, and a push rate fed forward without a limit had it at 4.5 m/s within
+	// 1.5 s (Gazebo, field_range_stuck, 4 of 4). In any hover, doubted or not.
+	for (bool doubted : {false, true}) {
+		Loop a{};
+		a.g.setLimits(l);
+		a.g.engage(doubted);
+		a.fly(60.f, 0.f, 0.4f);
+		CHECK(a.fastest_mps < 1.6f);
+		CHECK(a.moved_m < 4.2f);
+	}
+
+	// The next hold starts as every hold does.
+	{
+		Loop a{};
+		a.g.setLimits(l);
+		a.g.engage(true);
+		a.fly(5.f, 0.2f, 0.f);
+		a.g.engage();
+		CHECK(!a.g.answered() && !a.g.doubted());
+	}
+}
+
 int main()
 {
 	// Wall to the north (heading 0): normal = +N, body x = +N.
@@ -1019,6 +1150,8 @@ int main()
 		CHECK(near(fly(0.f, 1.5f, 1.5f, uneven), 0.f, 1e-3f) && !uneven);
 		CHECK(near(fly(0.f, 0.6f, 0.3f, uneven), 0.f, 1e-3f) && !uneven);
 	}
+
+	testDoubtedGuard();
 
 	if (failures == 0) {
 		std::printf("wall guard tests: all passed\n");

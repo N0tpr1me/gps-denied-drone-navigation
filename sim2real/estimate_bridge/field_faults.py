@@ -54,6 +54,10 @@ seed meets the same failure at the same moment:
     and velocity error are added sample by sample; past its end the last position error is
     held. The profile switches the made-up noise, walk and faults off, so this is the whole
     error but for the delay.
+``range_stuck``
+    The forward rangefinder keeps answering ``range_stuck_m`` for ``duration_s``, wherever the
+    drone goes: dirt or a drop on its lens, a cable hanging in front of it. The estimate is
+    left alone (docs/guard-cap.md).
 
 Faults apply only once the bridge's anchor is set (``start``: from the first sample) and are
 timed from it, so they do not depend on how long PX4 took to take off. The corruptor runs
@@ -71,9 +75,10 @@ from typing import Any
 import numpy as np
 
 FIELD_FAULT_KINDS = ("reset_origin", "restart", "silence", "freeze", "drift", "degrade",
-                     "runaway", "replay")
+                     "runaway", "replay", "range_stuck")
 TRACK_DIR = Path(__file__).resolve().parent / "vio_tracks"
-_NEEDS_DURATION = ("restart", "silence", "freeze", "drift", "degrade", "runaway")
+_NEEDS_DURATION = ("restart", "silence", "freeze", "drift", "degrade", "runaway",
+                   "range_stuck")
 _DEGRADE_KEYS = ("ramp_s", "noise_m", "vel_noise_mps", "walk_mps", "loss_hz", "loss_s",
                  "range_noise_m", "range_loss_frac", "range_short_frac")
 _ESTIMATE_STREAM, _RANGE_STREAM = 0xD0, 0xD1  # degrade draws: separate streams per seed
@@ -116,6 +121,7 @@ class FieldFault:
     range_loss_frac: float = 0.0  # share of rangefinder readings with no return
     range_short_frac: float = 0.0  # share of readings that return short, off the particles
     track: str = ""  # replay: the recorded flight, "<file>/<flight>", {seed} filled in
+    range_stuck_m: float = 0.0  # range_stuck: the distance the rangefinder keeps answering
 
     def __post_init__(self) -> None:
         if self.kind not in FIELD_FAULT_KINDS:
@@ -135,6 +141,8 @@ class FieldFault:
             raise ValueError("accel_mps2 and max_speed_mps apply to runaway only")
         if (self.kind == "replay") != bool(self.track):
             raise ValueError("replay needs a track, and only replay takes one")
+        if not self.range_stuck_m >= 0 or (self.kind == "range_stuck") != bool(self.range_stuck_m):
+            raise ValueError("range_stuck needs range_stuck_m > 0, and only range_stuck takes it")
         if not self.max_speed_mps >= 0:
             raise ValueError("max_speed_mps must be >= 0")
         if len(self.direction) != 3 or not np.linalg.norm(self.direction) > 0:
@@ -181,7 +189,7 @@ class FieldFault:
     def from_dict(cls, d: dict[str, Any]) -> FieldFault:
         d = dict(d)
         known = {"kind", "at_s", "duration_s", "rate_mps", "accel_mps2", "max_speed_mps",
-                 "direction", "axes", "signal", "track", *_DEGRADE_KEYS}
+                 "direction", "axes", "signal", "track", "range_stuck_m", *_DEGRADE_KEYS}
         unknown = set(d) - known
         if unknown:
             raise ValueError(f"unknown field fault keys: {sorted(unknown)}")
@@ -201,6 +209,8 @@ class FieldFault:
                 d["max_speed_mps"] = self.max_speed_mps
         if self.kind == "replay":
             d["track"] = self.track
+        if self.kind == "range_stuck":
+            d["range_stuck_m"] = self.range_stuck_m
         return d
 
 
@@ -295,12 +305,17 @@ class FieldFaultInjector:
                 stale = True
         return pos, vel, stale
 
-
     def range_reading(self, r: float | None, min_m: float,
                       t_rel: float | None) -> float | None:
         """A rangefinder reading through the degrade faults' dust or fog: noisier, sometimes
-        missing (None), sometimes short. ``r`` is the clean reading (None: no return)."""
-        if r is None or t_rel is None:
+        missing (None), sometimes short; and a stuck one's. ``r`` is the clean reading (None: no
+        return)."""
+        if t_rel is None:
+            return r
+        for f in self.faults:
+            if f.kind == "range_stuck" and f.active(t_rel):
+                r = f.range_stuck_m if r is None else min(r, f.range_stuck_m)
+        if r is None:
             return r
         for f in self.faults:
             if f.kind != "degrade":

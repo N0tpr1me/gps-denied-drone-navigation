@@ -4,7 +4,11 @@ import yaml
 
 from sim2real.estimate_bridge.bridge import TraceWriter
 from sim2real.estimate_bridge.config import EstimateProfile, load_profile
-from sim2real.estimate_bridge.field_faults import FieldFault, parse_field_faults
+from sim2real.estimate_bridge.field_faults import (
+    FieldFault,
+    FieldFaultInjector,
+    parse_field_faults,
+)
 from sim2real.estimate_bridge.verify_trace import verify
 from sim2real.gazebo.scenario import load_scenario
 
@@ -183,6 +187,28 @@ def test_degrade_spoils_the_rangefinder_without_touching_the_estimate_replay(tmp
     assert b.field_faults.range_reading(None, 0.1, 5.0) is None
 
 
+def test_a_stuck_rangefinder_reads_one_short_distance_and_leaves_the_estimate_alone():
+    fault = {"kind": "range_stuck", "at_s": 2.0, "duration_s": 3.0, "range_stuck_m": 0.4}
+    t, pos, out = fly([fault])
+    clean = fly([])[2]
+    assert all(np.allclose(a.est_pos, b.est_pos) and a.publish == b.publish
+               for a, b in zip(out, clean, strict=True))
+    f = FieldFaultInjector((FieldFault.from_dict(fault),), seed=1)
+    assert f.range_reading(1.0, 0.1, None) == 1.0  # before the anchor nothing applies
+    assert f.range_reading(1.0, 0.1, 1.9) == 1.0
+    assert f.range_reading(1.0, 0.1, 2.1) == 0.4
+    assert f.range_reading(3.5, 0.1, 4.9) == 0.4  # wherever the drone goes
+    assert f.range_reading(None, 0.1, 3.0) == 0.4  # dirt on the lens answers without a wall
+    assert f.range_reading(3.5, 0.1, 5.1) == 3.5
+    assert f.range_reading(0.3, 0.1, 3.0) == 0.3  # something nearer still is seen first
+    parsed = FieldFault.from_dict(fault)
+    assert FieldFault.from_dict(parsed.to_dict()) == parsed
+    for bad in ({**fault, "range_stuck_m": 0.0}, {**fault, "duration_s": 0.0},
+                {"kind": "drift", "at_s": 0, "duration_s": 1, "rate_mps": 1, "range_stuck_m": 0.4}):
+        with pytest.raises(ValueError):
+            FieldFault.from_dict(bad)
+
+
 def test_engage_anchor_times_faults_from_the_engage_only():
     t, pos, out = fly([{"kind": "silence", "at_s": 1.0, "duration_s": 1.0}],
                       anchor="engage", engage_at=6.0)
@@ -245,7 +271,7 @@ def test_bad_field_faults_are_rejected(bad):
                                   "field_freeze", "field_drift", "field_degrade",
                                   "field_runaway", "field_runaway_0p15",
                                   "field_runaway_0p2", "field_runaway_0p3", "field_runaway_0p4",
-                                  "field_degrade_heavy", "field_dust_silence",
+                                  "field_degrade_heavy", "field_walk", "field_dust_silence",
                                   "field_dust_gps_jump", "field_dust_burst",
                                   "field_freeze_long"])
 @pytest.mark.parametrize("runner", ["engage", "hover"])

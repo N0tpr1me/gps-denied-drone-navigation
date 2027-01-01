@@ -76,6 +76,7 @@ TRIP_TEXT = {
     "estimate_frozen": "tripped (estimate frozen) and handed back",
     "estimate_runaway": "tripped (VIO ran away) and handed back",
     "blind_close": "tripped (no estimate, wall too close) and handed back",
+    "guard_cap": "tripped (camera and rangefinder 3 m apart) and handed back",
     "range_lost": "tripped (rangefinder lost) and handed back",
     "tilt": "tripped (tilt limit) and handed back",
 }
