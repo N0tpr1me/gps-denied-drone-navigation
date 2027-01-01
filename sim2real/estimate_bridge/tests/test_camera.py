@@ -124,8 +124,9 @@ def test_a_fix_goes_out_when_its_picture_is_old_enough(tmp_path, monkeypatch):
 
 def test_profile_round_trip_and_what_it_refuses():
     prof = load_profile("camera_wet").with_wall(load_scenario("wall1m_wind_4ms"))
-    assert prof.sim_speed == 0.25 and prof.camera.wall_point == (0.0, 0.0, 0.0)
+    assert prof.sim_speed == 0.15 and prof.camera.wall_point == (0.0, 0.0, 0.0)
     assert EstimateProfile.from_dict(prof.to_dict()) == prof
+    assert load_profile("camera_clear").sim_speed == 0.25
     assert load_profile("vio_at_engage").sim_speed == 1.0
     with pytest.raises(ValueError, match="own mistakes"):
         freeze = {"kind": "freeze", "at_s": 5.0, "duration_s": 2.0}

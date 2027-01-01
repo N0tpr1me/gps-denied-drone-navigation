@@ -16,9 +16,11 @@ can tell a steady climb from standing still. The barometer can, and did: in the 
 and the barometer's move 2.9 m apart in a minute.
 
 **How hard the test is.** These flights play back what Basalt said on a drone that was *not* sinking. With the tracker in the
-loop (`docs/camera-live.md`, in the mock) a drone that believes it climbs goes down, the wall moves up through the picture, and the
-tracker notices: 0.16 m wrong instead of 1.95 m. So the recordings are harder than life here. They still decide, because
-one tracker in pictures we drew ourselves is no proof for a partner's.
+loop (`docs/camera-live.md`) a drone that believes it climbs goes down, the wall moves up through the picture, and the
+tracker notices: 0.16 m wrong in the mock and 0.1 to 0.5 m in Gazebo instead of 1.95 m, and the check has nothing to do. So the recordings
+are harder than life here. They still decide, because
+one tracker in pictures we drew ourselves is no proof for a partner's. The same flights showed another danger of such a wall:
+with the camera facing it on the ground, the tracker can start wrong before the take-off.
 
 ## Why not a setting of PX4's
 
