@@ -226,19 +226,36 @@ public:
 	static constexpr float OBS_DIST = 10.f;
 	static constexpr float OBS_RATE = 25.f;
 	static constexpr float OBS_MAX_M = 0.1f;
+	// The same again, both poles at 0.5 rad/s: slow enough that it is the IMU's word for some
+	// seconds, and it learns an IMU that is a little off (0.05 m/s^2 is 0.2 m). On a stuck
+	// rangefinder the hover soon pushes with more than 0.5 m/s^2. 268 range hovers in Gazebo on a
+	// healthy one came to 0.3 m (0.6 m after the worst runaways of older builds).
+	static constexpr float SLOW_POLE = 0.5f;
+	static constexpr float STUCK_M = 0.6f;
+	// Sooner when the sensor says the very same thing all the while: a hover that leans on an
+	// error that never goes is at the wall before the 0.6 m are up.
+	static constexpr float SAME_M = 0.005f;
+	static constexpr int SAME_READINGS = 10;
+	static constexpr float SAME_STUCK_M = 0.15f;
 
 	void reset() { *this = WallTrack{}; }
 
 	/**
 	 * One tick of ``dt`` seconds at ``now_us``. ``wall_m`` is the newest measured perpendicular
 	 * distance, or NaN without a usable reading; ``sample_us`` the reading's own timestamp (each
-	 * counts once); ``accel_n`` the IMU's acceleration toward the wall, without gravity.
+	 * counts once); ``accel_n`` the IMU's acceleration toward the wall, without gravity; ``raw_m``
+	 * the reading as the sensor gave it, before the lean was taken out (default: ``wall_m``).
 	 */
-	void update(float wall_m, uint64_t sample_us, uint64_t now_us, float dt, float accel_n)
+	void update(float wall_m, uint64_t sample_us, uint64_t now_us, float dt, float accel_n, float raw_m = NAN)
 	{
 		if (_valid && dt > 0.f) {
 			_rate -= std::isfinite(accel_n) ? accel_n * dt : 0.f;
 			_dist_m += _rate * dt;
+			_slow_rate -= std::isfinite(accel_n) ? accel_n * dt : 0.f;
+			_slow_m += _slow_rate * dt;
+			const float off = apart();
+			_slow_m -= 2.f * SLOW_POLE * off * dt;
+			_slow_rate -= SLOW_POLE * SLOW_POLE * off * dt;
 		}
 
 		if (_valid && now_us > _seen_us + TRACK_LOST_US) {
@@ -251,6 +268,16 @@ public:
 		}
 
 		_sample_us = sample_us;
+		const float raw = std::isfinite(raw_m) ? raw_m : wall_m;
+
+		if (std::fabs(raw - _same_m) <= SAME_M) {
+			++_same;
+
+		} else {
+			_same_m = raw;
+			_same_apart_m = apart();
+			_same = 0;
+		}
 
 		if (_valid) {
 			// The surface seen last, or the first one again, whichever is nearer.
@@ -293,6 +320,7 @@ public:
 				_dist_m = wall_m;
 				_rate = _surface_m = 0.f;
 				_valid = true;
+				hold();
 			}
 
 			_seen_us = sample_us;
@@ -305,6 +333,10 @@ public:
 	{
 		_dist_m += _surface_m;
 		_surface_m = 0.f;
+		_slow_m = _dist_m;
+		_slow_rate = _rate;
+		_same_apart_m = 0.f;
+		_same = 0;
 	}
 
 	bool valid() const { return _valid; }
@@ -317,12 +349,27 @@ public:
 	/** The distance to the surface the beam is on now. */
 	float nearest() const { return _dist_m + _surface_m; }
 	float rate() const { return _rate; }
+	/** How far the vehicle has gone away from the wall, by the IMU, without the distance growing
+	 * with it (toward it: negative), m: near 0 on a wall that is really measured. Since hold(). */
+	float apart() const { return _slow_m - _dist_m; }
+	/** The readings do not go with the vehicle: a rangefinder stuck on one distance. Only as good
+	 * as the acceleration given to update(). */
+	bool stuck() const
+	{
+		return _valid && (std::fabs(apart()) > STUCK_M
+				  || (_same >= SAME_READINGS && std::fabs(apart() - _same_apart_m) > SAME_STUCK_M));
+	}
 
 private:
 	bool _valid{false};
 	float _dist_m{0.f};
 	float _rate{0.f};       // of the distance, away from the wall positive
 	float _surface_m{0.f};  // the surface the beam is on, behind the one the distance is to
+	float _slow_m{0.f};     // the distance and its rate by the IMU, led by _dist_m only slowly
+	float _slow_rate{0.f};
+	float _same_m{0.f};     // the reading that has not changed for _same more of them
+	float _same_apart_m{0.f};
+	int _same{0};
 	uint64_t _sample_us{0};
 	uint64_t _seen_us{0};
 	float _other_m{0.f};    // the other distance the readings speak for

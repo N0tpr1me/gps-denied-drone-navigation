@@ -609,7 +609,8 @@ void StructureHold::engageGuarded(const vehicle_local_position_s &lpos, bool des
 	_wall_returning = false;
 	_keep_out_capped_warned = false;
 	_range_hover.stop();
-	_range_hover_wait_us = 0;
+	_blind_us = 0;
+	_range_stuck = false;
 	_range_hover_xy_back_us = 0;
 	sayEngaged(hrt_absolute_time(), descend ? LAND_MODE_NAME : HOVER_MODE_NAME);
 	PX4_INFO("%s: N %.2f E %.2f D %.2f m, yaw %.0f deg%s", descend ? LAND_MODE_NAME : HOVER_MODE_NAME,
@@ -644,7 +645,7 @@ void StructureHold::handBack(Trip trip, bool xy_valid, bool latch)
 
 	_handback_plan = planHandback(from, latch, xy_valid, guardedHandbackAvailable(hrt_absolute_time()),
 				      _param_hb_range.get() != 0);
-	_range_hover_handback = _range_hover.active();
+	_range_hover_handback = _range_hover.active() || _blind_us != 0;
 	_range_hover.stop();
 	_state = structure_hold_status_s::STATE_HANDBACK;
 	_handback_step = 0;
@@ -1449,8 +1450,6 @@ void StructureHold::guardedStep(const hrt_abstime now)
 		return;
 	}
 
-	_range_hover_wait_us = 0;
-
 	// Structure Land: height is the descent's, not a setpoint to hold, so only xy counts as
 	// hold error. Structure Hover holds the height it entered at.
 	const bool descend = _state == structure_hold_status_s::STATE_LANDING;
@@ -1536,10 +1535,8 @@ bool StructureHold::fixFrozen() const
 bool StructureHold::rangeHoverWanted(const hrt_abstime now) const
 {
 	(void)now;
-	// Not on a rangefinder that may be the one that is stuck (WallGuard::trusted): it flew a drone 380 m away
-	// from its wall in Gazebo (docs/guard-cap.md). Without a position either, the hover trips.
 	return _param_hb_range.get() != 0 && _state == structure_hold_status_s::STATE_HOVER
-	       && _wall_guard.trusted() && (_range_hover.active() || !estimateGood());
+	       && (_range_hover.active() || _blind_us != 0 || !estimateGood());
 }
 
 float StructureHold::measuredWall(const hrt_abstime now, const Dcmf &r) const
@@ -1590,6 +1587,45 @@ float StructureHold::brakeVelocity(float v_ned[2]) const
 	return 1.f;
 }
 
+void StructureHold::blindHoldStep(const hrt_abstime now, const Dcmf &r, bool xy_valid)
+{
+	// No position, and no distance either: the wall not found yet, the readings gone, or not to be
+	// believed. Until 2026-12-25 one bad reading at the wrong moment ended in Altitude mode beside
+	// the wall (docs/combined-faults.md), and a stuck rangefinder flew the vehicle 250 to 630 m away
+	// (docs/both-sensors-lost.md). What is left is the wind lean and a brake on what the gyro
+	// and the accelerometer say, which is good for some seconds: the pilot has to take over.
+	if (_blind_us == 0) {
+		_blind_us = now;
+		_blind_said = false;
+	}
+
+	if (now - _blind_us > BLIND_HOLD) {
+		handBack(Trip::RangeLost, xy_valid);
+		return;
+	}
+
+	if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
+		return;
+	}
+
+	if (!_blind_said && (_range_stuck || now - _blind_us > RANGE_HOVER_LOST)) {
+		_blind_said = true;
+		mavlink_log_critical(&_mavlink_log_pub, "Structure Hover: no position and the rangefinder is %s: TAKE OVER, holding blind for %d s",
+				     _range_stuck ? "stuck" : "lost", (int)(BLIND_HOLD / 1_s));
+	}
+
+	float lean[2] {0.f, 0.f};
+	windLean(lean);
+	const structure_hold::RangeHoverGains gains{};
+	float v[2];
+	const float trust = brakeVelocity(v);
+	publishAccelerationSetpoint(lean[0] - trust * math::constrain(gains.kv * v[0], -gains.max_brake, gains.max_brake),
+				    lean[1] - trust * math::constrain(gains.kv * v[1], -gains.max_brake, gains.max_brake));
+	_wall_out = WallGuardOutput{};
+	_last_output = HoldOutput{};
+	pilotStep(now, HOVER_MODE_NAME, r, 0.f, true);
+}
+
 void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 {
 	const float nx = cosf(_setpoint.yaw), ny = sinf(_setpoint.yaw);  // wall normal, NED
@@ -1597,41 +1633,19 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	const bool xy_valid = _local_position.xy_valid && PX4_ISFINITE(_local_position.x)
 			      && PX4_ISFINITE(_local_position.y) && !fixRunaway();
 
-	if (!_range_hover.active()) {
-		if (!_wall_track.valid()) {
-			// The wall not found yet (no module mode was flying, or no reading for a second):
-			// the start waits as long for it as the range hover itself does without a reading.
-			// Until 2026-12-25 one bad reading at the wrong moment ended in Altitude mode
-			// beside the wall (docs/combined-faults.md). Meanwhile: the wind lean and a brake.
-			if (_range_hover_wait_us == 0) {
-				_range_hover_wait_us = now;
-			}
+	if (!_range_hover.active() && _blind_us == 0) {
+		_clean.hold();  // what the gyro and the accelerometer know from before the position went
+		_range_hover_xy_back_us = 0;
+	}
 
-			if (now - _range_hover_wait_us > RANGE_HOVER_LOST) {
-				handBack(Trip::RangeLost, xy_valid);
-				return;
-			}
+	if (!PX4_ISFINITE(_setpoint.pos(2))) {
+		_setpoint.pos(2) = _local_position.z;
+	}
 
-			if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
-				return;
-			}
+	// Once it has been given up for want of readings, only a new one starts it again.
+	const bool wall = _blind_us == 0 ? _wall_track.valid() : _wall_track.seeing(now);
 
-			if (!PX4_ISFINITE(_setpoint.pos(2))) {
-				_setpoint.pos(2) = _local_position.z;
-			}
-
-			float lean[2] {0.f, 0.f};
-			windLean(lean);
-			const structure_hold::RangeHoverGains gains{};
-			float v[2];
-			const float trust = brakeVelocity(v);
-			publishAccelerationSetpoint(lean[0] - trust * math::constrain(gains.kv * v[0], -gains.max_brake, gains.max_brake),
-						    lean[1] - trust * math::constrain(gains.kv * v[1], -gains.max_brake, gains.max_brake));
-			return;
-		}
-
-		_range_hover_wait_us = 0;
-
+	if (!_range_hover.active() && wall && !_range_stuck && _wall_guard.trusted()) {
 		// Split along the normal (toward the wall positive) and along the wall (t = n
 		// rotated +90 deg).
 		float lean[2] {0.f, 0.f};
@@ -1639,14 +1653,9 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		const float fx = lean[0];
 		const float fy = lean[1];
 		_range_hover.start(_wall_track, _param_wall_min.get(), fx * nx + fy * ny, -fx * ny + fy * nx);
+		_blind_us = 0;
 		_range_hover_seen_us = now;
 		_range_hover_step_us = now;
-		_range_hover_xy_back_us = 0;
-
-		if (!PX4_ISFINITE(_setpoint.pos(2))) {
-			_setpoint.pos(2) = _local_position.z;
-		}
-
 		mavlink_log_critical(&_mavlink_log_pub, "Structure Hover: position lost, holding %.2f m from the wall on the rangefinder",
 				     (double)_range_hover.reference());
 	}
@@ -1658,16 +1667,18 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 	// (docs/combined-faults.md).
 	const float speed = _local_position.vx * nx + _local_position.vy * ny;
 
-	if (good && fabsf(speed + _wall_track.rate()) < RANGE_HOVER_SPEED_OK) {
+	if (good && (!_range_hover.active() || fabsf(speed + _wall_track.rate()) < RANGE_HOVER_SPEED_OK)) {
 		if (_range_hover_xy_back_us == 0) {
 			_range_hover_xy_back_us = now;
 
 		} else if (now - _range_hover_xy_back_us >= RANGE_HOVER_XY_BACK) {
 			_range_hover.stop();
+			_blind_us = 0;
+			_clean.release();
 			_setpoint.pos(0) = _local_position.x;
 			_setpoint.pos(1) = _local_position.y;
 			_land_xy_reset_counter = _local_position.xy_reset_counter;
-			_wall_guard.engage(guardDoubted());
+			_wall_guard.engage(guardDoubted() || _range_stuck);
 			mavlink_log_info(&_mavlink_log_pub, "Structure Hover: position back, holding on the estimate");
 			return;
 		}
@@ -1676,14 +1687,20 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 		_range_hover_xy_back_us = 0;
 	}
 
-	if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
+	_range_hover_seen_us = math::max(_range_hover_seen_us, static_cast<hrt_abstime>(_wall_track.seenAt()));
+	// Only the clean acceleration is good enough to say that of a rangefinder.
+	_range_stuck = _range_stuck || (_range_hover.active() && _clean.holding() && _wall_track.stuck());
+
+	if (_range_stuck || now > _range_hover_seen_us + RANGE_HOVER_LOST) {
+		_range_hover.stop();
+	}
+
+	if (!_range_hover.active()) {
+		blindHoldStep(now, r, xy_valid);
 		return;
 	}
 
-	_range_hover_seen_us = math::max(_range_hover_seen_us, static_cast<hrt_abstime>(_wall_track.seenAt()));
-
-	if (now > _range_hover_seen_us + RANGE_HOVER_LOST) {
-		handBack(Trip::RangeLost, xy_valid);
+	if (checkWatchdog(now, r, 0.f, true) != Trip::None) {
 		return;
 	}
 
@@ -1781,7 +1798,7 @@ void StructureHold::updateWindFeedForward(const hrt_abstime now)
 	// not reset there: it forgets the wall by itself after a second without it.
 	if (_state != structure_hold_status_s::STATE_STANDBY) {
 		_wall_track.update(measuredWall(now, r), _range.timestamp_us, now, dt,
-				   accel[0] * cosf(_setpoint.yaw) + accel[1] * sinf(_setpoint.yaw));
+				   accel[0] * cosf(_setpoint.yaw) + accel[1] * sinf(_setpoint.yaw), _range.distance_m);
 	}
 }
 
@@ -1922,7 +1939,10 @@ void StructureHold::pilotStep(const hrt_abstime now, const char *mode, const Dcm
 	}
 
 	if (_pilot.summaryDue(now, _param_gcs_per.get())) {
-		if (range_only) {
+		if (range_only && _blind_us != 0) {
+			mavlink_log_critical(&_mavlink_log_pub, "Structure Hover: holding blind, TAKE OVER");
+
+		} else if (range_only) {
 			mavlink_log_info(&_mavlink_log_pub, "Structure Hover: on the rangefinder, %.2f m from the wall, holding %.2f m",
 					 (double)_wall_out.wall_m, (double)_wall_out.clearance_m);
 

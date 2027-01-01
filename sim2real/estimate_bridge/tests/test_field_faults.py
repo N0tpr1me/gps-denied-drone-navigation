@@ -187,6 +187,24 @@ def test_degrade_spoils_the_rangefinder_without_touching_the_estimate_replay(tmp
     assert b.field_faults.range_reading(None, 0.1, 5.0) is None
 
 
+def test_a_rangefinder_can_freeze_on_its_last_reading_or_fall_silent():
+    f = FieldFaultInjector(parse_field_faults([
+        {"kind": "range_freeze", "at_s": 2.0, "duration_s": 3.0},
+        {"kind": "range_silence", "at_s": 6.0, "duration_s": 2.0}]))
+    assert f.range_reading(1.0, 0.1, 1.9) == 1.0
+    assert f.range_reading(1.1, 0.1, 2.0) == 1.0  # the last one before it froze
+    assert f.range_reading(3.5, 0.1, 4.0) == 1.0
+    assert f.range_reading(0.3, 0.1, 4.0) == 1.0  # it does not see anything nearer either
+    assert f.range_reading(None, 0.1, 4.0) == 1.0
+    assert f.range_reading(1.2, 0.1, 5.1) == 1.2
+    assert f.range_reading(1.2, 0.1, 6.1) is None
+    assert f.range_reading(1.2, 0.1, 8.1) == 1.2
+    late = FieldFaultInjector(parse_field_faults([
+        {"kind": "range_freeze", "at_s": 0.0, "duration_s": 3.0}]))
+    assert late.range_reading(1.3, 0.1, 0.5) == 1.3  # frozen from the first reading on
+    assert late.range_reading(2.0, 0.1, 0.6) == 1.3
+
+
 def test_a_stuck_rangefinder_reads_one_short_distance_and_leaves_the_estimate_alone():
     fault = {"kind": "range_stuck", "at_s": 2.0, "duration_s": 3.0, "range_stuck_m": 0.4}
     t, pos, out = fly([fault])
