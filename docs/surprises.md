@@ -192,8 +192,10 @@ day. Seeds 1 to 4 on each, 28 flights, no wall contact:
 **Against the marks.** No contact: met. The 10 % depends on how it is read, and the mark did not say. No route
 is looser than its eight-flight mean. Against the same four seeds alone `tunnel_long` and `corridor_ramp` are
 2 cm looser, which is more than 10 %, `there_and_back` is 3 cm tighter, and the six together are 4 %
-looser (0.126 against 0.121 m); four flights a route cannot tell that from chance. All four exits reached the
-end in the wind. Ten of the 28 were flown at `6f03f6e`, one change before the last. Their recorded inputs were run through the final filter,
+looser (0.126 against 0.121 m); four flights a route cannot tell that from chance. All four exits flew
+their route to the end in the wind, but two of the four stopped 0.6 and 1.1 m from its last point (corrected
+2027-01-01; this page said that all four reached it, and our mark is 0.5 m): the last 30 m are in the open, where
+no wall corrects the estimate, and EKF2 was off by that much. Ten of the 28 were flown at `6f03f6e`, one change before the last. Their recorded inputs were run through the final filter,
 which gives the same answer to within 1 cm, and none has a silence long enough for the other change.
 
 In the 300 m tunnel the drone stops 0.2 to 1.4 m from the end (0.2 to 0.9 m on the same seeds before).

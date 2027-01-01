@@ -798,8 +798,9 @@ class RouteFollowEnv:
         rates = self.rate_pid.gyro if self.rate_pid.gyro_alpha < 1.0 else state.ang_vel
         o[:, OBS["ang_vel"]] = rates / cfg.max_rate_rad_s
         o[:, OBS["last_action"]] = self.last_action
-        o[:, OBS["stale"]] = self.estimate_stale.to(self.dtype)[:, None]
-        o[:, OBS["age"]] = self.estimate_age.clamp(max=1.0)[:, None]
+        told = float(cfg.wait.tell)
+        o[:, OBS["stale"]] = told * self.estimate_stale.to(self.dtype)[:, None]
+        o[:, OBS["age"]] = told * self.estimate_age.clamp(max=1.0)[:, None]
         o[:, OBS["remaining"]] = torch.where(steep, 0.0, (
             (self.leg_end - self.target_s) / cfg.remaining_cap_m).clamp(0.0, 1.0)[:, None])
         val, ok = self.range_input()

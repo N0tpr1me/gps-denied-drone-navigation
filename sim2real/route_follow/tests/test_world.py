@@ -161,6 +161,16 @@ def test_score_route_on_the_target_is_perfect() -> None:
     assert m["time_s"] == pytest.approx(w.duration, abs=2.0)
 
 
+def test_the_time_to_an_end_that_is_also_the_start() -> None:
+    """Up a shaft and down again: the drone begins inside the end's circle, and that is not
+    the time it took."""
+    rw = load_route_world("shaft")
+    w = rw.walls
+    t = np.arange(0.0, w.duration + 2.0, 0.05)
+    m = score_route(t, w.point_at(w.target_s(t)), rw, (0.0, float(t[-1])), mission_finished=True)
+    assert m["completed"] and m["time_s"] == pytest.approx(w.duration, abs=3.0)
+
+
 def test_score_route_judges_contact_on_truth() -> None:
     rw = load_route_world("pipe_narrow")
     w = rw.walls

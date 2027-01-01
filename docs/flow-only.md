@@ -94,6 +94,12 @@ rangefinder alone. About 3 s later the floor is back, PX4 has a position again a
 That is the design, and it is looser: the hover follows a position that walks, with only the
 wall guard at 0.70 m under it, so the error grows to 0.52 m, most of it away from the wall.
 
+**After the scored minute** two v24 flights ended badly, and both say something. On the blank floor the script takes
+the drone out of the hover after its minute, into PX4's Position mode with nobody on the sticks; there nothing
+watches the wall, the position walks, and in one flight of eight the drone reached the wall 13 s later. After a trip the pilot
+has to back off, as everywhere (`docs/frozen-camera.md`). On the water one drone of eight tumbled as it touched
+down: the script lands it on the running floor itself, where the flow reading blows up as it did at take-off. Land on solid ground.
+
 ## What this means for a drone maker
 
 - Structure Hold works on a drone with a flow sensor and no camera, **if it has the forward rangefinder**.

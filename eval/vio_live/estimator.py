@@ -36,6 +36,10 @@ class LiveEstimator:
         self.every = int(round(self.cam.frame_s / env.dt))
         self.delay = int(round(float(params.get("delay_s", 0.1)) / env.dt))
         self.rest = int(round(float(params.get("rest_s", 3.0)) / env.dt))
+        # The control: the drone flies on the truth, as late as the fix would be, and the tracker
+        # only watches. What the loop itself does to the error is the difference between the two.
+        self.open_loop = bool(params.get("open_loop", False))
+        self.seen: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         self.log: list[tuple[float, ...]] = []
 
     # ------------------------------------------------------------ what the env calls
@@ -52,15 +56,17 @@ class LiveEstimator:
             self._advance(self.pos, self.vel, self.rot, flying=False)
         self.cam.line_up(self.poses[-1][1], self.pos, self.rot)
         self.poses.clear()
-        self.now = (self.pos.copy(), np.zeros(3))
+        self.now = self.fixed = (self.pos.copy(), np.zeros(3))
         self.log.append((0.0, *self.pos, *self.pos))
 
     def step(self, pos: torch.Tensor, vel: torch.Tensor) -> EstimateSample:
         p, v, r = self._truth()
         self._advance(p, v, r)
         while self.poses and self.poses[0][0] + self.delay <= self.k:
-            self.now = self.cam.fix(self.poses.pop(0)[1])
-        self.log.append((self.k * self.dt, *p, *self.now[0]))
+            k, pose = self.poses.pop(0)
+            self.fixed = self.cam.fix(pose)
+            self.now = self.seen.pop(k) if self.open_loop else self.fixed
+        self.log.append((self.k * self.dt, *p, *self.fixed[0]))
         t = lambda a: torch.as_tensor(a, dtype=pos.dtype)[None]  # noqa: E731
         no = torch.zeros(1, dtype=torch.bool)
         return EstimateSample(t(self.now[0]), t(self.now[1]), no, torch.zeros(1, dtype=pos.dtype),
@@ -94,6 +100,8 @@ class LiveEstimator:
         if (self.k + self.rest) % self.every == 0:
             self.cam.picture(self._stamp(self.k), self.k * dt, self.k + self.rest, pos, rot, gyro)
             self.pending = self.k
+            if self.open_loop:
+                self.seen[self.k] = (pos.copy(), vel.copy())
 
 
 def _half(rel: np.ndarray) -> np.ndarray:

@@ -67,4 +67,30 @@ again with that in mind.
 
 ## Results
 
-To come.
+### In the mock, 48 flights (2026-12-31)
+
+`20261231-215455_vio_live_s1_cb6a424`. 95 % hold error, mean of four seeds; "a wall" is nearer than 0.40 m to
+it; the fix is judged against where the drone was when the picture was taken, its worst moment in the minute, mean of four.
+
+| Scene | v24: hold error | touched | PD: hold error | touched | Fix off by, v24 / PD | On the recordings |
+| --- | --- | --- | --- | --- | --- | --- |
+| clear | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.08 m |
+| dust cloud from 20 s on | 1.28 m | 0 of 4 | (1.14 m) | **4 of 4** | 1.81 / 1.48 m | 0.48 m |
+| the drone's own lamp | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.01 / 0.01 m | 0.11 m |
+| water down the wall | 0.09 m | 0 of 4 | 0.17 m | 0 of 4 | 0.16 / 0.20 m | 1.88 m |
+| people walking past | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.10 m |
+| smoke | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.02 / 0.01 m | 0.10 m |
+
+The PD's dust flights end at the wall after 38 to 53 s, so its error there is not a minute's.
+
+- **In the dust the camera alone would put the drone into the wall**, and did so with the PD four times
+  out of four. v24's distance to the wall stayed within 0.11 to 0.27 m (95 %), because it reads the
+  rangefinder and not the camera for that. Nothing measures the way along the wall: on seed 3 it slid 4 m
+  along it. In Gazebo the module's alarms and the wall guard are there as well; here is the policy alone.
+- **Water** pulls the tracker far less here than on the recordings (0.16 against 1.88 m). There the drone takes off
+  and flies up to the wall first, and Basalt builds its map on the way with the water already running through
+  it; here it starts at the hold point, at rest, sees the same patch of wall for the whole minute and
+  can tell what stands still. The recordings are the harder and the more honest case.
+
+A control, in which the tracker sees everything and steers nothing, and the Gazebo flights are being flown; their results
+follow here.

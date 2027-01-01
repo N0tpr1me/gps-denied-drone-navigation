@@ -20,7 +20,7 @@ params:
     ranges: {present_prob: 1.0}
     centre: {enabled: true}
     guard: {enabled: true}
-    wait: {enabled: true}
+    wait: {enabled: true, tell: false}
     route: {steep_prob: 1.0}
   sets:
     - name: shaft
