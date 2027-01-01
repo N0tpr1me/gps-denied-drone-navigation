@@ -3,7 +3,7 @@
 **Status.** Decided by Zain on 2027-01-01 ("Yes, wait for a restart"): once the check before take-off has seen the
 camera's tracker move while the drone stands still, the motors stay off until the tracker restarts. Before, ten
 quiet seconds were enough. Built, flown in simulation and merged the same day; the marks below were written
-before the first flight. Safety manual 1.25 describes it and waits for Zain's signature.
+before the first flight. Safety manual 1.25 describes it; Zain signed it the same day.
 
 ## What went wrong
 
