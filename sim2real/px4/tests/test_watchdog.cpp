@@ -434,6 +434,56 @@ void testBlindClose()
 	CHECK(wd.check(in) == Trip::EstimateInvalid);
 }
 
+/** The wall guard's retreat used up and the hold point still too close (docs/guard-cap.md). */
+void testGuardSpent()
+{
+	using structure_hold::GuardSpent;
+	const float standoff = 0.7f;
+	uint64_t t = 1000000;
+	GuardSpent g;
+
+	// While the guard can still move the point, a point too close is the guard's to answer.
+	for (int i = 0; i < 20; i++) {
+		CHECK(!g.update(t += 50000, false, 0.2f, standoff));
+	}
+
+	// The recording of 2026-12-31: the camera walks on past the cap and takes the point with it
+	// toward the wall. The trip comes on the third reading more than 0.1 m inside the standoff.
+	const float clearance[] = {0.70f, 0.66f, 0.61f, 0.59f, 0.57f, 0.54f};
+	int tripped_at = -1;
+
+	for (int i = 0; i < 6; i++) {
+		t += 50000;
+
+		for (int tick = 0; tick < 5; tick++) {  // the same reading on several control ticks counts once
+			if (g.update(t, true, clearance[i], standoff) && tripped_at < 0) { tripped_at = i; }
+		}
+	}
+
+	CHECK(tripped_at == 5);
+	g.reset();
+
+	// Two close ones between good ones, and ticks without a reading the guard may act on: no trip.
+	const float dusty[] = {0.9f, 0.4f, NAN, 0.3f, 0.9f, 0.5f, NAN, NAN, 0.2f, 0.8f};
+
+	for (int round = 0; round < 10; round++) {
+		for (float c : dusty) { CHECK(!g.update(t += 50000, c < standoff, c, standoff)); }
+	}
+
+	// The guard off (SH_WALL_MIN 0): no standoff to be inside of.
+	for (int i = 0; i < 20; i++) {
+		CHECK(!g.update(t += 50000, true, -0.5f, 0.f));
+	}
+
+	// The watchdog names it, after the estimate's own reasons.
+	const Watchdog wd;
+	WatchdogInputs in = healthy();
+	in.guard_spent = true;
+	CHECK(wd.check(in) == Trip::GuardCap);
+	in.fix_runaway = true;
+	CHECK(wd.check(in) == Trip::EstimateRunaway);
+}
+
 int main()
 {
 	WatchdogLimits limits{};
@@ -626,6 +676,7 @@ int main()
 	testRunawayFix();
 	testStillFix();
 	testBlindClose();
+	testGuardSpent();
 
 	// Names are stable (they end up in logs and the status topic).
 	CHECK(std::string_view(Watchdog::name(Trip::None)) == "none");
@@ -642,6 +693,8 @@ int main()
 	CHECK(static_cast<int>(Trip::EstimateRunaway) == 10);  // structure_hold_status TRIP_ESTIMATE_RUNAWAY
 	CHECK(std::string_view(Watchdog::name(Trip::BlindClose)) == "blind_close");
 	CHECK(static_cast<int>(Trip::BlindClose) == 11);  // structure_hold_status TRIP_BLIND_CLOSE
+	CHECK(std::string_view(Watchdog::name(Trip::GuardCap)) == "guard_cap");
+	CHECK(static_cast<int>(Trip::GuardCap) == 12);  // structure_hold_status TRIP_GUARD_CAP
 
 	// Every trip has its own plain-words reason for the pilot, and the longest ground-station
 	// message built from it ("Structure Hold: engage refused: " or the longer "watchdog trip"
@@ -652,7 +705,7 @@ int main()
 		const std::string_view unknown = Watchdog::reason(static_cast<Trip>(200));
 		CHECK(unknown == "unknown");
 
-		for (int t = 0; t <= static_cast<int>(Trip::BlindClose); t++) {
+		for (int t = 0; t <= static_cast<int>(Trip::GuardCap); t++) {
 			const Trip trip = static_cast<Trip>(t);
 			const std::string_view reason = Watchdog::reason(trip);
 			const std::string_view code = Watchdog::name(trip);

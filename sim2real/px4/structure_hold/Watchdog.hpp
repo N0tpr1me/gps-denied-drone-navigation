@@ -65,6 +65,15 @@
  * than SH_WALL_MIN on three readings in a row is a trip of its own: Structure Hover then holds
  * the distance on the rangefinder.
  *
+ * The wall guard's retreat used up (GuardSpent): the guard moves the hold point back at most
+ * SH_SHIFT_MAX (3 m) in one hold. A camera that walks off past that, with the vehicle itself
+ * standing still in front of the wall, takes the point with it toward the wall and into it, and
+ * the policy is pulled after it: on one recorded VIO 9 of 13 Gazebo flights touched the wall 24 to
+ * 42 s later (docs/guard-cap.md). Either the camera or the rangefinder is 3 m wrong then, and a hold on
+ * the two is over. So a point the guard may not move any more, more than 0.1 m inside
+ * SH_WALL_MIN on three readings in a row, is a trip: Structure Hover holds where the vehicle is,
+ * with a guard that has its whole retreat again.
+ *
  * This header is deliberately free of PX4 dependencies so it compiles and runs in a plain
  * g++ unit test (tests/test_watchdog.cpp) without a PX4 tree.
  */
@@ -90,6 +99,7 @@ enum class Trip : uint8_t {
 	EstimateFrozen = 9,   // the position fix arrives on time but has not moved (SH_WD_FRZ_T)
 	EstimateRunaway = 10, // the fix's velocity ran away from the IMU's (SH_WD_VIO_DV, SH_WD_SLOW_DV)
 	BlindClose = 11,      // no fix for a second and the wall measured inside SH_WALL_MIN
+	GuardCap = 12,        // the wall guard used up SH_SHIFT_MAX and the hold point is still too close
 };
 
 struct WatchdogLimits {
@@ -112,6 +122,7 @@ struct WatchdogInputs {
 	float fix_frozen_s{0.f};  // how long the fix has not moved (FrozenFix)
 	bool fix_runaway{false};  // the fix's velocity ran away from the IMU's (RunawayFix)
 	bool blind_close{false};  // no fix, and too close to the wall by the range (BlindClose)
+	bool guard_spent{false};  // the wall guard's retreat used up, the hold point too close (GuardSpent)
 };
 
 /** No position fix, and the rangefinder says the wall is too close: see the header comment. */
@@ -131,6 +142,37 @@ public:
 
 		} else if (std::isfinite(wall_m) && sample_us != _sample_us) {
 			_count = wall_m < min_standoff_m - INSIDE_M ? _count + 1 : 0;
+		}
+
+		_sample_us = sample_us;
+		return _count >= READINGS;
+	}
+
+	void reset() { _count = 0; }
+
+private:
+	uint64_t _sample_us{0};
+	int _count{0};
+};
+
+/** The wall guard may not move the hold point any more and it is too close to the wall: see
+ * the header comment. */
+class GuardSpent
+{
+public:
+	static constexpr float INSIDE_M = BlindClose::INSIDE_M;
+	static constexpr int READINGS = BlindClose::READINGS;
+
+	/** Every tick: the latest reading's sample time, whether the retreat cap held the point
+	 * short on it, and the hold point's clearance to the wall (NaN: no reading the guard may
+	 * act on this tick, which decides nothing). */
+	bool update(uint64_t sample_us, bool capped, float clearance_m, float min_standoff_m)
+	{
+		if (!(min_standoff_m > 0.f)) {
+			_count = 0;
+
+		} else if (std::isfinite(clearance_m) && sample_us != _sample_us) {
+			_count = capped && clearance_m < min_standoff_m - INSIDE_M ? _count + 1 : 0;
 		}
 
 		_sample_us = sample_us;
@@ -491,6 +533,10 @@ public:
 			return Trip::BlindClose;
 		}
 
+		if (in.guard_spent) {
+			return Trip::GuardCap;
+		}
+
 		if (!(in.tilt_rad <= _limits.max_tilt_rad)) {  // also catches NaN
 			return Trip::Tilt;
 		}
@@ -573,6 +619,8 @@ public:
 		case Trip::EstimateRunaway: return "estimate_runaway";
 
 		case Trip::BlindClose: return "blind_close";
+
+		case Trip::GuardCap: return "guard_cap";
 		}
 
 		return "unknown";
@@ -608,6 +656,8 @@ public:
 		case Trip::EstimateRunaway: return "VIO velocity ran off from the IMU's (SH_WD_VIO_DV or _SLOW_DV)";
 
 		case Trip::BlindClose: return "no position fix, and closer to the wall than SH_WALL_MIN";
+
+		case Trip::GuardCap: return "camera and rangefinder disagree by more than SH_SHIFT_MAX";
 		}
 
 		return "unknown";

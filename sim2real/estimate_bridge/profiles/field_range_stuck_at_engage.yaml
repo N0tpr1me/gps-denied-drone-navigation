@@ -1,0 +1,14 @@
+# Field-failure profile (docs/field-faults.md): vio_default's delay, noise and bias walk, its
+# random jumps and dropouts off, and one scripted failure 10 s into the hold
+# (sim2real/estimate_bridge/field_faults.py).
+# The forward rangefinder keeps answering 0.40 m from 10 s into the hold, wherever the drone
+# goes: dirt or a drop on its lens. The estimate is sound (docs/guard-cap.md). Fly with
+# ``--rangefinder``; tuned PX4 does not read one, so there is no _at_hover twin.
+name: field_range_stuck_at_engage
+seed: 1
+fault_anchor: engage
+fault_anchor_s: 25.0
+bias_from_anchor: true
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: range_stuck, at_s: 10.0, duration_s: 60.0, range_stuck_m: 0.4}

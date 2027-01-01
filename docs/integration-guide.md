@@ -164,6 +164,7 @@ switched in again on that flight. Checked every tick in this order:
 | 9 | `estimate_frozen` | The VIO fix arrives on time but has not moved for `SH_WD_FRZ_T` | Yes |
 | 10 | `estimate_runaway` | The VIO's velocity changed more than the IMU's (EKF2's acceleration) over 3 s, by over `SH_WD_VIO_DV`, for 0.5 s: a VIO running away. Or, for a slow runaway, more than the raw gyro and accelerometer's over 6 s by over `SH_WD_SLOW_DV` (`docs/slow-drift.md`). Also trips Structure Hover unless it holds on the rangefinder (`SH_HB_RANGE` 1); the handback then treats the horizontal estimate as lost. Clears only when the VIO's ODOMETRY `reset_counter` changes (a VIO restart) or on disarm | Yes |
 | 11 | `blind_close` | No fresh fix for 1 s and the forward range shows the wall more than 0.1 m inside `SH_WALL_MIN` on three readings in a row, while Structure Hover can take over on the range (`SH_HB_RANGE` 1) | Yes |
+| 12 | `guard_cap` | The wall guard has used up `SH_SHIFT_MAX` and the hold point is still more than 0.1 m inside `SH_WALL_MIN` on three readings in a row, while Structure Hover can take over: the VIO and the rangefinder are that far apart (`docs/guard-cap.md`) | Yes |
 
 The handback order (decided rows in `docs/decisions.md`; `Handback.hpp`):
 
@@ -262,8 +263,9 @@ Inspector).
 | Critical | `Structure Hold: engage refused, EKF reset its position <t> s ago (SH_RST_HOLD <t> s)` | Within the reset hold-off |
 | Critical | `Structure Hold: policy produced a non-finite action` | Should never happen; the setpoint is replaced by a safe one |
 | Critical | `Structure Hold: keep-out has no room, holding between obstacles` | Obstacles closer together than twice the keep-out; the hold point sits between them |
-| Critical | `Structure Hold: wall guard has moved the hold point <s> m back this hold (SH_SHIFT_MAX), not moving it further` | The retreat cap: the guard stops moving the point; the pilot takes over |
+| Critical | `Structure Hold: wall guard has moved the hold point <s> m back this hold (SH_SHIFT_MAX), not moving it further` | The retreat cap: the guard stops moving the point. If the point is still too close, trip `guard_cap` follows |
 | Critical | `Structure Hold: keep-out has moved the hold point <s> m this hold (SH_SHIFT_MAX), not moving it further` | The same cap on the keep-out |
+| Critical | `Structure Hover: position walks off, holding <d> m from the wall on the rangefinder: take over` | After `guard_cap`, when the rangefinder followed the hover's step back: the VIO is the one that is wrong |
 | Critical | `Structure Hover: position lost, holding <d> m from the wall on the rangefinder` | `SH_HB_RANGE` 1 only |
 | Critical | `Structure Hold: VIO velocity ran <v> m/s from the IMU's (<parameter>), VIO not trusted until it restarts` | The VIO runaway checks: `SH_WD_VIO_DV` in any mode and on the ground, `SH_WD_SLOW_DV` while a Structure mode flies |
 | Critical | `Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL <a> to <b>) until it restarts or disarm` | `SH_WD_EV_CUT` 1, a runaway caught while a Structure mode flies or hands back |

@@ -52,6 +52,16 @@
  * biggest estimate jump in the envelope (1.5 m with GPS on), which the guard must still be
  * free to answer in full.
  *
+ * A doubted hold (engage(true)): the one Structure Hover starts after the cap ended a hold (trip
+ * guard_cap, docs/guard-cap.md). Either the camera walks off and the vehicle stands still, or the
+ * rangefinder is stuck and the vehicle backs away; in both the estimate says it went back and the range
+ * says nothing changed. So the guard asks: over the first seconds its standoff grows by STEP_M past the
+ * distance it began at, and the vehicle steps back. If the range grows with it (ANSWER_M, on
+ * readings smoothed over half a second, a jump from one distance to another not counted), the
+ * rangefinder is alive and it is the camera that is wrong: the cap is off for this hold, and the point
+ * follows the wall as far as the camera walks. If it does not, the cap stays, and a vehicle with a
+ * stuck sensor comes to rest there.
+ *
  * Giving it back (give_back_mps, 0 off; SH_WALL_BACK). A jump of the estimate away from the
  * wall moves the point back by up to the jump and fades in 10 to 15 s; without a way back
  * the drone stayed out there, and after ten minutes of such jumps v24 held half a metre too
@@ -120,12 +130,26 @@ public:
 	const WallGuardLimits &limits() const { return _limits; }
 	bool enabled() const { return _limits.min_standoff_m > 0.f; }
 
-	/** New hold: forget the shift of the previous one. */
-	void engage()
+	/** New hold: forget the shift of the previous one. ``doubted``: the camera and the
+	 * rangefinder have just parted by the whole cap; find out which one is wrong (see above). */
+	void engage(bool doubted = false)
 	{
 		_total_shift_m = 0.f;
 		_room_since_us = 0;
+		_doubted = doubted;
+		_answered = false;
+		_asked_us = 0;
+		_push_mps = 0.f;
 	}
+
+	bool doubted() const { return _doubted; }
+
+	/** The range followed the step back: the camera is the one that is wrong, no cap. */
+	bool answered() const { return _answered; }
+
+	/** Whether the rangefinder may hold the vehicle by itself (Structure Hover without a position). A stuck one
+	 * would fly it away from a wall that never recedes. */
+	bool trusted() const { return !_doubted || _answered; }
 
 	/** How far back the hold point is now: moved back since engage, less what was given back. */
 	float totalShift() const { return _total_shift_m; }
@@ -163,6 +187,7 @@ public:
 
 			if (_gate_ok) {
 				// The first reading ever is taken for the wall; a step starts at its second.
+				_stepped = _stepped || !near_accepted;
 				_in_a_row = first ? CONFIRM_READINGS : near_accepted ? _in_a_row + 1 : 2;
 
 				if (_in_a_row > CONFIRM_READINGS) { _in_a_row = CONFIRM_READINGS; }
@@ -212,13 +237,18 @@ public:
 		out.range_ok = true;
 		out.confirmed = !(_limits.spike_gate_m > 0.f) || _in_a_row >= CONFIRM_READINGS;
 		out.standoff_m = enabled() ? _limits.min_standoff_m : 0.f;
+
+		if (_doubted && enabled() && out.confirmed) {
+			out.standoff_m = askRange(r.timestamp_us, now_us, out.wall_m);
+		}
+
 		const float ahead = (hold_ned[0] - pos_ned[0]) * normal_ned[0] + (hold_ned[1] - pos_ned[1]) * normal_ned[1];
 		out.clearance_m = out.wall_m - ahead;
 
-		if (enabled() && out.confirmed && out.clearance_m < _limits.min_standoff_m) {
-			float shift = _limits.min_standoff_m - out.clearance_m;
+		if (enabled() && out.confirmed && out.clearance_m < out.standoff_m) {
+			float shift = out.standoff_m - out.clearance_m;
 
-			if (_limits.max_total_shift_m > 0.f) {
+			if (_limits.max_total_shift_m > 0.f && !_answered) {
 				const float left = _limits.max_total_shift_m - _total_shift_m;
 
 				if (shift > left) {
@@ -284,7 +314,7 @@ public:
 	/** True once the retreat cap is used up for this hold. */
 	bool capped() const
 	{
-		return _limits.max_total_shift_m > 0.f && !(_total_shift_m < _limits.max_total_shift_m);
+		return _limits.max_total_shift_m > 0.f && !_answered && !(_total_shift_m < _limits.max_total_shift_m);
 	}
 
 	/**
@@ -304,7 +334,8 @@ public:
 			return 0.f;
 		}
 
-		const float short_m = _limits.min_standoff_m - out.wall_m;
+		const float keep_m = out.standoff_m > _limits.min_standoff_m ? out.standoff_m : _limits.min_standoff_m;
+		const float short_m = keep_m - out.wall_m;
 
 		if (!(short_m > 0.f)) {
 			return 0.f;
@@ -314,10 +345,65 @@ public:
 		return v < _limits.max_back_off_mps ? v : _limits.max_back_off_mps;
 	}
 
+	/**
+	 * How fast the guard is moving the point back, low-passed (m/s, away from the wall): the feed-forward
+	 * that keeps PX4's xy loop from trailing a point that keeps moving. One call per tick, after apply().
+	 * At most MAX_PUSH_MPS: with a stuck rangefinder the point goes back just as fast as the vehicle does, so
+	 * without a limit the vehicle chases itself (4.5 m/s after 1.5 s in Gazebo, docs/guard-cap.md); an
+	 * estimate that walks or settles after a jump needs less (over 0.5 for 0.2 s on 2 of 520 flights).
+	 */
+	float pushSpeed(const WallGuardOutput &out, float dt)
+	{
+		_push_mps += (out.shift_m / dt - _push_mps) * (dt / (PUSH_TAU_S + dt));
+
+		if (_push_mps > MAX_PUSH_MPS) { _push_mps = MAX_PUSH_MPS; }
+
+		return _push_mps;
+	}
+
 private:
+	static constexpr float PUSH_TAU_S = 0.3f;       // low-pass on the push rate
+	static constexpr float MAX_PUSH_MPS = 0.5f;     // and its limit
 	static constexpr float SAME_SURFACE_M = 0.05f;  // a remembered surface comes back exactly
 	static constexpr float MAX_TICK_S = 0.05f;      // a late tick is not a big step
 	static constexpr int CONFIRM_READINGS = 3;      // agreeing in a row before the guard acts
+	static constexpr float STEP_M = 0.6f;           // the step back of a doubted hold
+	static constexpr float STEP_MPS = 0.3f;         // and its speed
+	static constexpr float ANSWER_M = 0.25f;        // the range grew this much: it follows
+	static constexpr float ANSWER_TAU_S = 0.5f;     // noise and gusts are shorter
+
+	/** One tick of a doubted hold: the standoff to keep now, and whether the range follows. */
+	float askRange(uint64_t sample_us, uint64_t now_us, float wall_m)
+	{
+		if (_asked_us == 0) {
+			_asked_us = now_us;
+			_asked_wall_m = wall_m;
+			_stepped = true;
+		}
+
+		if (_stepped) {  // the first reading, or a jump to another distance: count from here
+			_stepped = false;
+			_smooth_m = wall_m;
+			_low_m = wall_m;
+
+		} else if (sample_us != _smooth_us) {
+			float dt = (sample_us - _smooth_us) * 1e-6f;
+
+			if (dt > ANSWER_TAU_S) { dt = ANSWER_TAU_S; }
+
+			_smooth_m += (wall_m - _smooth_m) * dt / (ANSWER_TAU_S + dt);
+			_low_m = _smooth_m < _low_m ? _smooth_m : _low_m;
+			_answered = _answered || _smooth_m - _low_m > ANSWER_M;
+		}
+
+		_smooth_us = sample_us;
+		float step = STEP_MPS * (now_us - _asked_us) * 1e-6f;
+
+		if (step > STEP_M) { step = STEP_M; }
+
+		const float want = _asked_wall_m + step;
+		return want > _limits.min_standoff_m ? want : _limits.min_standoff_m;
+	}
 
 	WallGuardLimits _limits{};
 	float _total_shift_m{0.f};
@@ -331,6 +417,15 @@ private:
 	float _pending_m{0.f};
 	bool _have_pending{false};
 	int _in_a_row{0};              // readings in a row at the accepted distance, up to CONFIRM_READINGS
+	bool _doubted{false};          // this hold began on the guard_cap trip
+	bool _answered{false};         // the range followed the step back
+	bool _stepped{false};          // the gate has just taken a jump to another distance
+	uint64_t _asked_us{0};         // when the step back began; 0 = not yet
+	float _asked_wall_m{0.f};      // and from what distance
+	uint64_t _smooth_us{0};
+	float _smooth_m{0.f};
+	float _low_m{0.f};
+	float _push_mps{0.f};
 };
 
 /**

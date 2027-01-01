@@ -507,6 +507,8 @@ void StructureHold::engage(const vehicle_local_position_s &lpos)
 	_wall_out = WallGuardOutput{};
 	_blind_close.reset();
 	_too_close_blind = false;
+	_guard_spent.reset();
+	_no_way_back = false;
 	_range_ref.engage();
 	_keep_out.engage();
 	_keep_out_out = KeepOutOutput{};
@@ -590,14 +592,14 @@ void StructureHold::engageGuarded(const vehicle_local_position_s &lpos, bool des
 	_land_xy_reset_counter = lpos.xy_reset_counter;
 	_land_z_reset_counter = lpos.z_reset_counter;
 	_land_heading_reset_counter = lpos.heading_reset_counter;
-	_guard_speed = 0.f;
 	_last_control_us = 0;
 	_fallback_active = false;
 	_last_output = HoldOutput{};
 
 	for (int i = 0; i < 4; i++) { _last_action[i] = 0.f; }
 
-	_wall_guard.engage();
+	_wall_guard.engage(guardDoubted());
+	_wall_answer_said = false;
 	_wall_out = WallGuardOutput{};
 	_keep_out.engage();
 	_keep_out_out = KeepOutOutput{};
@@ -666,6 +668,13 @@ void StructureHold::endHandback(const char *why)
 	_range_hover_handback = false;
 	_state = structure_hold_status_s::STATE_STANDBY;
 	_active_mode_id = -1;
+}
+
+bool StructureHold::guardDoubted() const
+{
+	// Structure Hover after a hold that ended on the wall guard's cap: its guard first asks which
+	// of the two is wrong, the camera or the rangefinder (WallGuard.hpp).
+	return _state == structure_hold_status_s::STATE_HOVER && _watchdog.latched() == Trip::GuardCap;
 }
 
 bool StructureHold::guardedHandbackAvailable(const hrt_abstime now) const
@@ -1014,6 +1023,12 @@ void StructureHold::applyWallGuard(const hrt_abstime now, const Vector3f &pos, c
 				     (double)_wall_guard.totalShift());
 	}
 
+	if (_wall_guard.answered() && !_wall_answer_said) {
+		_wall_answer_said = true;
+		mavlink_log_critical(&_mavlink_log_pub, "Structure Hover: position walks off, holding %.1f m from the wall on the rangefinder: take over",
+				     (double)_wall_out.standoff_m);
+	}
+
 	applyKeepOut(now, pos, r);
 }
 
@@ -1106,10 +1121,11 @@ Trip StructureHold::checkWatchdog(const hrt_abstime now, const Dcmf &r, float po
 	// controller flies with the wall guard; handing back from there would put Position mode
 	// on the same frozen estimate without the guard (a Gazebo freeze flight drifted to
 	// 0.64 m from the wall that way), so it is no trip there. With SH_HB_RANGE the hover
-	// flies on the range instead (estimateGood()).
+	// flies on the range instead (estimateGood()), unless that is the sensor in doubt after a
+	// guard_cap trip: then nothing is left to hold on, and the frozen fix is a trip here too.
 	const bool guarded_mode = _state == structure_hold_status_s::STATE_HOVER
 				  || _state == structure_hold_status_s::STATE_LANDING;
-	in.fix_frozen_s = guarded_mode ? 0.f : _fix_frozen_s;
+	in.fix_frozen_s = guarded_mode && _wall_guard.trusted() ? 0.f : _fix_frozen_s;
 	// A runaway fix stops the policy and Structure Hover on it (with SH_HB_RANGE 1 the hover
 	// flies on the range instead, estimateGood()); the handback then takes the horizontal
 	// estimate as gone: Altitude mode, never Position mode chasing the runaway. Structure
@@ -1121,6 +1137,10 @@ Trip StructureHold::checkWatchdog(const hrt_abstime now, const Dcmf &r, float po
 	// the wall either.
 	in.blind_close = _state == structure_hold_status_s::STATE_ENGAGED && _too_close_blind
 			 && _param_hb_range.get() != 0 && guardedHandbackAvailable(now);
+	// The wall guard's retreat used up and the point still too close: the same conditions.
+	// Structure Hover then holds where the vehicle is, on a guard with its retreat back.
+	in.guard_spent = _state == structure_hold_status_s::STATE_ENGAGED && _no_way_back
+			 && guardedHandbackAvailable(now);
 	const bool xy_valid = in.xy_valid && !fixRunaway();
 
 	if (range_only) {
@@ -1209,6 +1229,8 @@ void StructureHold::controlStep(const hrt_abstime now)
 	applyWallGuard(now, pos, r);
 	_too_close_blind = _blind_close.update(_stale_s, _range.timestamp_us, _wall_out.range_ok ? _wall_out.wall_m : NAN,
 					       _param_wall_min.get());
+	_no_way_back = _guard_spent.update(_range.timestamp_us, _wall_out.capped, _wall_out.confirmed ? _wall_out.clearance_m : NAN,
+					   _param_wall_min.get());
 
 	if (_pass.moving() && !_pass.ending()) {
 		// What ends a pass early: an obstacle within the keep-out of where the point would
@@ -1445,13 +1467,11 @@ void StructureHold::guardedStep(const hrt_abstime now)
 	// A guard that keeps pushing means the wall is closing in at that rate (the estimate
 	// recovering after a jump). Position-only setpoints leave PX4's xy loop one P-lag
 	// behind: on Gazebo seed 3 the guard pushed 0.3 to 0.44 m and the vehicle still came to
-	// 0.37 m. The push rate, low-passed over about 0.3 s, goes in as velocity feed-forward
-	// away from the wall.
+	// 0.37 m. The push rate, low-passed over about 0.3 s and limited, goes in as velocity feed-forward
+	// away from the wall (WallGuard::pushSpeed). And when PX4's loop carries the vehicle itself inside
+	// the standoff anyway (past the guarded point), a back-off on the measured range (backOffSpeed).
 	const float dt = CONTROL_INTERVAL * 1e-6f;
-	_guard_speed += (_wall_out.shift_m / dt - _guard_speed) * (dt / (GUARD_SPEED_TAU_S + dt));
-	// And when PX4's loop carries the vehicle itself inside the standoff anyway (past the
-	// guarded point), a back-off on the measured range (WallGuard::backOffSpeed).
-	const float away = _guard_speed + _wall_guard.backOffSpeed(_wall_out);
+	const float away = _wall_guard.pushSpeed(_wall_out, dt) + _wall_guard.backOffSpeed(_wall_out);
 	const float vx = -away * cosf(_setpoint.yaw);
 	const float vy = -away * sinf(_setpoint.yaw);
 
@@ -1516,8 +1536,10 @@ bool StructureHold::fixFrozen() const
 bool StructureHold::rangeHoverWanted(const hrt_abstime now) const
 {
 	(void)now;
+	// Not on a rangefinder that may be the one that is stuck (WallGuard::trusted): it flew a drone 380 m away
+	// from its wall in Gazebo (docs/guard-cap.md). Without a position either, the hover trips.
 	return _param_hb_range.get() != 0 && _state == structure_hold_status_s::STATE_HOVER
-	       && (_range_hover.active() || !estimateGood());
+	       && _wall_guard.trusted() && (_range_hover.active() || !estimateGood());
 }
 
 float StructureHold::measuredWall(const hrt_abstime now, const Dcmf &r) const
@@ -1645,8 +1667,7 @@ void StructureHold::rangeHoverStep(const hrt_abstime now, const Dcmf &r)
 			_setpoint.pos(0) = _local_position.x;
 			_setpoint.pos(1) = _local_position.y;
 			_land_xy_reset_counter = _local_position.xy_reset_counter;
-			_wall_guard.engage();
-			_guard_speed = 0.f;
+			_wall_guard.engage(guardDoubted());
 			mavlink_log_info(&_mavlink_log_pub, "Structure Hover: position back, holding on the estimate");
 			return;
 		}

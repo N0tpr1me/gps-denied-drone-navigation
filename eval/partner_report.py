@@ -44,6 +44,7 @@ TRIP_TEXT = {
     "estimate_frozen": "position estimate froze",
     "estimate_runaway": "VIO velocity ran away from the IMU",
     "blind_close": "no position fix and too close to the wall",
+    "guard_cap": "camera and rangefinder 3 m apart",
     "unknown": "unknown reason",
 }
 NAV_TEXT = {0: "Manual mode", 1: "Altitude mode", 2: "Position mode", 4: "Hold mode", 18: "Land",

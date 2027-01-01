@@ -22,6 +22,7 @@ runner meets the same failure at the same moment of its scored window.
 | `drift` | A slow ramp of `rate_mps` along `direction`, then held | Scale drift, or a spoofed source walking off |
 | `degrade` | The VIO keeps running but sees less: extra noise (`noise_m`, `vel_noise_mps`), a faster random walk (`walk_mps`, kept afterwards), tracking losses of `loss_s` about `loss_hz` times a second; the forward rangefinder gets noise (`range_noise_m`), missing returns (`range_loss_frac`) and short returns off the particles (`range_short_frac`). All of it ramps up over `ramp_s` | Dust thrown up by the rotors, fog or steam, a dark underside: the cases buyers ask about (added 2026-11-02) |
 | `runaway` | The VIO's position and velocity run away together along `direction` at `accel_mps2` for `duration_s`, then the velocity error stops and the position offset stays: on time, never stale, its own two outputs agreeing | A VIO locked onto moving dust; Basalt did this in the heavy-dust renders (PR #152) (added 2026-11-09). `max_speed_mps` caps the velocity error; `field_runaway_prearm` runs it on the ground before any arming |
+| `range_stuck` | The forward rangefinder keeps answering `range_stuck_m` for `duration_s`, wherever the drone goes; the estimate is left alone | Dirt or a drop on the lens, a cable in front of it (added 2026-12-31, `docs/guard-cap.md`; `field_walk` there is a `runaway` capped at 0.2 m/s) |
 
 Each ships as a pair of profiles that differ only in their anchor:
 `field_<fault>_at_engage` for the hold runner and `field_<fault>_at_hover` for the stock

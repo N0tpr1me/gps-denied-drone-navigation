@@ -74,6 +74,12 @@ the hover's limit, on 4 of 5 flights (0.44 to 0.55 m for 0.55; twice each on v1.
 that hover flies on the estimate, where the new code does nothing. SIH has no camera that runs away, so the new check and the brake have flown
 on v1.17.0 only, in Gazebo.
 
+On 2027-01-01 with the hand-over for a wall guard that is out of room and the limit on that hover's push (`docs/guard-cap.md`,
+`GuardSpent`, `WallGuard::pushSpeed`). It builds on all three without a change to the source, and the acceptance flight passes on
+each, 23 of 23. Of five flights with `--wall`, three with `--range-faults`, two miss only the hover's limit (0.48 m on v1.17.0 and 0.42 m on v1.18.0 for
+0.55; 0.59 to 0.72 m on the others), the SIH matter below. The new limit has no part in it: the push in those flights is 0.16 m/s at most, for a
+limit of 0.5, as it was before. SIH has no camera that walks off and no stuck rangefinder, so the hand-over has flown on v1.17.0 only, in Gazebo.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each
