@@ -84,6 +84,7 @@ void StructureHold::updateVisionCut(const hrt_abstime now)
 	in.runaway = fixRunaway();
 	in.frozen = fixFrozen();
 	in.moving = _fix_frozen_s < FROZEN_SKIP_S && _stale_s < FIX_MOVING_STALE_S;
+	in.walked = _height_walk.walked();
 	setVisionUse(_vision_cut.update(in));
 }
 
@@ -114,7 +115,7 @@ void StructureHold::setVisionUse(const VisionUse use)
 
 	} else {
 		mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: EKF2 stops fusing the VIO (EKF2_EV_CTRL %d to %d) until it %s or disarm",
-				     (int)now_ctrl, (int)ctrl, fixRunaway() ? "restarts" : "moves again");
+				     (int)now_ctrl, (int)ctrl, _vision_cut.frozen() && !fixRunaway() ? "moves again" : "restarts");
 	}
 }
 
@@ -170,6 +171,7 @@ void StructureHold::updateParams()
 	sanitizeParam(_param_wd_frz_t, param_limits::SH_WD_FRZ_T, "SH_WD_FRZ_T");
 	sanitizeParam(_param_wd_vio_dv, param_limits::SH_WD_VIO_DV, "SH_WD_VIO_DV");
 	sanitizeParam(_param_wd_slow_dv, param_limits::SH_WD_SLOW_DV, "SH_WD_SLOW_DV");
+	sanitizeParam(_param_wd_baro_dz, param_limits::SH_WD_BARO_DZ, "SH_WD_BARO_DZ");
 	sanitizeParam(_param_wd_ev_cut, param_limits::SH_WD_EV_CUT, "SH_WD_EV_CUT");
 	sanitizeParam(_param_wd_gnd_v, param_limits::SH_WD_GND_V, "SH_WD_GND_V");
 	sanitizeParam(_param_rst_hold, param_limits::SH_RST_HOLD, "SH_RST_HOLD");
@@ -569,6 +571,10 @@ Trip StructureHold::entryRefusal(const hrt_abstime now) const
 		return Trip::EstimateRunaway;
 	}
 
+	if (_height_walk.walked()) {
+		return Trip::HeightWalk;
+	}
+
 	return Trip::None;
 }
 
@@ -857,6 +863,7 @@ void StructureHold::updateFix(const hrt_abstime now)
 			_last_fix_sample_us = odom.timestamp_sample > 0 ? odom.timestamp_sample : _last_fix_us;
 			_odometry_seen = true;
 			_frozen_fix.update(_last_fix_sample_us, odom.position[0], odom.position[1], odom.position[2]);
+			_height_walk.fix(odom.reset_counter);
 
 			// The fix's velocity in NED for the runaway check: NED as sent, or the body frame
 			// turned by the attitude; any other frame (a VIO's own heading) is not compared.
@@ -894,6 +901,39 @@ void StructureHold::updateFix(const hrt_abstime now)
 
 	_stale_s = now > _last_fix_us ? (now - _last_fix_us) * 1e-6f : 0.f;
 	_last_estimate_age_s = now > _last_fix_sample_us ? (now - _last_fix_sample_us) * 1e-6f : 0.f;
+}
+
+void StructureHold::updateHeightWalk()
+{
+	// Only while one of our modes flies on a height EKF2 takes from the VIO too: with the VIO's
+	// height and velocity out, EKF2 is on its way back to the barometer.
+	vehicle_air_data_s air;
+	const bool fresh = _air_data_sub.update(&air);
+
+	if (fresh) {
+		const float up = _height_slide.update(air.timestamp, air.baro_alt_meter, -_local_position.z);
+
+		if (_state == structure_hold_status_s::STATE_HOVER) { _setpoint.pos(2) -= up; }
+	}
+
+	if (_active_mode_id == -1 || !_armed || _landed || _vision_use != VisionUse::All || _param_ev_ctrl == PARAM_INVALID) {
+		_height_walk.pause();
+
+	} else if (fresh) {
+		int32_t ev_ctrl = 0;
+		param_get(_param_ev_ctrl, &ev_ctrl);
+		_height_walk.setLimit((ev_ctrl & 6) != 0 ? _param_wd_baro_dz.get() : 0.f);
+		_height_walk.update(air.timestamp, air.baro_alt_meter, -_local_position.z);
+	}
+
+	if (_height_walk.walked() != _walk_warned) {
+		_walk_warned = _height_walk.walked();
+
+		if (_walk_warned) {
+			_height_slide.follow(hrt_absolute_time());
+			mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: VIO climbs away from the barometer (SH_WD_BARO_DZ), height on the barometer until it restarts");
+		}
+	}
 }
 
 void StructureHold::updateRange()
@@ -1141,6 +1181,9 @@ Trip StructureHold::checkWatchdog(const hrt_abstime now, const Dcmf &r, float po
 	// Structure Hover then holds where the vehicle is, on a guard with its retreat back.
 	in.guard_spent = _state == structure_hold_status_s::STATE_ENGAGED && _no_way_back
 			 && guardedHandbackAvailable(now);
+	// The VIO's height walked: only the policy stops. Structure Hover and Structure Land go on
+	// with it out of EKF2, on the barometer.
+	in.height_walk = _state == structure_hold_status_s::STATE_ENGAGED && _height_walk.walked();
 	const bool xy_valid = in.xy_valid && !fixRunaway();
 
 	if (range_only) {
@@ -1431,6 +1474,7 @@ void StructureHold::guardedStep(const hrt_abstime now)
 
 		if (PX4_ISFINITE(_local_position.delta_z)) {
 			_setpoint.pos(2) += _local_position.delta_z;
+			_height_slide.stop();
 		}
 	}
 
@@ -1487,7 +1531,7 @@ void StructureHold::guardedStep(const hrt_abstime now)
 		publishTrajectorySetpoint(NAN, Vector3f(vx, vy, fast + (LAND_SLOW_MPS - fast) * w));
 
 	} else {
-		publishTrajectorySetpoint(_setpoint.pos(2), Vector3f(vx, vy, NAN));
+		publishTrajectorySetpoint(_setpoint.pos(2), Vector3f(vx, vy, -_height_slide.speed(hrt_absolute_time())));
 	}
 
 	_last_output = HoldOutput{};
@@ -1524,7 +1568,8 @@ bool StructureHold::estimateGood() const
 	// the wind feed-forward trust.
 	return _local_position.xy_valid && _local_position.v_xy_valid && PX4_ISFINITE(_local_position.x)
 	       && PX4_ISFINITE(_local_position.y) && PX4_ISFINITE(_local_position.vx) && PX4_ISFINITE(_local_position.vy)
-	       && _stale_s < RANGE_HOVER_STALE_S && !fixFrozen() && !fixRunaway() && _vision_use == VisionUse::All;
+	       && _stale_s < RANGE_HOVER_STALE_S && !fixFrozen() && !fixRunaway() && !_vision_cut.frozen()
+	       && _vision_use != VisionUse::None;
 }
 
 bool StructureHold::fixFrozen() const
@@ -1807,6 +1852,7 @@ void StructureHold::publishStatus(const hrt_abstime now)
 	status.odometry_fix = useOdometryFix();
 	status.vio_imu_dv = _runaway_fix.disagreement();
 	status.vio_slow_dv = _clean.disagreement();
+	status.height_walk = _height_walk.walk();
 	status.vio_runaway = fixRunaway();
 	status.arming_blocked = preArmBlocked();
 	status.wall_distance_m = _wall_out.wall_m;
@@ -2055,6 +2101,7 @@ void StructureHold::Run()
 			_last_trip = Trip::None;
 			_runaway_fix.reset();  // a VIO that ran away is trusted again after a disarm
 			_clean.reset();
+			_height_walk.reset();
 
 			if (_prearm_check_id == -1) {
 				_prearm_registration_sent = false;  // rejected while armed: ask again
@@ -2084,6 +2131,7 @@ void StructureHold::Run()
 
 	updateInertial();
 	updateFix(now);
+	updateHeightWalk();
 	updateRange();
 	updateWindFeedForward(now);
 

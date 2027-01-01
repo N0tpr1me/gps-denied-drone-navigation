@@ -12,6 +12,9 @@
  *     height walked by up to 3 m in half a minute while EKF2 reported a steady one
  *     (docs/frozen-camera.md). Until the fix has been moving for a second.
  *
+ *   - A height that walks (HeightWalk): height and velocity out, until the VIO restarts. Its
+ *     horizontal position stays, whoever flies: nothing says that it is wrong.
+ *
  * The horizontal position of a frozen picture is as false as its height, but while Structure
  * Hover flies on the rangefinder nothing is steered by it, and it keeps EKF2's tilt from
  * wandering off: with no position at all the vehicle slid along the wall five times as far. So
@@ -68,6 +71,7 @@ public:
 		bool runaway{false};     // RunawayFix has it (clears on a restart and on disarm)
 		bool frozen{false};      // the fix has not moved for SH_WD_FRZ_T
 		bool moving{false};      // the newest fix is fresh and has moved
+		bool walked{false};      // HeightWalk has it (clears on a restart and on disarm)
 	};
 
 	VisionUse update(const Input &in)
@@ -112,13 +116,14 @@ public:
 			_use = (elsewhere || _use == VisionUse::None) ? VisionUse::None : VisionUse::Position;
 
 		} else {
-			_use = VisionUse::All;
+			_use = (in.enabled && in.armed && in.walked) ? VisionUse::Position : VisionUse::All;
 		}
 
 		return _use;
 	}
 
 	VisionUse use() const { return _use; }
+	bool frozen() const { return _frozen; }  // the fix froze: its horizontal position is false too
 
 private:
 	VisionUse _use{VisionUse::All};

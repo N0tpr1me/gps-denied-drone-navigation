@@ -77,6 +77,7 @@ TRIP_TEXT = {
     "estimate_runaway": "tripped (VIO ran away) and handed back",
     "blind_close": "tripped (no estimate, wall too close) and handed back",
     "guard_cap": "tripped (camera and rangefinder 3 m apart) and handed back",
+    "height_walk": "tripped (height walked from the barometer) and handed back",
     "range_lost": "tripped (rangefinder lost) and handed back",
     "tilt": "tripped (tilt limit) and handed back",
 }

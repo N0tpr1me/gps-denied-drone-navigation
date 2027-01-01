@@ -251,6 +251,15 @@ What it does today:
   reset or a gap in the IMU on. After any runaway alarm the same frame, held from 8 s before, gives
   Structure Hover the vehicle's true speed to brake on (full for 3 s, gone after about 20) and the lean its
   wall brake asks for in EKF2's wrong level (for 30 s, gone after 60). `structure_hold_status` logs `vio_slow_dv`.
+- **Height against the barometer** (`SH_WD_BARO_DZ`, m, default 0.45, 0 = off; `HeightWalk.hpp`;
+  `docs/falling-water.md`). Water running down the wall takes a VIO along at a few centimetres a second,
+  too slow for either runaway check, and EKF2 follows it although the barometer is its height reference. Once a
+  second the module takes the mean of the barometer's height less EKF2's, sums its changes over the last 40 s and
+  leaves out the largest moves of five seconds, one for every 20 s, which are doors. A barometer that fell behind by more than
+  the limit trips it (trip 13 `height_walk`): the VIO's height and velocity go out of EKF2 (`SH_WD_EV_CUT`; the
+  horizontal position stays) until the VIO restarts or a disarm, and it refuses to engage while it lasts. Structure Hover
+  stays at the height the drone really has: for 40 s its setpoint slides with EKF2's height (`HeightSlide`).
+  `structure_hold_status` logs `height_walk`; `python -m eval.height_walk <ulg>` runs the same sum over any PX4 log.
 - **Pre-arm VIO check** (`SH_WD_GND_V`, m/s, default 0.3, 0 = off; `StillFix` in
   `Watchdog.hpp`; `docs/field-faults.md` "Before take-off"). A VIO started in drifting dust
   can run off while the drone still sits on the ground, and EKF2 fuses it. While the vehicle
@@ -320,7 +329,7 @@ sim2real/px4/
                          (Docker image, sim2real/estimate_bridge), scored on the truth
   tests/                 test_watchdog.cpp, test_wall_guard.cpp, test_keep_out.cpp, test_policy.cpp (+ PolicyTestVectors.hpp),
                          test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_vision_cut.cpp, test_clean_inertial.cpp,
-                         test_policy_header.py,
+                         test_height_walk.cpp, test_policy_header.py,
                          test_param_limits.py
 ```
 
@@ -428,7 +437,7 @@ variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_P
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
 0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare); with the range hover's wall track (2026-12-31) at 99.63 % (1,958,880 B, about 7.2 KB spare); with the frozen camera taken out of EKF2 (2026-12-31) at 99.66 % (1,959,352 B, about 6.7 KB spare). The slow
 runaway check (2026-12-31, `CleanInertial`) is about 5 KB, so three shell tools that no start-up script calls went out
-(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare). Put a line
+(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare), and with the height check (`docs/falling-water.md`) at 99.90 % (1,964,144 B, about 1.9 KB spare). Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 
@@ -544,6 +553,8 @@ g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equ
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_clean_inertial.cpp -o test_clean_inertial && ./test_clean_inertial
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
+    -I../structure_hold test_height_walk.cpp -o test_height_walk && ./test_height_walk
+g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_pass_path.cpp -o test_pass_path && ./test_pass_path
 python -m pytest sim2real/px4/tests
 ```
@@ -565,6 +576,8 @@ moment of a recorded dust burst);
 `test_clean_inertial.cpp` flies a slow VIO runaway past an EKF2 that explains it away, and checks what
 the gyro and accelerometer still know after the alarm (`clean_replay.cpp` runs the same class over a
 text stream for the Python parity test);
+`test_height_walk.cpp` walks EKF2's height off the barometer's with a climbing VIO, and slams doors, gusts and a VIO
+restart at it;
 `test_watchdog.cpp` has one test per watchdog rule, the frozen fix included;
 `test_pass_path.cpp` flies the surface pass's path tick by tick against the mock's closed
 form (both ways, up and down, the wait on a stale fix, the braking stop);
