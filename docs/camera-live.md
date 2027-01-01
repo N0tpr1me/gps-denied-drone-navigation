@@ -74,12 +74,12 @@ it; the fix is judged against where the drone was when the picture was taken, it
 
 | Scene | v24: hold error | touched | PD: hold error | touched | Fix off by, v24 / PD | On the recordings |
 | --- | --- | --- | --- | --- | --- | --- |
-| clear | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.08 m |
+| clear | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.07 m |
 | dust cloud from 20 s on | 1.28 m | 0 of 4 | (1.14 m) | **4 of 4** | 1.81 / 1.48 m | 0.48 m |
-| the drone's own lamp | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.01 / 0.01 m | 0.11 m |
-| water down the wall | 0.09 m | 0 of 4 | 0.17 m | 0 of 4 | 0.16 / 0.20 m | 1.88 m |
-| people walking past | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.10 m |
-| smoke | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.02 / 0.01 m | 0.10 m |
+| the drone's own lamp | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.01 / 0.01 m | 0.09 m |
+| water down the wall | 0.09 m | 0 of 4 | 0.17 m | 0 of 4 | 0.16 / 0.20 m | 1.95 m |
+| people walking past | 0.08 m | 0 of 4 | 0.08 m | 0 of 4 | 0.01 / 0.01 m | 0.09 m |
+| smoke | 0.08 m | 0 of 4 | 0.09 m | 0 of 4 | 0.02 / 0.01 m | 0.09 m |
 
 The PD's dust flights end at the wall after 38 to 53 s, so its error there is not a minute's.
 
@@ -87,10 +87,31 @@ The PD's dust flights end at the wall after 38 to 53 s, so its error there is no
   out of four. v24's distance to the wall stayed within 0.11 to 0.27 m (95 %), because it reads the
   rangefinder and not the camera for that. Nothing measures the way along the wall: on seed 3 it slid 4 m
   along it. In Gazebo the module's alarms and the wall guard are there as well; here is the policy alone.
-- **Water** pulls the tracker far less here than on the recordings (0.16 against 1.88 m). There the drone takes off
+- **Water** pulls the tracker far less here than on the recordings (0.16 against 1.95 m). There the drone takes off
   and flies up to the wall first, and Basalt builds its map on the way with the water already running through
   it; here it starts at the hold point, at rest, sees the same patch of wall for the whole minute and
-  can tell what stands still. The recordings are the harder and the more honest case.
+  can tell what stands still. And here the drone answers what the camera says, which helps (the control below).
 
-A control, in which the tracker sees everything and steers nothing, and the Gazebo flights are being flown; their results
-follow here.
+**What the loop itself does.** A control on the same seeds (`eval/configs/vio_live_open.yaml`): the drone flies on its true
+position, and the tracker sees the same scene and steers nothing. Its worst error in the minute, v24:
+
+| Scene | Seed 1 | 2 | 3 | 4 | Mean, steering nothing | Mean, in the loop |
+| --- | --- | --- | --- | --- | --- | --- |
+| dust cloud | 0.36 m | 0.68 m | 0.78 m | 0.44 m | 0.57 m | **1.81 m** |
+| water down the wall | 0.35 m | 0.33 m | 1.39 m | 0.96 m | 0.76 m | **0.16 m** |
+
+- **In dust the loop makes it three times worse.** The dust drifts to the side, the tracker takes some of that for the
+  drone's own motion, the drone corrects a motion it does not have, and the next pictures come from
+  somewhere the map knows less well. So a recording of a dusty flight is too kind: what it says about a drone in dust is the least it can be.
+- **With water it goes the other way**, on all four seeds. Our reading, not tested by itself: a drone that believes it
+  climbs goes down, and then the wall, most of the picture, moves up through it, which tells the tracker that the drone is going
+  down. The recordings cannot answer like that, so they are harder than life here, not kinder.
+
+| Mark | Verdict |
+| --- | --- |
+| 1. Stable in the clear scene | met: 0.08 m, the fix wrong by 0.01 m |
+| 2. v24 crashes in none of 24 | met |
+| 3. The loop makes nothing run away | **missed in the dust**: 1.81 m against an allowed 1.06 m; met in the other five scenes |
+| 4. v24 tighter than the PD on the mean over all scenes | **missed**, and it says nothing: 0.281 against 0.275 m, with the PD's four dust flights cut short by the wall |
+
+The Gazebo flights are being flown; their results follow here.
