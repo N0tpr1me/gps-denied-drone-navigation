@@ -211,7 +211,9 @@ def hover_window(topics, start_us: int, altitude: float, margin: float = 0.3,
                  settle_s: float = 2.0) -> tuple[float, float] | None:
     """Time span where the TRUE height is within ``margin`` of the hover altitude, trimmed
     by ``settle_s`` at the start, from the groundtruth topic. Once PX4 is landing, the span
-    ends the first time that height is left: a landing that bounces back up is not a hold."""
+    ends the first time that height is left: a landing that bounces back up is not a hold. A
+    drone that sinks or climbs out of its hold before it is told to land has not ended it: the
+    span then runs to the landing's start, with all of that in it."""
     if TRUTH not in topics:
         return None
     truth = topics[TRUTH]
@@ -220,15 +222,17 @@ def hover_window(topics, start_us: int, altitude: float, margin: float = 0.3,
     at_alt = np.abs((p[:, 2] - z0) - altitude) <= margin
     if not np.any(at_alt):
         return None
+    end = -math.inf
     if STATUS in topics:
         s = topics[STATUS]
         landing = np.asarray(s["nav_state"], dtype=int) == AUTO_LAND
         since = _seconds(s, start_us)[landing]
         since = since[since > t[np.argmax(at_alt)]]
         if len(since):
+            end = float(since[0])
             at_alt[np.logical_or.accumulate(~at_alt & (t >= since[0]))] = False
     idx = np.flatnonzero(at_alt)
-    t0, t1 = float(t[idx[0]]) + settle_s, float(t[idx[-1]])
+    t0, t1 = float(t[idx[0]]) + settle_s, max(float(t[idx[-1]]), end)
     return (t0, t1) if t1 > t0 else None
 
 

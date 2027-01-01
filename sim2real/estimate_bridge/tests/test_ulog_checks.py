@@ -68,6 +68,17 @@ def test_hover_window_does_not_come_back_after_the_landing_began():
     assert 6.0 <= t0 <= 6.6 and abs(t1 - 8.3) < 0.05
 
 
+def test_a_drone_that_sinks_out_of_its_hold_is_still_holding():
+    # Fooled by water running down a wall, stock PX4 sinks from 7 s on and is only told to land at
+    # 11 s: the hold it lost is part of the hold.
+    topics = synthetic_topics()
+    t = (topics[TRUTH]["timestamp"] - START) / 1e6
+    z = -topics[TRUTH]["z"]
+    topics[TRUTH]["z"] = -np.where(t > 7, 2.5 - 0.4 * (t - 7.0), z)
+    _, t1 = hover_window(topics, START, altitude=2.5)
+    assert abs(t1 - 11.0) < 0.05
+
+
 def test_estimate_error_is_the_bias_in_enu():
     topics = synthetic_topics(bias=(0.1, 0.0, 0.0))
     e = estimate_error(topics, START, (7.0, 11.0))

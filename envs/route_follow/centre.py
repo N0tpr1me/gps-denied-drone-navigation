@@ -17,9 +17,14 @@ line down its middle they belong at plus and minus half of it.
   the other did not. Nothing is corrected.
 
 Both are one rule: the correction is the middle one of (left wall's error, right wall's error,
-0). No threshold decides what a side passage is. A passage that really is wider or narrower now
-is believed once it has been so for ``wide_m`` or ``narrow_m`` of flight, if the line is still near
-its middle: room on one side alone is a chamber, or a beam that reads too far.
+0). No threshold decides what a side passage is. It has one exception: where the two walls
+disagree and even the smaller error is more than ``start_max_m``, nothing is corrected. That is a
+narrower passage beside an opening (an aisle entered at an empty bay of its racks), not an
+estimate that is a metre off. Without the exception the drone was put a metre out of the middle
+and, because no width fits from there, stayed there (docs/route-places.md "The empty bay"). A
+passage that really is wider or narrower now is believed once it has been so for ``wide_m`` or
+``narrow_m`` of flight, if the line is still near its middle: room on one side alone is a chamber,
+or a beam that reads too far.
 
 The very first reading has no such history, so there it takes the passage to be as wide as the two
 readings say while they differ by no more than ``start_max_m`` allows, and twice the nearer wall
@@ -174,6 +179,9 @@ class CentreFilter:
             err_a, err_b = wall_a - 0.5 * width, wall_b + 0.5 * width
             lo, hi = torch.minimum(err_a, err_b), torch.maximum(err_a, err_b)
             err = torch.maximum(lo, torch.minimum(hi, torch.zeros_like(hi)))  # median with 0
+            # One wall alone, further out of place than an estimate gets between two corrections.
+            alone = (hi - lo > c.same_m) & (err.abs() > c.start_max_m)
+            err = torch.where(alone, 0.0, err)
             err = err.clamp(-c.max_step_m, c.max_step_m)
             err = torch.where(seen, err, torch.zeros_like(err))[:, None] * across
             self.offset -= gains[i][0] * err

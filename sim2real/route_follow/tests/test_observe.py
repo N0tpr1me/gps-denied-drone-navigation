@@ -31,21 +31,23 @@ def test_layout_and_beams_are_the_envs() -> None:
 @pytest.mark.parametrize("over", [
     {}, {"route": {**META["env_cfg"]["route"], "sharp_turn_prob": 1.0}, "push": {"enabled": True}},
     {"route": {**META["env_cfg"]["route"], "steep_prob": 1.0}, "push": {"enabled": True}},
-], ids=["v2", "sharp turns and push", "shafts and push"])
+    {"estimate": {**META["env_cfg"]["estimate"], "dropout_rate_hz": 0.5}, "wait": {"tell": False}},
+], ids=["v2", "sharp turns and push", "shafts and push", "silences kept quiet"])
 def test_observation_matches_the_training_env(over: dict) -> None:
     env = RouteFollowEnv(RouteFollowConfig.from_dict({**META["env_cfg"], **over}), num_envs=6,
                          seed=3)
+    turns, push = bool(over.get("route")), bool(over.get("push"))
     # Each drone somewhere else along its route, one of them while the route turns on the spot.
     stop = env.geo.dwell.argmax(-1)
     motion = env.geo.dwell.gather(1, stop[:, None])[:, 0]
-    if over:
+    if turns:
         at = torch.linspace(0.0, 25.0, 501)
         turned = torch.stack([env.geo.target_at(t.expand(6))[3] for t in at])
         env.episode_time[:3] = at[(turned > 0).float().argmax(0)][:3]
         env.episode_step[:] = (env.episode_time / env.dt).long()
         env.place_on_target()
         assert (motion > 0).any()
-    swung = 0
+    swung = silent = 0
     rng = torch.Generator().manual_seed(0)
     checked = 0
     for step in range(400):
@@ -59,15 +61,18 @@ def test_observation_matches_the_training_env(over: dict) -> None:
             val, ok = env.range_input()
             gyro = env.rate_pid.gyro if env.rate_pid.gyro_alpha < 1.0 else env.state.ang_vel
             mine = observe.observation(
-                walls_of(env, i), META["env_cfg"], float(env.episode_time[i]),
+                walls_of(env, i), {**META["env_cfg"], **over}, float(env.episode_time[i]),
                 env.estimate_pos[i].numpy(), env.estimate_vel[i].numpy(),
                 env.state.quat[i].numpy(), gyro[i].numpy(), env.last_action[i].numpy(),
                 bool(env.estimate_stale[i]), float(env.estimate_age[i]), val[i].numpy(),
-                ok[i].numpy(), env.push[i].numpy() if over else None)
+                ok[i].numpy(), env.push[i].numpy() if push else None)
+            silent += bool(env.estimate_stale[i])
             swung += 0 < float(env.geo.target_at(env.episode_time)[3][i]) < 1
             np.testing.assert_allclose(mine, obs[i].numpy(), atol=2e-4)
             checked += 1
-    assert checked == 60 and (swung > 0) == bool(over)
+        if "wait" in over:
+            assert (obs[:, OBS["stale"]] == 0).all() and (obs[:, OBS["age"]] == 0).all()
+    assert checked == 60 and (swung > 0) == turns and (silent > 0 or "wait" not in over)
 
 
 SILENCE = {"surprise": {"events": 2, "kinds": ["silence"]}, "fusion": {"imu_bias_mps2": 0.1},
@@ -196,3 +201,13 @@ def test_which_policies_fly_with_the_centre_filter(tmp_path: Path, name: str,
     assert observe.unpack(tmp_path / "p.npz")[2]["env_cfg"]["centre"]["enabled"] is flies
     assert ("centre filter" in run_mission.controller_name(onnx, True, centre)) is flies
     assert "centre filter" not in run_mission.controller_name(onnx, False, centre)
+
+
+@pytest.mark.parametrize("guard, told", [(None, False), (False, True)])
+def test_v3_is_not_told_of_a_silent_camera(tmp_path: Path, guard: bool | None, told: bool) -> None:
+    """Told, it coasts (docs/route-places.md); ``--no-guard`` flies it as before."""
+    rw = load_route_world(Path(run_mission.__file__).parent / "routes/pipe_narrow.yaml")
+    onnx = POLICY.with_name("route_follow_v3.onnx")
+    run_mission.write_policy(tmp_path / "p.npz", onnx, rw, None, guard)
+    wait = observe.unpack(tmp_path / "p.npz")[2]["env_cfg"]["wait"]
+    assert wait["tell"] is told and wait["enabled"] is not told

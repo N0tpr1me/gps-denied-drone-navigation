@@ -206,7 +206,8 @@
       "enabled": true
     },
     "wait": {
-      "enabled": true
+      "enabled": true,
+      "tell": false
     },
     "reward": {
       "alive": 2.0,

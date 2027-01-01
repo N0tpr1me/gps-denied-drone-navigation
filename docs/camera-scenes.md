@@ -37,4 +37,30 @@ same recorded tracks, eight seeds.
 
 ## Results
 
-To come.
+### What fools Basalt, and what does not (2026-12-31, 64 rendered flights)
+
+Basalt's worst error in the first 60 s of the hold, every scene on the same eight flights
+(`sim2real/estimate_bridge/vio_tracks/basalt_scenes.npz`):
+
+| Scene | Worst error in a minute, mean of 8 | Worst flight | Toward or away from the wall |
+| --- | --- | --- | --- |
+| clear | 0.07 m | 0.14 m | 0.05 m |
+| `glare` | 0.08 m | 0.13 m | 0.05 m |
+| `people` | 0.09 m | 0.12 m | 0.06 m |
+| `own_lamp` | 0.09 m | 0.13 m | 0.05 m |
+| `tiles` | 0.09 m | 0.14 m | 0.05 m |
+| `smoke` | 0.09 m | 0.13 m | 0.06 m |
+| `flicker` | 0.10 m | 0.14 m | 0.07 m |
+| `wet` | **1.95 m** | **3.06 m** | 0.90 m |
+
+**Only the running water fools it.** Basalt never lost track in any of the 64, and the six other scenes cost it a
+centimetre or three. With the streaks running down in front of it, it takes them for the wall
+and itself for climbing: up to 2.8 m in a minute, about 0.05 m/s, smoothly. A drone that believes it will sink by as much.
+That speed is far below the 0.8 m/s at which either of the module's runaway checks trips, and it is steady,
+so there is no acceleration for the IMU to disagree with.
+
+Only `wet` is past the mark of twice the clear error, so by the rule the three worst fly in Gazebo: `wet`, `flicker`
+and `own_lamp`. (Chosen on the first five seeds; on all eight `own_lamp`, `tiles` and `smoke` are level to a millimetre.)
+In Gazebo the `wet` profile also loses a fifth of the rangefinder's readings, which is assumed.
+
+The Gazebo flights of these three scenes are being flown; their results follow here.

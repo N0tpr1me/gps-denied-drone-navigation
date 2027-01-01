@@ -171,7 +171,10 @@ class CentreFilter:
                 width = new
             elif near:
                 width += (now - width) * min(moved, 1.0)
-            err = sorted((wall_a - 0.5 * width, wall_b + 0.5 * width, 0.0))[1]
+            err_a, err_b = wall_a - 0.5 * width, wall_b + 0.5 * width
+            err = sorted((err_a, err_b, 0.0))[1]
+            if abs(err_a - err_b) > c.same_m and abs(err) > c.start_max_m:
+                err = 0.0
             err = min(max(err, -c.max_step_m), c.max_step_m)
             self.offset -= gains[i][0] * err * across
             self.rate = self.rate - (gains[i][1] * share * err * across if stale or near and i == 0
@@ -313,6 +316,7 @@ def observation(walls: RouteWalls, env: dict[str, Any], t: float, pos: np.ndarra
         vel = np.asarray(vel) - speed * pace * walls.segment_x_at(s)
         ahead, speed, stop = np.zeros_like(ahead), 0.0, s
     val = np.where(range_ok, np.minimum(ranges, env["ranges"]["obs_max_m"]), 0.0)
+    stale = stale and (env.get("wait") or {}).get("tell", True)
     return np.nan_to_num(np.concatenate([
         np.clip((np.asarray(pos) - target) @ frame, -clip, clip),
         np.asarray(vel) @ frame,
