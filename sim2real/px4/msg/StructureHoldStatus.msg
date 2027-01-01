@@ -48,7 +48,7 @@ float32 vio_imu_dv            # [m/s] change of the fix's velocity minus the IMU
 float32 vio_slow_dv           # [m/s] the same over 6 s against the gyro and accelerometer alone (SH_WD_SLOW_DV; CleanInertial.hpp)
 float32 height_walk           # [m] how far the barometer moved against EKF2's height in the last 40 s, doors left out (SH_WD_BARO_DZ; HeightWalk.hpp)
 bool vio_runaway              # the fix ran away from the IMU and is not trusted until the VIO restarts or a disarm
-bool arming_blocked           # disarmed, and the VIO reports motion with the vehicle at rest (SH_WD_GND_V): arming refused in every mode
+bool arming_blocked           # disarmed, and the VIO moved with the vehicle at rest and has not restarted since (SH_WD_GND_V): arming refused in every mode
 float32 wall_distance_m       # [m] forward rangefinder, perpendicular to the wall (WallGuard.hpp); -1 without a usable sample
 float32 hold_clearance_m      # [m] hold point to the measured wall along the structure x axis; -1 without a sample
 float32 standoff_shift_m      # [m] how far back the wall guard has the hold point: moved back since engage, less what it gave back (SH_WALL_BACK)

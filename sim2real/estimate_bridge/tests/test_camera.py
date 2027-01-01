@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import socket
 
@@ -28,12 +29,20 @@ class PerfectCamera:
     """Answers with the pose its picture was drawn from."""
 
     def __init__(self):
-        self.pictures, self.imus, self.lined = [], [], None
+        self.pictures, self.imus, self.lined, self.restarts, self.up = [], [], None, 0, True
+
+    def stop(self):
+        self.up = False
+
+    def start(self):
+        self.restarts, self.up, self.imus = self.restarts + 1, True, []  # it has seen nothing
 
     def imu(self, t_ns, gyro, accel, flying):
-        self.imus.append((t_ns, flying))
+        if self.up:
+            self.imus.append((t_ns, flying))
 
     def picture(self, t_ns, t, number, pos, rot, gyro):
+        assert self.up
         self.pictures.append((t_ns, t, number, pos, rot))
 
     def answer(self, t_ns):
@@ -47,10 +56,10 @@ class PerfectCamera:
         return pose[:3], pose[7:]
 
 
-def fly(seconds: float = 6.0) -> tuple[PerfectCamera, list, list]:
+def fly(seconds: float = 6.0, link: CameraLink = LINK) -> tuple[PerfectCamera, list, list]:
     """The bridge's two streams, Gazebo's rates: IMU 250 Hz, poses 50 Hz; off after 4 s."""
     cam = PerfectCamera()
-    tr = Tracker(LINK, {"rest_s": 3.0, "camera_hz": 20.0}, 1, cam)
+    tr = Tracker(link, {"rest_s": 3.0, "camera_hz": 20.0}, 1, cam)
     fixes, truth = [], []
     for k in range(int(seconds * 250)):
         t = 10.0 + k * 0.004
@@ -87,6 +96,17 @@ def test_fixes_come_back_in_gazebos_world_after_the_rest():
     # The propellers shake the IMU only once the drone has left the ground.
     flying = [f for _, f in cam.imus]
     assert not any(flying[: 4 * 250]) and all(flying[-250:])
+
+
+def test_a_restarted_tracker_is_silent_long_enough_and_lined_up_again():
+    cam, fixes, _ = fly(20.0, dataclasses.replace(LINK, restart_at_s=8.03))
+    t = np.array([f[0] for f in fixes])
+    k = int(np.argmax(np.diff(t)))
+    assert cam.restarts == 1 and t[k] == pytest.approx(18.0)
+    # Over the 5 s of silence PX4's module takes for a restart (StillFix in Watchdog.hpp).
+    assert t[k + 1] - t[k] == pytest.approx(6.05, abs=0.06) and t[-1] > 29.9
+    assert cam.lined[1] == pytest.approx(-(t[k + 1] - 10.0 - 0.05) * 0.1 + 1.0, abs=0.01)
+    assert fly(6.0)[0].restarts == 0
 
 
 def test_wall_frame_there_and_back():

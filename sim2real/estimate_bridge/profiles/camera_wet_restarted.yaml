@@ -1,0 +1,9 @@
+# camera_wet with a pilot who stops the tracker 40 s after it came up and starts it again: silent for
+# 6 s, then a new start in front of the same running water (docs/wrong-start.md).
+name: camera_wet_restarted
+seed: 3
+estimate: clean
+camera:
+  sim_speed: 0.1  # slower than camera_wet: a fix that came late made the drone swing, and the blur of that took longer to draw
+  restart_at_s: 40.0
+  condition: {name: wet, wet: 1.0}

@@ -53,7 +53,20 @@ class LiveCamera:
         self.gb = self.imu_cfg.gyro_bias_std * self.rng.standard_normal(3)
         self.r_wv, self.p_wv = np.eye(3), np.zeros(3)
         calib = euroc.basalt_calib(self.rig, self.imu_cfg, err, seed)
-        self.vio = BasaltLive(folder, program, calib, name, **params.get("basalt", {}))
+        self._tracker = lambda again="": BasaltLive(
+            Path(folder) / again, program, calib, name + again, **params.get("basalt", {}))
+        self.vio = self._tracker()
+
+    def stop(self) -> None:
+        """The pilot stops the tracker. Nothing is sent until ``start``: Basalt waits for its
+        first picture with a short queue for IMU samples, and a full one blocks it for good."""
+        self.vio.close()
+        self.vio = None
+
+    def start(self) -> None:
+        """... and starts it again: a new program with nothing of the old one in it, in front of
+        the same scene."""
+        self.vio = self._tracker("again")
 
     def imu(self, t_ns: int, gyro: np.ndarray, accel: np.ndarray, flying: bool) -> None:
         """One IMU sample, clean in; the propellers shake it only when they turn."""
@@ -63,6 +76,8 @@ class LiveCamera:
         self.ab = self.ab + n.accel_bias_walk * math.sqrt(dt) * r[0]
         self.gb = self.gb + n.gyro_bias_walk * math.sqrt(dt) * r[1]
         shake = 1.0 if flying else 0.0
+        if self.vio is None:
+            return
         self.vio.imu(
             t_ns,
             gyro + self.gb + n.gyro_noise_density * per_sample * r[2]
@@ -112,4 +127,5 @@ class LiveCamera:
         return self.r_wv @ pose[:3] + self.p_wv, self.r_wv @ pose[7:]
 
     def close(self) -> None:
-        self.vio.close()
+        if self.vio is not None:
+            self.vio.close()

@@ -322,7 +322,7 @@ private:
 	// SH_WD_GND_V: the VIO's speed while the vehicle is disarmed and at rest; while it says
 	// moving, arming is refused in every mode (replyToArmingCheck).
 	structure_hold::StillFix _still_fix{};
-	bool _ground_runaway{false};     // RunawayFix tripped while disarmed: wait for StillFix
+	bool _ground_runaway{false};     // RunawayFix tripped while disarmed: wait for the VIO's restart
 	bool _prearm_warned{false};
 	hrt_abstime _prearm_warned_us{0};
 	bool preArmBlocked() const { return !_armed && _param_wd_gnd_v.get() > 0.f && _still_fix.moving(); }

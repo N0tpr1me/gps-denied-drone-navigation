@@ -136,6 +136,8 @@ water, the camera's position jumped by 0.9 m and then stood still for some secon
 PX4 took off on a position that was wrong: 4 s after the lift-off the drone was at the wall, and then it tumbled.
 **That is a hole in the check**, and not one that v24 closes: the take-off is stock PX4's in both flights, so with the other start ours would have
 gone the same way. Do not take off with the camera facing running water (the safety manual has such a wall on its do-not-use list).
+**Closed the same day** (`docs/wrong-start.md`): once the check has seen a tracker move on a resting drone, only a restart of the tracker lets
+the drone arm again.
 Seed 5 was added in its place, so that four pairs of flights stand in the table; there the tracker started as it should, like on the other three.
 
 **Water is milder in the loop, in Gazebo too.** The tracker climbed by 0.05 to 0.26 m in front of v24 in a minute, not by 1.95 m as in the recordings,

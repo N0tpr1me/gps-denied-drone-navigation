@@ -148,11 +148,13 @@ parameters:
           A VIO started in drifting dust can take the grains for motion and run away while the
           vehicle sits on the ground (docs/vio-render.md: up to 2.8 m/s before take-off). EKF2 fuses
           it, and a take-off in any position mode then follows it. While the vehicle is disarmed
-          and the land detector has it at rest (IMU only), the module averages the VIO's velocity
-          over 1 s; over this limit for 2 s in a row it tells commander to refuse arming, in every
-          mode, and tells the pilot. Arming is allowed again once the VIO has reported under the
-          limit for 10 s at rest, or has gone silent for 5 s. A runaway caught by SH_WD_VIO_DV
-          while disarmed blocks and clears the same way. Never acts once armed. 0 = off.
+          and the land detector has it at rest (IMU only), the module adds up the VIO's velocity:
+          once the VIO says it went further than this speed covers in 1 s (0.3 m), fast or slowly
+          but within 10 s, it tells commander to refuse arming, in every mode, and tells the pilot.
+          Standing still does not lift that, only a restart of the VIO does: silent for 5 s, or its
+          reset counter moved and then 10 s at rest without going that far. A runaway caught by
+          SH_WD_VIO_DV while disarmed and moved about blocks and clears the same way. Never acts
+          once armed. 0 = off.
       type: float
       default: 0.3
       unit: m/s

@@ -12,8 +12,9 @@ Steps, each a check in the summary:
    with ``--prearm`` first the pre-arm VIO check (SH_WD_GND_V): the script sends a VIO
    (MAVLink ODOMETRY) that sits still, then runs off at 0.5 m/s^2 while the vehicle sits
    disarmed. Arming must be allowed on the still VIO, refused in the stock mode once the
-   VIO runs (with the critical message on the ground station), still refused 6 s after it
-   stops, allowed again after 10 s still, and allowed 5 s after a running VIO goes silent;
+   VIO runs (with the critical message on the ground station), still refused 15 s after it
+   stops, allowed 10 s after it restarted (its reset counter moved), refused again after a
+   start that moves for 1.3 s only, and allowed 5 s after that VIO goes silent;
 1. take off to ``--altitude`` in stock PX4 and hover ``--settle-s``;
 2. engage the external mode "Structure Hold" over MAVLink (DO_SET_MODE, auto/external),
    hold ``--hold-s``: drift from the engage point stays under ``--drift-tol``;
@@ -302,6 +303,7 @@ class Vehicle:
         self.vio_accel: float | None = None
         self.vio_speed = 0.0
         self.vio_x = 0.0
+        self.vio_resets = 0             # ODOMETRY reset_counter: bumped when it starts over
         self._last_vio = 0.0
         self._fault_i = 0
         # Autopilot STATUSTEXT as the ground station sees it: (time, severity, text), long
@@ -386,7 +388,7 @@ class Vehicle:
         self.m.mav.odometry_send(int(now * 1e6), MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
                                  self.vio_x, 0.0, 0.0, [1.0, 0.0, 0.0, 0.0],
                                  self.vio_speed + jitter, -jitter, 0.0, 0.0, 0.0, 0.0,
-                                 nan21, nan21, 0, mavlink.MAV_ESTIMATOR_TYPE_VIO, 100)
+                                 nan21, nan21, self.vio_resets, mavlink.MAV_ESTIMATOR_TYPE_VIO, 100)
 
     def stop_vio(self, still: bool) -> None:
         """The VIO stops running: it reports still again, or goes silent."""
@@ -940,6 +942,7 @@ def prearm_checks(v: Vehicle, result: dict, try_arm) -> None:
 
     disarm()
     out: dict = {}
+    t_still = time.monotonic()
     # A still VIO: the land detector needs its second at rest, the check its slots.
     v.vio_accel = 0.0
     v.pump(5.0)
@@ -950,20 +953,35 @@ def prearm_checks(v: Vehicle, result: dict, try_arm) -> None:
     out["blocked_after_s"] = round(run_until_blocked(), 1)
     v.pump(0.5)  # commander's next arming-check poll (300 ms)
     checks["prearm_running_vio_refused"] = refused()
-    # Still again: not trusted at once, trusted after ten seconds.
-    t_still = time.monotonic()
+    checks["prearm_says_what_to_do"] = any(  # to its last word: PX4 cuts a message at 126
+        t.endswith("then restart it (SH_WD_GND_V)") for t in v.texts_since(t_still, critical))
+    # Still again, and longer than the 10 s that lifted the block until 2027: not trusted.
     v.stop_vio(still=True)
+    v.pump(15.0)
+    checks["prearm_refused_15s_after_still"] = refused()
+    # It restarts and says so: not at once, but after ten seconds still.
+    t_restart = time.monotonic()
+    v.vio_resets += 1
     v.pump(6.0)
-    checks["prearm_refused_6s_after_still"] = refused()
-    out["allowed_after_still_s"] = round(wait_allowed(t_still, 20), 1)
+    checks["prearm_refused_6s_after_restart"] = refused()
+    out["allowed_after_restart_s"] = round(wait_allowed(t_restart, 20), 1)
     v.pump(0.5)
-    checks["prearm_arms_after_still"] = try_arm() and 9.0 <= out["allowed_after_still_s"] <= 16.0
+    checks["prearm_arms_after_restart"] = try_arm() \
+        and 9.0 <= out["allowed_after_restart_s"] <= 16.0
     disarm()
-    v.pump(2.0)
-    # It runs off again and then goes silent: EKF2 no longer fuses it, arming allowed.
-    out["blocked_again_after_s"] = round(run_until_blocked(), 1)
+    v.pump(4.0)
+    # A wrong start as Basalt's in front of running water (docs/camera-live.md): 0.6 m/s for
+    # 1.3 s, then still: 0.8 m in all, which is enough however still it stands afterwards.
+    t_start = time.monotonic()
+    v.vio_speed = 0.6
+    v.pump(1.3)
+    v.stop_vio(still=True)
+    v.wait_for(lambda: any("arming blocked" in t for t in v.texts_since(t_start, critical)),
+               15, "the arming-blocked message")
+    out["blocked_after_start_s"] = round(time.monotonic() - t_start, 1)
     v.pump(0.5)
     refused_again = refused()
+    # Silent instead: EKF2 no longer fuses it, arming allowed.
     t_silent = time.monotonic()
     v.stop_vio(still=False)
     out["allowed_after_silent_s"] = round(wait_allowed(t_silent, 15), 1)
@@ -971,7 +989,7 @@ def prearm_checks(v: Vehicle, result: dict, try_arm) -> None:
     checks["prearm_arms_after_silent"] = refused_again and try_arm() \
         and 4.0 <= out["allowed_after_silent_s"] <= 9.0
     checks["prearm_blocked_within_5s"] = max(out["blocked_after_s"],
-                                             out["blocked_again_after_s"]) <= 5.0
+                                             out["blocked_after_start_s"]) <= 5.0
     result["prearm"] = out
     # The flight that follows counts its fixes from the local position again, as it does
     # with no VIO: the scripted one is gone.

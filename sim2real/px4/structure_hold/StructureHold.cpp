@@ -36,8 +36,7 @@ void StructureHold::updatePreArm(const hrt_abstime now)
 	}
 
 	// A runaway RunawayFix caught on the ground (the vehicle carried, say, so StillFix had
-	// no at-rest slots to judge) blocks too, and both clear the same way: the VIO seen
-	// still for ten seconds at rest, or silent.
+	// no at-rest slots to judge) blocks too, and both clear the same way: the VIO restarts.
 	if (fixRunaway() && !_ground_runaway) {
 		_ground_runaway = true;
 		_still_fix.distrust();
@@ -54,13 +53,13 @@ void StructureHold::updatePreArm(const hrt_abstime now)
 	const bool blocked = _still_fix.moving();
 
 	// Said when it starts and every 15 s while it lasts, so it is on screen when the pilot
-	// tries to arm: commander's own refusal does not say why.
-	if (blocked && (!_prearm_warned || now - _prearm_warned_us > 15_s)) {
+	// tries to arm: commander's own refusal does not say why, nor what to do about it.
+	if (_still_fix.needsRestart() && (!_prearm_warned || now - _prearm_warned_us > 15_s)) {
 		_prearm_warned_us = now;
-		mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: arming blocked, the VIO reports motion with the vehicle on the ground (SH_WD_GND_V)");
+		mavlink_log_critical(&_mavlink_log_pub, "Structure Hold: arming blocked, the VIO moved while the vehicle stood still: stop it for 5 s, then restart it (SH_WD_GND_V)");
 
 	} else if (!blocked && _prearm_warned) {
-		mavlink_log_info(&_mavlink_log_pub, "Structure Hold: arming allowed again, the VIO is still or silent");
+		mavlink_log_info(&_mavlink_log_pub, "Structure Hold: arming allowed again, the VIO restarted or is silent");
 	}
 
 	_prearm_warned = blocked;
@@ -877,16 +876,21 @@ void StructureHold::updateFix(const hrt_abstime now)
 				v = Dcmf(Quatf(_attitude.q)) * Vector3f(odom.velocity);
 			}
 
+			// At rest on the ground StillFix judges the VIO, against the ground. EKF2's bias there
+			// can be off by 0.28 m/s^2, and this comparison then blames a VIO that stands still.
+			const bool resting = !_armed && _landed && _at_rest && _param_wd_gnd_v.get() > 0.f;
+
 			// A fix that has stopped moving says nothing about its velocity: left out, or the
 			// first good one after a freeze in flight reads as a runaway (docs/combined-faults.md).
-			if (useOdometryFix() && _frozen_fix.frozenSeconds() < FROZEN_SKIP_S) {
+			if (useOdometryFix() && !resting && _frozen_fix.frozenSeconds() < FROZEN_SKIP_S) {
 				_runaway_fix.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
 				_clean.fix(_last_fix_sample_us, v(0), v(1), v(2), odom.reset_counter);
 			}
 
 			if (!_armed) {
 				// The speed is the same in any frame, so the VIO's own frame is checked too.
-				_still_fix.fix(_last_fix_us, odom.velocity[0], odom.velocity[1], odom.velocity[2], _landed && _at_rest);
+				_still_fix.fix(_last_fix_us, odom.velocity[0], odom.velocity[1], odom.velocity[2], _landed && _at_rest,
+					       odom.reset_counter);
 			}
 		}
 	}

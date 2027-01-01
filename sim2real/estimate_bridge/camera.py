@@ -39,6 +39,7 @@ class CameraLink:
     clock_zero_s: float = 35.0  # the condition's clock starts this long after the first sample,
     # about when the hold does
     params: dict[str, Any] = field(default_factory=dict)
+    restart_at_s: float = 0.0  # the pilot restarts the tracker this long after the first pose
     wall_point: tuple[float, float, float] | None = None  # set by the runner
     wall_normal_toward: tuple[float, float, float] | None = None
 
@@ -49,6 +50,8 @@ class CameraLink:
             raise ValueError("camera sim_speed must be in (0, 1]")
         if not self.delay_s > 0:
             raise ValueError("camera delay_s must be positive")
+        if not self.restart_at_s >= 0:
+            raise ValueError("camera restart_at_s must be >= 0")
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> CameraLink:

@@ -149,7 +149,9 @@ def row_from_summary(summary: dict[str, Any], ekf: dict[str, Any] | None,
             row["failsafe_in_hover"] = failsafe_in_window(modes, [window[0], land[0] - 1e-3],
                                                           expected_mode)
     # Never armed (preflight checks failed): nothing flew, so not a crash either.
-    row["flown"] = "never became armable" not in str(hover.get("error", ""))
+    # The stock flight script waits for "armable" (MAVSDK), the module's for commander's yes.
+    row["flown"] = not any(s in str(hover.get("error", ""))
+                           for s in ("never became armable", "waiting for arming"))
     row["crash"] = row["flown"] and (row["contacts"] > 0 or not completed)
     row["post_hold_fail"] = False
     if expected_mode in ("External 1", "Offboard") and row["flown"]:

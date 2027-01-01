@@ -1,0 +1,10 @@
+# field_wrong_start, but slowly (docs/wrong-start.md): 0.1 m/s toward the wall for 7 s, 0.7 m in all, as two
+# of Basalt's wrong starts in front of running water (0.5 and 0.8 m at under 0.21 m/s), and then it stands
+# still. No second of it is over SH_WD_GND_V; the distance is.
+name: field_wrong_start_slow
+seed: 1
+fault_anchor: start
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: runaway, at_s: 0.1, duration_s: 7.0, accel_mps2: 0.5, max_speed_mps: 0.1,
+     direction: [1.0, 0.0, 0.0]}
