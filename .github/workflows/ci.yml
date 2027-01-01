@@ -117,6 +117,12 @@ jobs:
           g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
               -I../structure_hold test_clean_inertial.cpp -o test_clean_inertial
           ./test_clean_inertial
+      - name: VIO height against the barometer unit tests
+        run: |
+          cd sim2real/px4/tests
+          g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
+              -I../structure_hold test_height_walk.cpp -o test_height_walk
+          ./test_height_walk
       - name: Pilot status unit tests
         run: |
           cd sim2real/px4/tests

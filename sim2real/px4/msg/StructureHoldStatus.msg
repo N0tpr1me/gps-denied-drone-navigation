@@ -24,6 +24,7 @@ uint8 TRIP_ESTIMATE_FROZEN = 9 # the position fix arrives on time but has not mo
 uint8 TRIP_ESTIMATE_RUNAWAY = 10 # the fix's velocity ran away from the IMU's (SH_WD_VIO_DV)
 uint8 TRIP_BLIND_CLOSE = 11    # no position fix for a second and the wall measured inside SH_WALL_MIN
 uint8 TRIP_GUARD_CAP = 12     # the wall guard used up SH_SHIFT_MAX and the hold point is still inside SH_WALL_MIN
+uint8 TRIP_HEIGHT_WALK = 13    # EKF2's height walked off from the barometer's with the VIO's (SH_WD_BARO_DZ)
 uint8 trip_reason             # TRIP_*: last watchdog trip or refusal; cleared on disarm
 uint8 trip_count              # trips since boot
 
@@ -45,6 +46,7 @@ bool yaw_guarded              # the yaw action flown is the module's heading hol
 bool odometry_fix             # fixes counted from vehicle_visual_odometry (else local position)
 float32 vio_imu_dv            # [m/s] change of the fix's velocity minus the IMU's over 3 s (SH_WD_VIO_DV; Watchdog.hpp RunawayFix)
 float32 vio_slow_dv           # [m/s] the same over 6 s against the gyro and accelerometer alone (SH_WD_SLOW_DV; CleanInertial.hpp)
+float32 height_walk           # [m] how far the barometer moved against EKF2's height in the last 40 s, doors left out (SH_WD_BARO_DZ; HeightWalk.hpp)
 bool vio_runaway              # the fix ran away from the IMU and is not trusted until the VIO restarts or a disarm
 bool arming_blocked           # disarmed, and the VIO reports motion with the vehicle at rest (SH_WD_GND_V): arming refused in every mode
 float32 wall_distance_m       # [m] forward rangefinder, perpendicular to the wall (WallGuard.hpp); -1 without a usable sample

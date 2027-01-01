@@ -429,7 +429,13 @@ void testBlindClose()
 	const Watchdog wd;
 	WatchdogInputs in = healthy();
 	in.blind_close = true;
+	in.height_walk = true;
 	CHECK(wd.check(in) == Trip::BlindClose);
+	in.blind_close = false;
+	CHECK(wd.check(in) == Trip::HeightWalk);
+	in.height_walk = false;
+	CHECK(wd.check(in) == Trip::None);
+	in.blind_close = true;
 	in.xy_valid = false;
 	CHECK(wd.check(in) == Trip::EstimateInvalid);
 }
@@ -695,6 +701,8 @@ int main()
 	CHECK(static_cast<int>(Trip::BlindClose) == 11);  // structure_hold_status TRIP_BLIND_CLOSE
 	CHECK(std::string_view(Watchdog::name(Trip::GuardCap)) == "guard_cap");
 	CHECK(static_cast<int>(Trip::GuardCap) == 12);  // structure_hold_status TRIP_GUARD_CAP
+	CHECK(std::string_view(Watchdog::name(Trip::HeightWalk)) == "height_walk");
+	CHECK(static_cast<int>(Trip::HeightWalk) == 13);  // structure_hold_status TRIP_HEIGHT_WALK
 
 	// Every trip has its own plain-words reason for the pilot, and the longest ground-station
 	// message built from it ("Structure Hold: engage refused: " or the longer "watchdog trip"
@@ -705,7 +713,7 @@ int main()
 		const std::string_view unknown = Watchdog::reason(static_cast<Trip>(200));
 		CHECK(unknown == "unknown");
 
-		for (int t = 0; t <= static_cast<int>(Trip::GuardCap); t++) {
+		for (int t = 0; t <= static_cast<int>(Trip::HeightWalk); t++) {
 			const Trip trip = static_cast<Trip>(t);
 			const std::string_view reason = Watchdog::reason(trip);
 			const std::string_view code = Watchdog::name(trip);

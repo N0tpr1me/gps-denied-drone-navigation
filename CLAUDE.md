@@ -138,7 +138,7 @@ g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equ
 g++ -std=c++14 -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -Wfloat-equal \
     -I../structure_hold test_wall_guard.cpp -o test_wall_guard && ./test_wall_guard
 # also test_params.cpp, test_handback.cpp, test_range_hover.cpp, test_vision_cut.cpp, test_clean_inertial.cpp,
-# test_pilot_status.cpp, test_keep_out.cpp and test_pass_path.cpp, same flags (sim2real/px4/README.md "Unit tests")
+# test_height_walk.cpp, test_pilot_status.cpp, test_keep_out.cpp and test_pass_path.cpp, same flags (sim2real/px4/README.md "Unit tests")
 # Auterion app core (sim2real/auterion/README.md): test_hold_core.cpp, -std=c++17, same warnings,
 #   -I../include -I../../../px4/structure_hold; SIH flight: sim2real/auterion/sitl_app_test.sh <PX4_DIR>
 
@@ -272,7 +272,10 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   sensors brake the backup hover along the wall after any runaway alarm. A camera that walks away from the
   wall past the wall guard's 3 m cap trips `guard_cap` (`GuardSpent`, Decided 2027-01-01, `docs/guard-cap.md`):
   Structure Hover takes over and steps back 0.6 m to find out whether the camera or the rangefinder is wrong; the guard's
-  push in that hover is limited to 0.5 m/s, because on a stuck rangefinder it chased the drone away. Before take-off
+  push in that hover is limited to 0.5 m/s, because on a stuck rangefinder it chased the drone away.
+  Water running down the wall makes a VIO climb a few cm/s and the drone sink: `SH_WD_BARO_DZ` (0.45 m over 40 s,
+  doors left out, `HeightWalk.hpp`, 2027-01-01, `docs/falling-water.md`) holds EKF2's height against the
+  barometer's, trips `height_walk`, and Structure Hover stays at the height the drone really has. Before take-off
   (`SH_WD_GND_V`, 0.3 m/s, `StillFix`): a VIO that reports motion while the vehicle sits
   disarmed and at rest blocks arming in every mode, through a fourth registration with
   commander (an arming check with no mode attached); `sitl_test.py --prearm` flies it.
@@ -281,7 +284,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   hold point of all three modes that far from obstacles other than the structure; not
   avoidance. `structurehold.px4board` also drops the Septentrio GNSS driver so the fmu-v6x
   build still fits; with v24 it also drops three unused EKF2 options and is at 99.44 %
-  then, 99.79 % (about 4 KB spare, three unused shell tools dropped too) on 2027-01-01: the next
+  then, 99.90 % (about 1.9 KB spare, three unused shell tools dropped too) on 2027-01-01: the next
   feature needs room made first.
   GPS on (2026-11-02, decided; `docs/field-faults.md` "GPS on"): the envelope allows a GPS or
   RTK receiver fused beside the VIO, with the forward rangefinder required (`SH_WALL_REQ` 1):

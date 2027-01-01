@@ -63,4 +63,28 @@ Only `wet` is past the mark of twice the clear error, so by the rule the three w
 and `own_lamp`. (Chosen on the first five seeds; on all eight `own_lamp`, `tiles` and `smoke` are level to a millimetre.)
 In Gazebo the `wet` profile also loses a fifth of the rangefinder's readings, which is assumed.
 
-The Gazebo flights of these three scenes are being flown; their results follow here.
+### In Gazebo (2026-12-31 to 2027-01-01, 48 flights and one repeat)
+
+v24 with its rangefinder against tuned PX4 (`px4_tuned_v2.params`), eight seeds each, module as released on
+2026-12-31 (`3232c97`). One v24 flight on `wet` lost 2.3 % of its IMU samples to a busy computer and was flown again.
+
+| | v24 | tuned PX4 |
+| --- | --- | --- |
+| `flicker`: hold error, 95 % | **0.07 m** | 0.13 m |
+| `own_lamp`: hold error, 95 % | **0.07 m** | 0.12 m |
+| `wet`: hold error, 95 % | 1.51 m | 1.88 m |
+| `wet`: error in the distance to the wall, 95 %, mean and worst flight | **0.10 m**, 0.14 m | 0.89 m, 1.30 m |
+| `wet`: height lost in the minute, worst flight | 2.5 m, to the ground | 2.5 m, to the ground |
+| `wet`: flights that came down to the ground | 2 of 8 | 3 of 8 |
+| closest to the wall in any flight | 0.92 m | 0.87 m |
+| alarms on `flicker` and `own_lamp` | 0 of 16 | |
+
+- **Mark 1 is missed.** No flight came near the wall, but with water running down it both drones sink, because
+  PX4 takes the camera's word for the height: 0.3 to 2.5 m in a minute, and two of our eight flights reached the
+  ground (one of them tipped over there).
+- **Mark 2 is met.** The rangefinder keeps v24 at its distance from the wall while the camera walks: 0.10 m
+  against 0.89 m.
+- **Mark 3 is met.** Nothing tripped on the two harmless scenes, and both drones hold within 0.18 m on every seed.
+
+So the one thing to fix is the height on a wall with running water. No EKF2 setting does it; a check of the module's
+against the barometer is being flown and comes as its own change. Until then a wall with water running down it is a place not to fly.
