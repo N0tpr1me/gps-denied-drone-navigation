@@ -53,6 +53,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | A chipped propeller, a weak motor, or a load hung to one side, 8 m/s wind | **0.19 to 0.20 m**, as on a healthy drone, 0 crashes in 32 | 0.33 to 0.34 m | `docs/damaged-prop.md` |
 | Errors of a real camera program (Basalt) recorded in clear air, dust and the dark, played back in flight | touched the wall in **0 of 32** flights, none flew off (one did, until a fix on 2026-12-26) | 2 of 32, three flew off | `docs/vio-render.md` |
 | The same camera program in front of a flickering lamp and the drone's own lamp | **0.07 m**, 0 crashes in 16 | 0.12 to 0.13 m | `docs/camera-scenes.md` |
+| The same camera program steering the drone live: clear air, running water, a dust cloud | touched the wall in **0 of 12** holds (one drone hit it 5 s after the hold, in PX4's own Position mode); refused one take-off on a camera that had started wrong | 2 of 12, and one crash at the take-off | `docs/camera-live.md` |
 | Beam going through glass (v24 only) | **0.18 to 0.19 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
 | 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
 

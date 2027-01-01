@@ -4,4 +4,5 @@ name: camera_wet
 seed: 1
 estimate: clean
 camera:
+  sim_speed: 0.15  # slower than the clear scene: drawing the water takes longer, and the fixes came late
   condition: {name: wet, wet: 1.0}

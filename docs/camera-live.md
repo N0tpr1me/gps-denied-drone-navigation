@@ -31,9 +31,10 @@ there is one picture every 0.05 s.
 (`sim2real/estimate_bridge/profiles/camera_*.yaml`) sends PX4 no made-up estimate at all: the bridge hands
 the drone's true pose and Gazebo's own IMU to a server on the host (`eval/vio_live/server.py`), which draws
 the pictures, runs Basalt and sends the fix back, and the bridge gives it to EKF2 0.1 s of simulated time
-after the picture. The computer cannot draw that fast, so Gazebo runs at a quarter of real time and the
+after the picture. The computer cannot draw that fast, so Gazebo runs at a quarter of real time (0.15 for the
+water and an eighth for the dust, which take longer to draw) and the
 flight scripts' clock with it (`sim2real/docker/slow_clock.py`); PX4 goes by simulated time and flies as
-it does at full speed. About seven minutes a flight. `camera.csv` in the flight's folder has every fix.
+it does at full speed. Seven to fifteen minutes a flight, three at a time on 4 cores and nothing beside them. `camera.csv` in the flight's folder has every fix.
 The bridge counts the fixes that came later than 0.1 s; `sim2real/estimate_bridge/tests/test_camera.py`
 checks both ends with a tracker that is always right.
 
@@ -114,4 +115,52 @@ position, and the tracker sees the same scene and steers nothing. Its worst erro
 | 3. The loop makes nothing run away | **missed in the dust**: 1.81 m against an allowed 1.06 m; met in the other five scenes |
 | 4. v24 tighter than the PD on the mean over all scenes | **missed**, and it says nothing: 0.281 against 0.275 m, with the PD's four dust flights cut short by the wall |
 
-The Gazebo flights are being flown; their results follow here.
+### In Gazebo, beside PX4 itself (2027-01-01)
+
+Module of `docs/falling-water.md` (commit `8f7f132`), PX4 v1.17.0, on the true position. In every flight of the table all fixes came in
+time. "Distance to the wall" is how far it strayed from the distance at the start of the hold (95 %, mean); the fix is its worst moment in the minute.
+
+| Scene | | Distance to the wall off by | Hold error, 95 % | Closest | Fix off by, mean (worst) | Flew into the wall |
+| --- | --- | --- | --- | --- | --- | --- |
+| clear, 4 seeds | v24 | **0.01 m** | 0.06 m | 0.98 m | 0.06 m (0.07) | 0 |
+| | tuned PX4 | 0.02 m | 0.15 m | 0.96 m | 0.02 m (0.02) | 0 |
+| water, seeds 1, 2, 4, 5 | v24 | **0.05 m** | 0.18 m | 0.89 m | 0.20 m (0.29) | 0 |
+| | tuned PX4 | 0.15 m | 0.28 m | 0.86 m | 0.25 m (0.49) | 0 |
+| dust cloud, 4 seeds | v24 | **0.25 m** | 1.01 m | 0.48 m | 1.26 m (1.74) | **0** in the minute, 1 after it |
+| | tuned PX4 | 0.28 and 0.40 m, and two that crashed | 0.52 and 0.88 m, and the same two | 0.26 m | 0.53 and 0.69 m, and the same two | **2** |
+
+**Water, seed 3: the tracker started wrong, on the ground.** Basalt began with a speed of 0.5 to 0.75 m/s in front of the running
+water while the drone stood still. In v24's flight its position ran away at once, and the module's check before take-off
+(`SH_WD_GND_V`) kept the motors off; it was still doing so after three minutes, when we ended the flight. In tuned PX4's flight, with the same
+water, the camera's position jumped by 0.9 m and then stood still for some seconds. The same check blocked the arming, saw a camera at rest and allowed it again, and
+PX4 took off on a position that was wrong: 4 s after the lift-off the drone was at the wall, and then it tumbled.
+**That is a hole in the check**, and not one that v24 closes: the take-off is stock PX4's in both flights, so with the other start ours would have
+gone the same way. Do not take off with the camera facing running water (the safety manual has such a wall on its do-not-use list).
+Seed 5 was added in its place, so that four pairs of flights stand in the table; there the tracker started as it should, like on the other three.
+
+**Water is milder in the loop, in Gazebo too.** The tracker climbed by 0.05 to 0.26 m in front of v24 in a minute, not by 1.95 m as in the recordings,
+and the height check never had to act. Here the drone does take off in front of the water, so that
+was not the reason; what is left is that the drone answers.
+
+**Dust is worse in the loop, in Gazebo too**: the fix was wrong by 0.74 to 1.74 m with v24 and by 0.5 m and more with tuned
+PX4, where the recordings of the same cloud say 0.48 m. Tuned PX4 follows it and was at the wall on two of four seeds (0.26 m, and then out of control,
+13 m away on the ground). v24 keeps its distance from the rangefinder and the wall guard: 0.48 m at the closest, while the camera
+saw the wall 1.1 m farther away than it was, and back at 0.9 m four seconds later. Nothing holds it *along* the wall or in height: 0.65 to 1.5 m, and
+there it is worse than tuned PX4's two flights that lasted (0.65 and 0.69 m).
+
+**The minute after is not safe.** On seed 4 the flight script ended v24's hold as planned and gave the drone to PX4's own Position mode, in
+the same dust and 0.75 m from the wall. Position mode believes the camera: 5 s later the drone was in the wall. The module raised no alarm,
+because none of its limits had been passed. So the manual's advice for dust is not a formality: back away from the wall, with
+the sticks, in the same moment the hold ends.
+
+| Mark | Verdict |
+| --- | --- |
+| 5. v24 touches nothing | **met in the scored minute** (closest 0.48 m), **missed after it**: Position mode took one of the 12 drones into the wall, 5 s after the script had ended the hold. A thirteenth never took off |
+| 6. Clear scene: distance within 0.30 m, fix never 0.3 m wrong | met: 0.01 m and 0.07 m |
+| 7. v24 keeps its distance better than tuned PX4 in each scene | met: 0.01 against 0.02 m, 0.05 against 0.15 m, 0.25 m against 0.28 and 0.40 m and two crashes. In clear air the difference is nothing |
+
+What the third mark's miss means for the flights on recordings: in dust they were too kind to everyone, so their numbers in
+`docs/vio-render.md` and `docs/camera-scenes.md` are the least it can be, for v24 and tuned PX4 alike. With water they were harder than life.
+
+Flown but not counted: twelve flights before these, cut short or spoiled. The computer restarted in the middle or had other work, and
+at a quarter of real time the pictures of water and dust came late (up to half of them), so both scenes were slowed down and flown again.
