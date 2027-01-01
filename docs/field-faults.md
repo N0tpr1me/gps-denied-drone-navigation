@@ -23,6 +23,7 @@ runner meets the same failure at the same moment of its scored window.
 | `degrade` | The VIO keeps running but sees less: extra noise (`noise_m`, `vel_noise_mps`), a faster random walk (`walk_mps`, kept afterwards), tracking losses of `loss_s` about `loss_hz` times a second; the forward rangefinder gets noise (`range_noise_m`), missing returns (`range_loss_frac`) and short returns off the particles (`range_short_frac`). All of it ramps up over `ramp_s` | Dust thrown up by the rotors, fog or steam, a dark underside: the cases buyers ask about (added 2026-11-02) |
 | `runaway` | The VIO's position and velocity run away together along `direction` at `accel_mps2` for `duration_s`, then the velocity error stops and the position offset stays: on time, never stale, its own two outputs agreeing | A VIO locked onto moving dust; Basalt did this in the heavy-dust renders (PR #152) (added 2026-11-09). `max_speed_mps` caps the velocity error; `field_runaway_prearm` runs it on the ground before any arming |
 | `range_stuck` | The forward rangefinder keeps answering `range_stuck_m` for `duration_s`, wherever the drone goes; the estimate is left alone | Dirt or a drop on the lens, a cable in front of it (added 2026-12-31, `docs/guard-cap.md`; `field_walk` there is a `runaway` capped at 0.2 m/s) |
+| `range_freeze`, `range_silence` | The forward rangefinder keeps answering its last reading, or nothing, for `duration_s`; the estimate is left alone | A sensor that hangs, a loose connector (added 2027-01-01, `docs/both-sensors-lost.md`; the `field_lost_*` profiles there take the camera away as well) |
 
 Each ships as a pair of profiles that differ only in their anchor:
 `field_<fault>_at_engage` for the hold runner and `field_<fault>_at_hover` for the stock
@@ -112,7 +113,8 @@ holds the height itself): the wind lean learned while the estimate was good, plu
 the forward range that holds the distance measured when it started. Nothing measures drift
 along the wall, so that axis gets the wind lean alone. Once the estimate has been good for
 a second it goes back to holding a point on the estimate; without a usable range for 0.5 s
-it trips (`range_lost`) and the decided handback order follows.
+it trips (`range_lost`) and the decided handback order follows (since 2027-01-01 it first holds still
+on the gyro and the accelerometer for 30 s, `docs/both-sensors-lost.md`).
 
 Flown on the same flight with barometer height (image built from the module branch with
 `SITL_IMAGE=structure-hold/px4-sitl:rangehover sim2real/docker/cloud_build.sh`, flown with

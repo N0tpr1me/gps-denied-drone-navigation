@@ -191,9 +191,11 @@ What it does today:
   that needs wrong). The wall is followed from the engage on, not from the alarm (`WallTrack`, since
   2026-12-31): a reading within 0.3 m of where the wall should be is the wall, anything else is dust
   until four readings agree on another surface (`docs/range-hover-dust.md`). The estimate back, fresh, and for 2 s within 0.3 m/s of the speed
-  the range sees: it holds a point on the estimate again. No usable
-  range for 0.5 s trips it (`range_lost`) to Altitude mode, Hold, Land. Structure Hover then
-  no longer needs a local position to be selected.
+  the range sees: it holds a point on the estimate again. No usable range for 0.5 s, or readings
+  that do not go with what the IMU feels (`WallTrack::stuck()`, a stuck sensor): it holds still on the
+  gyro and the accelerometer alone (`CleanInertial`), asks the pilot to take over, and after 30 s
+  trips (`range_lost`) to Position or Altitude mode, Hold, Land (`docs/both-sensors-lost.md`).
+  Structure Hover then no longer needs a local position to be selected.
 - **Frozen-fix trip** (`SH_WD_FRZ_T`, seconds, default 1.0 since 2026-11-02,
   0 = off; Decided, `docs/decisions.md`). A stuck VIO pipeline can keep sending its last pose on
   time: nothing goes stale and EKF2 keeps it valid (`docs/field-faults.md`, the freeze

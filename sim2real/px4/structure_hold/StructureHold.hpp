@@ -143,8 +143,9 @@ public:
 	// ends it, and the estimate must be back and fresh for this long to leave it.
 	static constexpr hrt_abstime RANGE_HOVER_LOST = 500_ms;
 	// With neither a position nor a distance it holds still on the gyro and the accelerometer for
-	// this long, and then trips (docs/both-sensors-lost.md).
-	static constexpr hrt_abstime BLIND_HOLD = 20_s;
+	// this long, and then trips: in Gazebo it stayed within 8 m for 30 s, and was 12 m off after
+	// 40 s (docs/both-sensors-lost.md).
+	static constexpr hrt_abstime BLIND_HOLD = 30_s;
 	static constexpr hrt_abstime RANGE_HOVER_XY_BACK = 2_s;
 	static constexpr float RANGE_HOVER_SPEED_OK = 0.3f;  // m/s: the estimate against the range
 	static constexpr float RANGE_HOVER_STALE_S = 1.f;  // a fix older than this is not good

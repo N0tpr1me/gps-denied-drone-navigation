@@ -65,8 +65,9 @@ public:
 	{
 		// Once a second, what the lean was: the range hover after a VIO runaway starts from
 		// the lean of LAG_S ago, before the vehicle chased the runaway (and EKF2 tilted to
-		// follow it), not the lean it learned while doing so.
-		if (dt > 0.f && _have) {
+		// follow it), not the lean it learned while doing so. From the alarm on nothing is added:
+		// a hover that asks ten seconds later must not get the chase either.
+		if (dt > 0.f && _have && good) {
 			_since_push += dt;
 
 			if (_since_push >= 1.f) {
@@ -103,7 +104,7 @@ public:
 
 	void reset() { _a[0] = _a[1] = 0.f; _have = false; _hist_n = 0; _hist_head = 0; _since_push = 0.f; }
 
-	/** The lean of about LAG_S seconds ago (the oldest one kept while fewer have been):
+	/** The lean of LAG_S seconds before the estimate was last good (the oldest one kept while fewer have been):
 	 * ``a[0]`` north, ``a[1]`` east. False while there is none. */
 	bool lagged(float a[2]) const
 	{
@@ -235,8 +236,9 @@ public:
 	// Sooner when the sensor says the very same thing all the while: a hover that leans on an
 	// error that never goes is at the wall before the 0.6 m are up.
 	static constexpr float SAME_M = 0.005f;
-	static constexpr int SAME_READINGS = 10;
+	static constexpr uint64_t SAME_US = 500000;
 	static constexpr float SAME_STUCK_M = 0.15f;
+	static constexpr uint64_t UNMOVED_US = 2000000;
 
 	void reset() { *this = WallTrack{}; }
 
@@ -270,13 +272,10 @@ public:
 		_sample_us = sample_us;
 		const float raw = std::isfinite(raw_m) ? raw_m : wall_m;
 
-		if (std::fabs(raw - _same_m) <= SAME_M) {
-			++_same;
-
-		} else {
+		if (!(std::fabs(raw - _same_m) <= SAME_M)) {
 			_same_m = raw;
 			_same_apart_m = apart();
-			_same = 0;
+			_same_us = sample_us;
 		}
 
 		if (_valid) {
@@ -336,7 +335,7 @@ public:
 		_slow_m = _dist_m;
 		_slow_rate = _rate;
 		_same_apart_m = 0.f;
-		_same = 0;
+		_same_us = _sample_us;
 	}
 
 	bool valid() const { return _valid; }
@@ -356,20 +355,25 @@ public:
 	 * as the acceleration given to update(). */
 	bool stuck() const
 	{
-		return _valid && (std::fabs(apart()) > STUCK_M
-				  || (_same >= SAME_READINGS && std::fabs(apart() - _same_apart_m) > SAME_STUCK_M));
+		return (_valid && std::fabs(apart()) > STUCK_M)
+		       || (same(SAME_US) && std::fabs(apart() - _same_apart_m) > SAME_STUCK_M);
 	}
+	/** The reading has stood still for two seconds: a very calm hover, or a stuck rangefinder on
+	 * which nothing pushes. Moving a little tells. */
+	bool unmoved() const { return same(UNMOVED_US); }
 
 private:
+	bool same(uint64_t us) const { return _valid && _sample_us >= _same_us + us; }
+
 	bool _valid{false};
 	float _dist_m{0.f};
 	float _rate{0.f};       // of the distance, away from the wall positive
 	float _surface_m{0.f};  // the surface the beam is on, behind the one the distance is to
 	float _slow_m{0.f};     // the distance and its rate by the IMU, led by _dist_m only slowly
 	float _slow_rate{0.f};
-	float _same_m{0.f};     // the reading that has not changed for _same more of them
+	float _same_m{0.f};     // the reading has been this since _same_us
 	float _same_apart_m{0.f};
-	int _same{0};
+	uint64_t _same_us{0};
 	uint64_t _sample_us{0};
 	uint64_t _seen_us{0};
 	float _other_m{0.f};    // the other distance the readings speak for
@@ -387,6 +391,7 @@ struct RangeHoverGains {
 	float max_integral{1.5f};    // m/s^2
 	float kv{2.0f};              // m/s^2 per m/s along the wall
 	float max_brake{1.5f};       // m/s^2, along the wall
+	float test_push{0.5f};       // m/s^2, back from the wall, and none toward it, while the reading stands still
 };
 
 class RangeHover
@@ -434,7 +439,8 @@ public:
 			_integral = clamp(_integral + _gains.ki * _error_m * dt, _gains.max_integral);
 		}
 
-		return _ff_n + clamp(_gains.kp * _error_m + _gains.kd * track.rate() + _integral, _gains.max_correction);
+		const float a = clamp(_gains.kp * _error_m + _gains.kd * track.rate() + _integral, _gains.max_correction);
+		return _ff_n + (track.unmoved() ? (a < 0.f ? a : 0.f) - _gains.test_push : a);
 	}
 
 	float reference() const { return _ref_m; }

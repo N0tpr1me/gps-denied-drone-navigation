@@ -298,6 +298,7 @@ static bool calmLooksStuck(float imu_bias)
 		a_lag += (h.step(track, track.seeing(t_us), dt) - a_lag) * (dt / (0.15f + dt));
 		v += (a_lag - 0.35f * v) * dt;
 		wall -= v * dt;
+		CHECK(wall > 0.97f && wall < 1.05f);  // the little moves back are little
 	}
 
 	return false;
@@ -378,17 +379,22 @@ int main()
 	{
 		// Stuck on its last reading, whatever that was: the hover leans on an error that never
 		// goes, to one side or the other, and without the check 93 of these 200 end in the wall.
-		// A few are so near the distance kept that the drone creeps up to it.
+		// Where the error is next to nothing it drifts instead, and the reading is never put to the
+		// test: so a hover whose reading stands still for two seconds moves back a little.
 		int touched = 0, missed = 0;
+		float latest = 0.f, farthest = 0.f;
 
 		for (uint32_t seed = 1; seed <= 200; seed++) {
 			const StuckResult r = flyStuck(4.f + 0.01f * static_cast<float>(seed), NAN, seed);
 			touched += r.min_wall_m < 0.35f ? 1 : 0;
 			missed += r.after_s < 0.f ? 1 : 0;
+			latest = std::fmax(latest, r.after_s);
+			farthest = std::fmax(farthest, std::fabs(r.moved_m));
 		}
 
-		std::printf("stuck on the last reading: %d of 200 reached the wall first, %d not called in 40 s\n", touched, missed);
-		CHECK(touched <= 10 && missed == 0);
+		std::printf("stuck on the last reading: %d of 200 reached the wall first, %d not called in 40 s, the last after %.1f s and %.2f m\n",
+			    touched, missed, static_cast<double>(latest), static_cast<double>(farthest));
+		CHECK(touched == 0 && missed == 0 && latest < 8.f && farthest < 0.7f);
 	}
 
 	// Glass (a wet face, water): the beam reads 2 m too far half of the time. Followed, the range
@@ -657,6 +663,16 @@ int main()
 
 		CHECK(w.x() > 0.5f);  // the current lean has learned it
 		CHECK(w.lagged(a) && near(a[0], 0.f, 1e-3f) && near(a[1], 0.f, 1e-3f));  // 8 s ago: level
+
+		// The alarm: no good estimate any more. A hover that asks later gets the lean of before the
+		// runaway as well, not the one learned in it (docs/both-sensors-lost.md: 30 m along the wall).
+		WindFeedForward alarmed = w;
+
+		for (int i = 0; i < 2000; i++) {
+			alarmed.update(bz, 0.01f, false);
+		}
+
+		CHECK(alarmed.lagged(a) && near(a[0], 0.f, 1e-3f) && near(a[1], 0.f, 1e-3f));
 
 		for (int i = 0; i < 1200; i++) {  // 12 s more of it: the lagged lean catches up
 			w.update(bz, 0.01f, true);
