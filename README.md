@@ -52,6 +52,7 @@ position. The distances are the 95th-percentile error, averaged over the seeds:
 | No camera at all, only a flow sensor underneath and the forward rangefinder: blank floors and running water | touched the wall in **0 of 24** flights; drifts along the wall with the water | 13 of 24 | `docs/flow-only.md` |
 | A chipped propeller, a weak motor, or a load hung to one side, 8 m/s wind | **0.19 to 0.20 m**, as on a healthy drone, 0 crashes in 32 | 0.33 to 0.34 m | `docs/damaged-prop.md` |
 | Errors of a real camera program (Basalt) recorded in clear air, dust and the dark, played back in flight | touched the wall in **0 of 32** flights, none flew off (one did, until a fix on 2026-12-26) | 2 of 32, three flew off | `docs/vio-render.md` |
+| The same camera program in front of a flickering lamp and the drone's own lamp | **0.07 m**, 0 crashes in 16 | 0.12 to 0.13 m | `docs/camera-scenes.md` |
 | Beam going through glass (v24 only) | **0.18 to 0.19 m**, the same as at a plain wall | not flown | `docs/wall-range.md` |
 | 5 m pass along the wall in 4 and 8 m/s wind, error in the distance to the wall (off by default) | **0.07 m** | 0.35 to 0.53 m | `docs/surface-passes.md` |
 
@@ -60,7 +61,10 @@ the rangefinder keeps the drone off the wall but nothing measures how it moves a
 slid up to 1.4 m after the camera froze or cut out (5.7 m in dust) and 22 to 65 m in 25 s after a
 runaway, so the pilot has to take over (`docs/combined-faults.md`, `docs/field-faults.md`). In dust,
 short rangefinder readings can still put the drone up to 0.6 m further out than asked, on the side
-away from the wall (2 of 16 flights; `docs/vio-render.md`). And
+away from the wall (2 of 16 flights; `docs/vio-render.md`). Water
+running down the wall makes the camera believe that it climbs, and the drone sinks: the module stops it after up to
+1.3 m, tuned PX4 went to the ground in 3 of 8 flights, and such a wall is not to be flown at
+(`docs/falling-water.md`). And
 PX4's own Return on radio loss or low battery climbs into whatever is overhead, with or without our
 module, when home is more than about 2 m away, so set it to land in place
 (`docs/failsafes-near-a-wall.md`).
@@ -70,7 +74,7 @@ module, when home is more than about 2 m away, so set it to land in place
 | Gate 1 (simulator) | **Passed** on the x500 through an EKF2-like estimator, normal and stress test sets, against a classical PD controller (`docs/gate1.md`). Customer interviews, the other half of Gate 1, are still open. |
 | Gate 2 (PX4 + Gazebo against tuned PX4) | v24 holds 44 to 45 % tighter and v22 39 to 41 % tighter than tuned PX4 on the benchmark, 0 crashes. Holds are scored like for like since 2026-11-10; numbers quoted before that used an older scoring (`docs/baseline.md`, "Scored like for like"). |
 | Gate 3 (real flight) | Not started: it needs a design partner's drone. What the partner loads and fills in is ready (`docs/partner-pack.md`). |
-| Safety manual | Version 1.21 (`docs/safety-manual.md`) covers the slow drift check of 2026-12-31 and is not signed yet; 1.20, the last signed version, was signed by the owner that day. A signature covers the simulation results and a partner's supervised test flights. It is not a certification. |
+| Safety manual | Version 1.23 (`docs/safety-manual.md`) covers the changes since 2026-12-31 (slow camera drift, a wall guard out of room, water running down the wall) and is not signed yet; 1.20, the last signed version, was signed by the owner that day. A signature covers the simulation results and a partner's supervised test flights. It is not a certification. |
 | Glass, water and wet faces | Allowed since 2026-12-12 for a v24 build with GPS off. While the beam goes through the glass or off the water, the wall guard protects nothing. Water spray stays out. |
 | PX4 versions | v1.17.0 is the benchmark. The module also builds and flies in simulation on v1.16.2 and v1.18.0, with no hold numbers claimed there (`docs/px4-versions.md`). |
 | Other drone sizes | In our training simulator, against a PD controller, the same policy holds a 300 g, a 3 kg and a 16 kg drone without a retrain, as long as the rotors answer quickly and there is thrust to spare (`docs/airframe-sizes.md`). |

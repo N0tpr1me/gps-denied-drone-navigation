@@ -199,6 +199,30 @@ void testRunaway()
 	CHECK(l.run(holding(), 0.6f) == VisionUse::All);
 }
 
+void testHeightWalk()
+{
+	// A height that walked off from the barometer's: height and velocity out, the horizontal
+	// position stays in whoever flies, until the VIO restarts or the vehicle disarms.
+	Loop l;
+	l.run(holding(), 5.f);
+	VisionCut::Input walk = holding();
+	walk.walked = true;
+	CHECK(l.run(walk, 0.01f) == VisionUse::Position);
+	CHECK(!l.cut.frozen());
+	CHECK(l.run(standby(walk), 30.f) == VisionUse::Position);
+	CHECK(l.run(holding(), 0.01f) == VisionUse::All);
+
+	// A worse fault on top of it still takes everything.
+	VisionCut::Input run = walk;
+	run.runaway = true;
+	l.run(walk, 1.f);
+	CHECK(l.run(run, 0.01f) == VisionUse::None);
+
+	Loop off;
+	walk.enabled = false;
+	CHECK(off.run(walk, 1.f) == VisionUse::All);
+}
+
 } // namespace
 
 int main()
@@ -210,6 +234,7 @@ int main()
 	testStillOnTheGround();
 	testNotTheModulesFlight();
 	testRunaway();
+	testHeightWalk();
 	std::printf("vision cut tests: all passed\n");
 	return 0;
 }

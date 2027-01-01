@@ -66,6 +66,7 @@
 #include <uORB/topics/structure_hold_status.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/unregister_ext_component.h>
+#include <uORB/topics/vehicle_air_data.h>
 #include <uORB/topics/vehicle_angular_velocity.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_command.h>
@@ -87,6 +88,7 @@
 #endif
 
 #include "CleanInertial.hpp"
+#include "HeightWalk.hpp"
 #include "Handback.hpp"
 #include "HoldController.hpp"
 #include "KeepOut.hpp"
@@ -190,6 +192,7 @@ private:
 	bool fixRunaway() const { return _runaway_fix.runaway() || _clean.runaway(); }
 	float brakeVelocity(float v_ned[2]) const;
 	void updateInertial();
+	void updateHeightWalk();
 	void publishAccelerationSetpoint(float ax_ned, float ay_ned);
 	void updateWindFeedForward(const hrt_abstime now);
 	void publishTrajectorySetpoint(float z_ned, const matrix::Vector3f &velocity_ned);
@@ -220,6 +223,7 @@ private:
 	uORB::Subscription _register_reply_sub{ORB_ID(register_ext_component_reply)};
 	uORB::Subscription _arming_check_request_sub{ORB_ID(arming_check_request)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
+	uORB::Subscription _air_data_sub{ORB_ID(vehicle_air_data)};
 	uORB::Subscription _local_position_sub{ORB_ID(vehicle_local_position)};
 	uORB::Subscription _attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription _sensor_combined_sub{ORB_ID(sensor_combined)};
@@ -307,6 +311,9 @@ private:
 	structure_hold::CleanInertial _clean{};     // the same over 6 s, against the raw gyro and accelerometer
 	uint32_t _imu_ids[2] {0, 0};                // the gyro and accelerometer its biases are for
 	bool _runaway_warned{false};
+	structure_hold::HeightWalk _height_walk{};  // EKF2's height against the barometer's
+	bool _walk_warned{false};
+	structure_hold::HeightSlide _height_slide{};  // Structure Hover stays put while EKF2 goes back to the barometer
 	// SH_WD_GND_V: the VIO's speed while the vehicle is disarmed and at rest; while it says
 	// moving, arming is refused in every mode (replyToArmingCheck).
 	structure_hold::StillFix _still_fix{};
@@ -412,6 +419,7 @@ private:
 		(ParamFloat<px4::params::SH_WD_FRZ_T>) _param_wd_frz_t,
 		(ParamFloat<px4::params::SH_WD_VIO_DV>) _param_wd_vio_dv,
 		(ParamFloat<px4::params::SH_WD_SLOW_DV>) _param_wd_slow_dv,
+		(ParamFloat<px4::params::SH_WD_BARO_DZ>) _param_wd_baro_dz,
 		(ParamInt<px4::params::SH_WD_EV_CUT>) _param_wd_ev_cut,
 		(ParamFloat<px4::params::SH_WD_GND_V>) _param_wd_gnd_v,
 		(ParamFloat<px4::params::SH_RST_HOLD>) _param_rst_hold,

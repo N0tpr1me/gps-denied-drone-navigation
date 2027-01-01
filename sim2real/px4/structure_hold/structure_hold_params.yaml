@@ -100,6 +100,25 @@ parameters:
       min: 0.0
       max: 10.0
       decimal: 1
+    SH_WD_BARO_DZ:
+      description:
+        short: 'Watchdog: the height walking off from the barometer''s'
+        long: |-
+          Water running down a wall makes a VIO believe that it climbs, at a steady few cm/s that no
+          accelerometer can contradict. EKF2 follows the VIO's height and takes the barometer for the
+          one that is off, so the vehicle sinks, to the ground if nothing stops it
+          (docs/falling-water.md). The module adds up how far the barometer falls behind EKF2's
+          height over the last 40 s, and leaves out the largest moves of five seconds, one for every
+          20 s, because those are doors. Past this limit it trips, and with SH_WD_EV_CUT 1 EKF2 stops
+          fusing the VIO's height and velocity until the VIO restarts or the vehicle disarms.
+          Structure Hover holds the vehicle where it is then, on the barometer. It speaks only while one
+          of the module's modes flies and EKF2_EV_CTRL has the VIO's height or velocity in it. 0 = off.
+      type: float
+      default: 0.45
+      unit: m
+      min: 0.0
+      max: 5.0
+      decimal: 2
     SH_WD_EV_CUT:
       description:
         short: Stop EKF2 fusing a VIO that ran away or froze

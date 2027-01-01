@@ -80,6 +80,10 @@ each, 23 of 23. Of five flights with `--wall`, three with `--range-faults`, two 
 0.55; 0.59 to 0.72 m on the others), the SIH matter below. The new limit has no part in it: the push in those flights is 0.16 m/s at most, for a
 limit of 0.5, as it was before. SIH has no camera that walks off and no stuck rangefinder, so the hand-over has flown on v1.17.0 only, in Gazebo.
 
+Later on 2027-01-01 with the height check (`SH_WD_BARO_DZ`, `docs/falling-water.md`, `HeightWalk.hpp`). It builds on all three without a change to
+the source, every `SH_` parameter matches, and the acceptance flight passes on each, 23 of 23. SIH has no camera that climbs, so the check has
+tripped on v1.17.0 only, in Gazebo.
+
 ## What PX4 v1.18 changed, and how the module copes
 
 Three things in v1.18 stopped the v1.17 module from compiling. The module now detects each

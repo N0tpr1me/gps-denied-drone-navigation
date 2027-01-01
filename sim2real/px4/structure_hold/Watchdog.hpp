@@ -100,6 +100,7 @@ enum class Trip : uint8_t {
 	EstimateRunaway = 10, // the fix's velocity ran away from the IMU's (SH_WD_VIO_DV, SH_WD_SLOW_DV)
 	BlindClose = 11,      // no fix for a second and the wall measured inside SH_WALL_MIN
 	GuardCap = 12,        // the wall guard used up SH_SHIFT_MAX and the hold point is still too close
+	HeightWalk = 13,      // EKF2's height walked from the barometer's with the VIO's (SH_WD_BARO_DZ)
 };
 
 struct WatchdogLimits {
@@ -123,6 +124,7 @@ struct WatchdogInputs {
 	bool fix_runaway{false};  // the fix's velocity ran away from the IMU's (RunawayFix)
 	bool blind_close{false};  // no fix, and too close to the wall by the range (BlindClose)
 	bool guard_spent{false};  // the wall guard's retreat used up, the hold point too close (GuardSpent)
+	bool height_walk{false};  // the height walked from the barometer's (HeightWalk)
 };
 
 /** No position fix, and the rangefinder says the wall is too close: see the header comment. */
@@ -537,6 +539,10 @@ public:
 			return Trip::GuardCap;
 		}
 
+		if (in.height_walk) {
+			return Trip::HeightWalk;
+		}
+
 		if (!(in.tilt_rad <= _limits.max_tilt_rad)) {  // also catches NaN
 			return Trip::Tilt;
 		}
@@ -621,6 +627,8 @@ public:
 		case Trip::BlindClose: return "blind_close";
 
 		case Trip::GuardCap: return "guard_cap";
+
+		case Trip::HeightWalk: return "height_walk";
 		}
 
 		return "unknown";
@@ -658,6 +666,8 @@ public:
 		case Trip::BlindClose: return "no position fix, and closer to the wall than SH_WALL_MIN";
 
 		case Trip::GuardCap: return "camera and rangefinder disagree by more than SH_SHIFT_MAX";
+
+		case Trip::HeightWalk: return "VIO height walked off from the barometer's, past SH_WD_BARO_DZ";
 		}
 
 		return "unknown";
