@@ -270,7 +270,7 @@ the after-merge run on main runs Python 3.11 only, sitl-image does not re-run on
   explains away with its tilt, is caught against the raw gyro and accelerometer over 6 s
   (`SH_WD_SLOW_DV`, 0.8 m/s, `CleanInertial.hpp`, 2026-12-31, `docs/slow-drift.md`), and the same
   sensors brake the backup hover along the wall after any runaway alarm. A camera that walks away from the
-  wall past the wall guard's 3 m cap trips `guard_cap` (`GuardSpent`, 2026-12-31, Proposed, `docs/guard-cap.md`):
+  wall past the wall guard's 3 m cap trips `guard_cap` (`GuardSpent`, Decided 2027-01-01, `docs/guard-cap.md`):
   Structure Hover takes over and steps back 0.6 m to find out whether the camera or the rangefinder is wrong; the guard's
   push in that hover is limited to 0.5 m/s, because on a stuck rangefinder it chased the drone away. Before take-off
   (`SH_WD_GND_V`, 0.3 m/s, `StillFix`): a VIO that reports motion while the vehicle sits

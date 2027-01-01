@@ -1,7 +1,7 @@
 # When the wall guard runs out of room: hand over to the backup hover
 
-2026-12-31, the follow-up of `docs/slow-drift.md` ("The flight that hit the wall is an old weakness"). Proposed; it adds to the
-Decided row of 2026-11-03 (`SH_SHIFT_MAX`), so it is merged only on Zain's yes.
+2026-12-31, the follow-up of `docs/slow-drift.md` ("The flight that hit the wall is an old weakness"). Decided
+(Zain, 2027-01-01); it amends the Decided row of 2026-11-03 (`SH_SHIFT_MAX`).
 
 ## What goes wrong
 
