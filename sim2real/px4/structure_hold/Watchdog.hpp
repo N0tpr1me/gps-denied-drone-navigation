@@ -50,11 +50,18 @@
  * (docs/vio-render.md). On the ground there is a plainer witness than the comparison above:
  * the land detector's at-rest flag (the IMU alone has seen no movement for a second). A VIO
  * that reports a speed while the vehicle is at rest is wrong, whatever frame its velocity is
- * in. StillFix averages the VIO's velocity over 1 s slots, and after two slots in a row over
- * the limit the module blocks arming in every mode (its arming-check reply to commander),
- * until the VIO has agreed with at-rest for ten slots or has gone silent (EKF2 then no
- * longer fuses it). Slots in which the vehicle was not at rest (carried, bumped) prove
- * nothing either way and are dropped.
+ * in. StillFix adds up how far the VIO says it went, in 1 s slots: more than the limit times 1 s
+ * (0.3 m) within ten slots, and the module blocks arming in every mode (its arming-check reply
+ * to commander). Slots in which the vehicle was not at rest (carried, bumped) prove nothing
+ * either way and are dropped.
+ *
+ * Standing still again does not lift the block: a VIO that moved on a vehicle at rest is lost
+ * inside, and one that then stood still was trusted again, took off and was in the wall 4 s later
+ * (Basalt in front of running water, docs/camera-live.md). Only a restart does: silent for 5 s
+ * (EKF2 then no longer fuses it, and what comes back is a new start), or its own reset counter
+ * moving, and then ten slots at rest. Distance, not speed, because a start can go wrong fast
+ * (that one: 0.9 m in 2 s) or slowly (0.5 and 0.8 m at under 0.21 m/s, docs/wrong-start.md), and
+ * a healthy VIO on the ground said at most 0.08 m in 1,900 Gazebo flights.
  *
  * Blind and close (BlindClose): with no fix EKF2 flies on the IMU alone and stays "valid" for
  * about 4.5 s, and SH_WD_EST_TO waits 5 s, because a short loss is the policy's to ride out.
@@ -392,18 +399,30 @@ class StillFix
 public:
 	static constexpr uint64_t SLOT_US = 1000000;    // the VIO's velocity is averaged over 1 s
 	static constexpr int MIN_SAMPLES = 5;           // a slot with fewer fixes says nothing
-	static constexpr int MOVING_SLOTS = 2;          // over the limit this many slots in a row
-	static constexpr int STILL_SLOTS = 10;          // under it this many to be trusted again
-	static constexpr uint64_t SILENT_US = 5000000;  // no fix this long: nothing left to distrust
+	static constexpr int WALK_SLOTS = 10;           // the distance is added up over this many
+	static constexpr int STILL_SLOTS = 10;          // under it this many to be trusted after a restart
+	static constexpr uint64_t SILENT_US = 5000000;  // no fix this long: it has stopped
 
-	/** The VIO speed at rest that counts as moving, m/s; 0 = off (never moving). */
+	/** The VIO speed at rest that counts as moving, m/s, kept for one slot, or the same distance
+	 * over ten; 0 = off (never moving). */
 	void setLimit(float limit_mps) { _limit = limit_mps; }
 
 	/** Every fix sample while disarmed: when it arrived, its velocity (any frame; NaN: the
-	 * VIO sends none) and whether the land detector has the vehicle at rest. */
-	void fix(uint64_t t_us, float vx, float vy, float vz, bool at_rest)
+	 * VIO sends none), whether the land detector has the vehicle at rest, and the VIO's own
+	 * reset counter. */
+	void fix(uint64_t t_us, float vx, float vy, float vz, bool at_rest, uint8_t reset_counter)
 	{
 		_last_t = t_us;
+
+		if (_counter_seen && reset_counter != _counter) {
+			clearSlot();  // it started over: seen still once more, it is trusted again
+			clearWalk();
+			_needs_restart = false;
+			_still = 0;
+		}
+
+		_counter = reset_counter;
+		_counter_seen = true;
 
 		if (!(std::isfinite(vx) && std::isfinite(vy) && std::isfinite(vz))) {
 			return;
@@ -425,77 +444,98 @@ public:
 		++_n;
 	}
 
-	/** Every tick: a VIO that went silent is no longer fused, so it no longer blocks. */
+	/** Every tick: a VIO that went silent is no longer fused, so it no longer blocks; what comes
+	 * back is a new start. */
 	void tick(uint64_t now_us)
 	{
-		if (_moving && now_us > _last_t && now_us - _last_t > SILENT_US) {
+		if (now_us > _last_t && now_us - _last_t > SILENT_US) {
 			reset();
 		}
 	}
 
-	/** Not trusted from now until it has been seen still (a runaway caught another way). */
+	/** Not trusted from now until it restarts (a runaway caught another way). */
 	void distrust()
 	{
-		_moving = true;
+		_moving = _needs_restart = true;
 		_still = 0;
 	}
 
+	/** Arming is blocked. */
 	bool moving() const { return _moving; }
+
+	/** ... and standing still will not lift it: the VIO has to restart. */
+	bool needsRestart() const { return _needs_restart; }
 
 	/** The VIO's mean speed over the last slot at rest, m/s. */
 	float speed() const { return _speed; }
 
 	void reset()
 	{
-		_moving = false;
-		_over = 0;
+		_moving = _needs_restart = _counter_seen = false;
 		_still = 0;
-		_n = 0;
-		_sum[0] = _sum[1] = _sum[2] = 0.f;
 		_speed = 0.f;
+		clearSlot();
+		clearWalk();
 	}
 
 private:
 	void closeSlot()
 	{
-		if (_rest && _n >= MIN_SAMPLES) {
-			const float n = static_cast<float>(_n);
-			_speed = std::sqrt(_sum[0] * _sum[0] + _sum[1] * _sum[1] + _sum[2] * _sum[2]) / n;
+		if (_rest && _n >= MIN_SAMPLES) {  // else moved by hand or too few fixes: no proof either way
+			float walk[3] {0.f, 0.f, 0.f};
 
-			if (_limit > 0.f && _speed > _limit) {
-				_still = 0;
+			for (int i = 0; i < 3; i++) {
+				_walk[_head][i] = _sum[i] / static_cast<float>(_n);
 
-				if (++_over >= MOVING_SLOTS) {
-					_moving = true;
-				}
-
-			} else {
-				_over = 0;
-
-				if (_moving && ++_still >= STILL_SLOTS) {
-					_moving = false;
-					_still = 0;
+				for (int k = 0; k < WALK_SLOTS; k++) {
+					walk[i] += _walk[k][i];
 				}
 			}
 
-		} else {
-			_over = 0;  // moved by hand or too few fixes: no proof either way
+			_speed = norm(_walk[_head]);
+			_head = (_head + 1) % WALK_SLOTS;
+
+			if (_limit > 0.f && (_speed > _limit || norm(walk) > _limit)) {
+				distrust();
+
+			} else if (_moving && !_needs_restart && ++_still >= STILL_SLOTS) {
+				_moving = false;
+				_still = 0;
+			}
 		}
 
+		clearSlot();
+	}
+
+	static float norm(const float (&v)[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+	void clearSlot()
+	{
 		_n = 0;
 		_sum[0] = _sum[1] = _sum[2] = 0.f;
 	}
 
+	void clearWalk()
+	{
+		for (auto &slot : _walk) {
+			slot[0] = slot[1] = slot[2] = 0.f;
+		}
+	}
+
 	float _limit{0.f};
 	float _sum[3] {0.f, 0.f, 0.f};  // the slot's velocity sum: noise averages out, a runaway does not
+	float _walk[WALK_SLOTS][3] {};  // the last slots' means, m/s over 1 s and so metres
+	int _head{0};
 	int _n{0};
 	bool _rest{true};               // at rest through the whole slot so far
 	uint64_t _slot_t{0};
 	uint64_t _last_t{0};
-	int _over{0};
 	int _still{0};
 	float _speed{0.f};
 	bool _moving{false};
+	bool _needs_restart{false};
+	uint8_t _counter{0};
+	bool _counter_seen{false};
 };
 
 class Watchdog

@@ -76,7 +76,7 @@ static float flyRunaway(RunawayFix &f, float seconds, Err err, float noise = 0.f
 // with white noise, ``speed(t)`` along its x axis, and the land detector's at-rest flag.
 template<typename Speed, typename Rest>
 static uint64_t sitStill(StillFix &f, float seconds, Speed speed, Rest at_rest, float noise = 0.05f,
-			 uint64_t t0 = 1'000'000)
+			 uint64_t t0 = 1'000'000, uint8_t resets = 0)
 {
 	unsigned rng = 777u;
 	auto uniform = [&rng]() {
@@ -89,7 +89,7 @@ static uint64_t sitStill(StillFix &f, float seconds, Speed speed, Rest at_rest, 
 	for (int k = 0; k < steps; k++) {
 		const float t = static_cast<float>(k) / 30.f;
 		t_us = t0 + 33'333ULL * k;
-		f.fix(t_us, speed(t) + noise * uniform(), noise * uniform(), noise * uniform(), at_rest(t));
+		f.fix(t_us, speed(t) + noise * uniform(), noise * uniform(), noise * uniform(), at_rest(t), resets);
 		f.tick(t_us);
 	}
 
@@ -108,12 +108,12 @@ static void testStillFix()
 		CHECK(!f.moving());
 	}
 
-	// A healthy VIO on the ground, noisy as in dust (0.35 m/s peak to peak around zero): the
-	// slot mean stays far under 0.3 m/s.
+	// A healthy VIO on the ground, far noisier than Basalt in dust (0.35 m/s peak to peak around
+	// zero, 0.1 m/s rms): neither the slot mean nor the sum of ten comes near 0.3.
 	{
 		StillFix f;
 		f.setLimit(0.3f);
-		sitStill(f, 120.f, zero, rest, 0.7f);
+		sitStill(f, 600.f, zero, rest, 0.35f);
 		CHECK(!f.moving() && f.speed() < 0.15f);
 	}
 
@@ -133,33 +133,81 @@ static void testStillFix()
 		CHECK(g.moving());
 	}
 
-	// One slot over the limit (a person walks past the camera for a second) does not block.
+	// It is the distance that counts, so a short run is as bad as a long one, whenever the slots
+	// happen to begin: the start that crashed a flight (Basalt in front of running water,
+	// docs/camera-live.md) was over 0.3 m/s for 1.3 s and then stood still. Early or late.
+	for (float from = 0.f; from < 25.f; from += 1.1f) {
+		StillFix f;
+		f.setLimit(0.3f);
+		auto run = [from](float t) { return t >= from && t < from + 1.3f ? 0.6f : 0.f; };
+		sitStill(f, from, run, rest);
+		CHECK(!f.moving());
+		StillFix g;
+		g.setLimit(0.3f);
+		sitStill(g, from + 4.f, run, rest);
+		CHECK(g.moving());
+	}
+
+	// Wrong slowly: 0.08 m/s is never over the limit in one slot, but 0.8 m in ten. A walk of
+	// 0.02 m/s (0.2 m in ten seconds, twice what Basalt did in dust) is let through for good, and
+	// so is a sway that comes back.
 	{
 		StillFix f;
 		f.setLimit(0.3f);
-		sitStill(f, 20.f, [](float t) { return (t > 5.1f && t < 5.9f) ? 1.f : 0.f; }, rest);
+		sitStill(f, 3.f, [](float) { return 0.08f; }, rest);
 		CHECK(!f.moving());
+		StillFix g;
+		g.setLimit(0.3f);
+		sitStill(g, 6.f, [](float) { return 0.08f; }, rest);
+		CHECK(g.moving() && g.needsRestart());
+		StillFix h;
+		h.setLimit(0.3f);
+		sitStill(h, 300.f, [](float) { return 0.02f; }, rest);
+		CHECK(!h.moving());
+		StillFix k;
+		k.setLimit(0.3f);
+		sitStill(k, 300.f, [](float t) { return std::fmod(t, 4.f) < 2.f ? 0.1f : -0.1f; }, rest);
+		CHECK(!k.moving());
 	}
 
-	// Still again: the block lifts after ten slots under the limit, not sooner, and a slot
-	// over it starts the count again.
+	// What it walked before it was carried still counts, what it did while it was carried not.
+	{
+		StillFix f;
+		f.setLimit(0.3f);
+		auto walk = [](float t) { return t > 2.9f && t < 20.1f ? 1.5f : 0.08f; };
+		auto down = [](float t) { return t < 2.9f || t > 20.1f; };
+		sitStill(f, 21.f, walk, down);
+		CHECK(!f.moving());
+		StillFix g;
+		g.setLimit(0.3f);
+		sitStill(g, 24.f, walk, down);
+		CHECK(g.moving());
+	}
+
+	// Once moved, standing still does not bring it back: where it is now is no better known. Only
+	// a restart does, by 5 s of silence or by the VIO's own reset counter and ten still slots.
 	{
 		StillFix f;
 		f.setLimit(0.3f);
 		uint64_t t = sitStill(f, 5.f, [](float) { return 1.f; }, rest);
-		CHECK(f.moving());
-		t = sitStill(f, 8.f, zero, rest, 0.05f, t);
-		CHECK(f.moving());
-		t = sitStill(f, 4.f, zero, rest, 0.05f, t);
+		CHECK(f.moving() && f.needsRestart());
+		t = sitStill(f, 300.f, zero, rest, 0.05f, t);
+		CHECK(f.moving() && f.needsRestart());
+		t = sitStill(f, 8.f, zero, rest, 0.05f, t, 1);  // it restarted and says so
+		CHECK(f.moving() && !f.needsRestart());
+		t = sitStill(f, 4.f, zero, rest, 0.05f, t, 1);
 		CHECK(!f.moving());
-		t = sitStill(f, 5.f, [](float) { return 1.f; }, rest, 0.05f, t);
-		CHECK(f.moving());
-		t = sitStill(f, 8.f, zero, rest, 0.05f, t);
-		t = sitStill(f, 1.5f, [](float) { return 1.f; }, rest, 0.05f, t);
-		t = sitStill(f, 8.f, zero, rest, 0.05f, t);
-		CHECK(f.moving());
-		sitStill(f, 4.f, zero, rest, 0.05f, t);
-		CHECK(!f.moving());
+		// The restarted VIO starts wrong too: it needs another restart.
+		t = sitStill(f, 20.f, zero, rest, 0.05f, t, 1);
+		t = sitStill(f, 1.f, zero, rest, 0.05f, t, 2);
+		t = sitStill(f, 1.5f, [](float) { return 0.6f; }, rest, 0.05f, t, 2);
+		t = sitStill(f, 60.f, zero, rest, 0.05f, t, 2);
+		CHECK(f.moving() && f.needsRestart());
+		// Restarted, but it moves again before its ten still slots are over.
+		t = sitStill(f, 5.f, zero, rest, 0.05f, t, 3);
+		t = sitStill(f, 1.5f, [](float) { return 0.6f; }, rest, 0.05f, t, 3);
+		t = sitStill(f, 60.f, zero, rest, 0.05f, t, 3);
+		CHECK(f.moving() && f.needsRestart());
 	}
 
 	// Carried by hand (not at rest): a real speed proves nothing, and a blocked VIO is not
@@ -178,26 +226,27 @@ static void testStillFix()
 		h.setLimit(0.3f);
 		uint64_t t = sitStill(h, 5.f, [](float) { return 1.f; }, rest);
 		CHECK(h.moving());
-		t = sitStill(h, 30.f, zero, [](float) { return false; }, 0.05f, t);
+		t = sitStill(h, 30.f, zero, [](float) { return false; }, 0.05f, t, 1);
 		CHECK(h.moving());
-		sitStill(h, 12.f, zero, rest, 0.05f, t);
+		sitStill(h, 12.f, zero, rest, 0.05f, t, 1);
 		CHECK(!h.moving());
 	}
 
-	// A runaway caught another way (RunawayFix while carried): distrusted until seen still.
+	// A runaway caught another way (RunawayFix while carried): the same, until it restarts.
 	{
 		StillFix f;
 		f.setLimit(0.3f);
 		f.distrust();
 		CHECK(f.moving());
-		uint64_t t = sitStill(f, 8.f, zero, rest);
-		CHECK(f.moving());
-		sitStill(f, 4.f, zero, rest, 0.05f, t);
+		uint64_t t = sitStill(f, 30.f, zero, rest);
+		CHECK(f.moving() && f.needsRestart());
+		sitStill(f, 12.f, zero, rest, 0.05f, t, 1);
 		CHECK(!f.moving());
 	}
 
-	// The VIO goes silent for 5 s: EKF2 no longer fuses it, the block lifts. A VIO that
-	// sends no velocity (NaN) is never judged moving.
+	// The VIO goes silent for 5 s: EKF2 no longer fuses it, the block lifts, and what comes back
+	// is a new start: what it walked before is forgotten. A VIO that sends no velocity (NaN) is
+	// never judged moving.
 	{
 		StillFix f;
 		f.setLimit(0.3f);
@@ -206,12 +255,14 @@ static void testStillFix()
 		f.tick(t + 4'000'000);
 		CHECK(f.moving());
 		f.tick(t + 5'200'000);
-		CHECK(!f.moving());
+		CHECK(!f.moving() && !f.needsRestart());
+		sitStill(f, 20.f, [](float s) { return s < 1.5f ? 0.6f : 0.f; }, rest, 0.05f, t + 6'000'000);
+		CHECK(f.moving() && f.needsRestart());
 		StillFix g;
 		g.setLimit(0.3f);
 
 		for (int k = 0; k < 600; k++) {
-			g.fix(1'000'000 + 33'333ULL * k, NAN, 5.f, 0.f, true);
+			g.fix(1'000'000 + 33'333ULL * k, NAN, 5.f, 0.f, true, 0);
 		}
 
 		CHECK(!g.moving());

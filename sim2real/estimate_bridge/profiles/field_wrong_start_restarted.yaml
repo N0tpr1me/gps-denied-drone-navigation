@@ -1,0 +1,15 @@
+# Field-failure profile (docs/wrong-start.md): vio_default's delay,
+# noise and bias walk, its random jumps and dropouts off, and a start as Basalt's in front of running
+# water (docs/camera-live.md, seed 3): over 0.3 m/s toward the wall for 1.3 s, 0.8 m in all, and then
+# it stands still where that left it. It says nothing about it.
+# After 40 s the pilot stops it and starts it again: silent for 6 s, a new frame, no word of it in
+# ODOMETRY's reset_counter (many trackers never move that).
+# One profile for both runners: the faults are timed from the bridge's start, before any arming.
+name: field_wrong_start_restarted
+seed: 1
+fault_anchor: start
+estimate: {jump_rate_hz: 0.0, dropout_rate_hz: 0.0}
+field_faults:
+  - {kind: runaway, at_s: 0.1, duration_s: 1.35, accel_mps2: 6.0, max_speed_mps: 0.65,
+     direction: [1.0, 0.0, 0.0]}
+  - {kind: restart, at_s: 40.0, duration_s: 6.0, signal: false}

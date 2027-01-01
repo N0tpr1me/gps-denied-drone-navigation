@@ -1,0 +1,33 @@
+# A live camera tracker started on a drone that stands still (docs/wrong-start.md): how often it
+# starts wrong in front of water and dust, whether the check before take-off stops it, and what a
+# restart does. No simulator, no flight.
+#   eval/vio_live/build.sh runs/basalt_live      # once: the tracker's program
+#   python -m training.launch --config eval/configs/ground_start.yaml --device cpu
+name: ground_start
+entrypoint: eval.vio_live.ground_start
+seed: 1
+expected_hours: 0.5
+gpus: 1
+params:
+  program: runs/basalt_live/basalt_live
+  jobs: 4  # trackers side by side, about one core each
+  limit_mps: 0.3  # SH_WD_GND_V
+  wrong_m: 0.3  # a start whose position was ever off by more than this is a wrong one
+  watch_s: 16.0  # from the first picture to the stop, the 3 s at rest included
+  distance_m: 1.0
+  conditions:
+    - {name: wet, wet: 1.0, starts: 24}  # first_seed: 25 for 24 others
+    - {name: dust_cloud, dust_per_m3: 2000.0, haze_visibility_m: 8.0, dust_start_s: -100.0,
+       dust_ramp_s: 1.0, starts: 8}
+    - {name: clear, starts: 8}
+  camera_hz: 20.0
+  rest_s: 3.0
+  dust_drift_mps: [0.5, 0.2]
+  scene: {kind: wall, width_m: 10.0, height_m: 5.0, floor_z_m: 0.0, contrast: 0.6}
+  rig: {width: 640, height: 480, hfov_deg: 90.0, baseline_m: 0.08, pitch_deg: 10.0}
+  basalt: {image: dronenav-basalt}
+smoke:
+  jobs: 1
+  watch_s: 5.0
+  conditions:
+    - {name: clear, starts: 1}

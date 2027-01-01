@@ -81,6 +81,11 @@ def test_never_armed_is_not_flown_and_not_a_crash():
          "hover": {"passed": False, "error": "TimeoutError: vehicle never became armable"}}
     r = row_from_summary(s, None)
     assert not r["flown"] and not r["crash"]
+    # The module's own flight script says it in other words.
+    s["flight"] = {"error": "TimeoutError: timed out after 300 s waiting for arming"}
+    del s["hover"]
+    r = row_from_summary(s, None, "External 1")
+    assert not r["flown"] and not r["crash"]
 
 
 def test_hold_runner_rows_read_the_flight_summary_and_expect_external_mode():

@@ -25,6 +25,7 @@ final release now.
 | The `SH_` parameters PX4 generates (names, defaults, limits, units, texts; 34 of them in November, 39 on 2026-12-24 with `SH_WALL_BACK`) match `structure_hold_params.c` | yes | yes | yes |
 | SIH acceptance flight (`sitl_test.sh`: ground refusals, engage, 20 s hold, disengage, trip and handback, latched refusal, Structure Land, the pilot's status) | passed, 23 of 23 checks | passed, 23 of 23 | passed, 23 of 23 |
 | SIH with a simulated VIO that keeps moving on the ground (`--prearm`: arming refused, allowed again once it is still or silent) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
+| The same with the rule of 2027-01-01 (`docs/wrong-start.md`: allowed again only after a restart) | passed, 31 of 31 | passed, 31 of 31 | passed, 31 of 31 |
 | SIH with a simulated lidar and a pole (`--keep-out`) | passed, 29 of 29 | passed, 29 of 29 | passed, 29 of 29 |
 | SIH with a simulated rangefinder and a creeping wall (`--wall`) | passed, 31 of 31, on one flight of three (see below) | passed, 31 of 31 | passed, 31 of 31 |
 | Gazebo image builds (`cloud_build.sh`) and flies the hover test | yes, passed | yes (every benchmark flight) | yes, passed |

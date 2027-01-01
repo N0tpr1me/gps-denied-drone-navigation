@@ -430,7 +430,7 @@ will not arm in any mode, stock modes included, and the pilot gets a critical me
 15 s. The block lifts after ten slots under the limit at rest, or 5 s after the VIO goes
 silent (EKF2 no longer fuses it then). Slots in which the vehicle was not at rest (carried,
 bumped) are dropped. A runaway the IMU comparison catches while disarmed blocks and clears
-the same way. Once armed the check does nothing: it cannot stop a flight.
+the same way (since 2027-01-01 only while the vehicle is moved about, `docs/wrong-start.md`). Once armed the check does nothing: it cannot stop a flight.
 
 With it the block was already in place when the runner first asked to arm, and stayed
 until 10 s after the VIO steadied (52 and 53 s of waiting); then both armed and flew the
@@ -491,6 +491,13 @@ What this says, in plain words:
   80 m along the wall at 5 m/s and more, within 0.1 m of it. The module now refuses arming,
   in every mode, while the VIO reports motion with the drone at rest: both flights waited
   for the VIO to steady and then flew a normal hover.
+
+**Since 2027-01-01 the block waits for a restart** (Zain; `docs/wrong-start.md`): a VIO that stands still again after
+it moved on a resting drone is still wrong inside, and one such start put tuned PX4 in the wall. So the ten quiet seconds in
+this section no longer lift the block; 5 s of silence does, or a move of the VIO's reset counter and then ten quiet seconds.
+Flown again today `field_runaway_prearm`, which steadies but never restarts, would not arm at all. And it is the
+distance that blocks, no longer the speed: more than 0.3 m by the VIO's own velocity within ten seconds at rest, fast or
+slowly. So the first of the limits above is now a drift under 0.03 m/s, not under 0.3.
 
 ## GPS on: RTK float, a jump, a glitch, a loss and the hand-over (2026-11-02, cloud)
 

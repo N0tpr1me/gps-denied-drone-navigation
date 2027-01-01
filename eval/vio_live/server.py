@@ -49,6 +49,7 @@ CONFIG = REPO_ROOT / "eval/configs/vio_live.yaml"
 IMU_HZ = 250.0  # the x500 model's
 BODY_UP_M = 0.24  # base_link above the model frame (envs/structure_hold/airframes.py)
 FLYING_M = 0.05  # off the ground: the propellers shake the IMU
+RESTART_S = 3.0  # a restarted tracker gets its first picture this long after the old one's last
 
 
 class WallFrame:
@@ -86,6 +87,9 @@ class Tracker:
         self.pending: float | None = None
         self.last_imu = -math.inf
         self.lined_up = False
+        self.restart_s = link.restart_at_s or math.inf
+        self.stopped = False
+        self.rest_from = 0.0  # when the running tracker got its first picture
 
     def imu(self, t: float, gyro: np.ndarray, accel: np.ndarray) -> list[tuple[float, ...]]:
         flying = bool(self.poses) and self.poses[-1][1][2] > self.start[1][2] + FLYING_M
@@ -106,6 +110,16 @@ class Tracker:
             out += self._answers()  # one picture at a time
             if self.pending is not None:
                 break  # no IMU sample since: the next pose draws it
+            if tp - self.start[0] >= self.restart_s:
+                self.cam.stop()
+                self.restart_s, self.lined_up, self.stopped = math.inf, False, True
+                self.rest_from = tp - self.start[0] + RESTART_S
+            if tp - self.start[0] < self.rest_from:
+                self.pictures += 1
+                continue
+            if self.stopped:
+                self.cam.start()
+                self.stopped, self.last_imu = False, -math.inf  # it has seen no sample yet
             p, r = self._between(tp)
             self.cam.picture(stamp_ns(tp), tp - self.start[0] - self.zero, self.pictures, p, r,
                              self.gyro)
@@ -130,7 +144,7 @@ class Tracker:
         t, self.pending = self.pending, None
         got = self.cam.answer(stamp_ns(t))
         if not self.lined_up:
-            if t - self.start[0] >= self.rest_s:
+            if t - self.start[0] >= self.rest_from + self.rest_s:
                 self.cam.line_up(got, *self.seen)
                 self.lined_up = True
             return []

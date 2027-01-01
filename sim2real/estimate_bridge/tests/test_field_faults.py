@@ -132,6 +132,34 @@ def test_shipped_prearm_runaway_profile():
     assert p.estimate.jump_rate_hz == 0 and p.estimate.dropout_rate_hz == 0
 
 
+@pytest.mark.parametrize("name", ["field_wrong_start", "field_wrong_start_restarted",
+                                  "field_wrong_start_reset"])
+def test_shipped_wrong_start_profiles(name):
+    """A start that is wrong for over a second and then stands still, and what follows it."""
+    p = load_profile(name)
+    t, pos, out = fly([f.to_dict() for f in p.field_faults], n=int(60 / DT), anchor=p.fault_anchor)
+    speed = np.array([np.linalg.norm(s.est_vel - v) for s, v in
+                      zip(out, np.gradient(pos, DT, axis=0), strict=True)])
+    wrong = np.array([np.linalg.norm(s.est_pos - q) for s, q in zip(out, pos, strict=True)])
+    sent = np.array([s.publish for s in out])
+    k = (t > 4.0) & (t < 39.0)  # the climb over
+    assert 1.2 < np.sum(speed[t < 2.0] > 0.3) * DT < 1.4
+    assert np.all(speed[k] < 0.05) and wrong[k] == pytest.approx(0.84, abs=0.05)
+    gap = np.sum(~sent) * DT
+    resets = out[-1].resets - out[0].resets
+    assert (round(gap), resets) == {"field_wrong_start": (0, 0),
+                                    "field_wrong_start_restarted": (6, 0),
+                                    "field_wrong_start_reset": (0, 1)}[name]
+
+
+def test_shipped_slow_wrong_start_is_never_fast():
+    p = load_profile("field_wrong_start_slow")
+    t, pos, out = fly([f.to_dict() for f in p.field_faults], n=int(20 / DT), anchor=p.fault_anchor)
+    wrong = np.array([np.linalg.norm(s.est_pos - q) for s, q in zip(out, pos, strict=True)])
+    assert np.diff(wrong).max() / DT < 0.12  # no second over SH_WD_GND_V
+    assert np.all(wrong[t > 8.0] == pytest.approx(0.69, abs=0.02))  # and there it stays
+
+
 DEGRADE = {"kind": "degrade", "at_s": 2.0, "duration_s": 6.0, "ramp_s": 2.0, "noise_m": 0.05,
            "vel_noise_mps": 0.2, "walk_mps": 0.1, "loss_hz": 0.5, "loss_s": 0.4,
            "range_noise_m": 0.05, "range_loss_frac": 0.2, "range_short_frac": 0.1}

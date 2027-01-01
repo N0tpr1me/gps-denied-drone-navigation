@@ -263,17 +263,20 @@ What it does today:
   stays at the height the drone really has: for 40 s its setpoint slides with EKF2's height (`HeightSlide`).
   `structure_hold_status` logs `height_walk`; `python -m eval.height_walk <ulg>` runs the same sum over any PX4 log.
 - **Pre-arm VIO check** (`SH_WD_GND_V`, m/s, default 0.3, 0 = off; `StillFix` in
-  `Watchdog.hpp`; `docs/field-faults.md` "Before take-off"). A VIO started in drifting dust
+  `Watchdog.hpp`; `docs/field-faults.md` "Before take-off", `docs/wrong-start.md`). A VIO started in drifting dust
   can run off while the drone still sits on the ground, and EKF2 fuses it. While the vehicle
   is disarmed and the land detector has it at rest (its IMU-only `at_rest` flag), the module
-  averages the VIO's velocity over 1 s slots, in whatever frame it is sent; two slots in a
-  row over the limit and it answers commander's arming check with a refusal, so PX4 will
+  adds up the VIO's velocity in 1 s slots, in whatever frame it is sent; once the VIO says it went
+  more than 0.3 m (the limit times 1 s) within ten slots, fast or slowly, the module answers
+  commander's arming check with a refusal, so PX4 will
   not arm in any mode, stock modes included. The check is a fourth registration with
   commander, an arming check with no mode attached ("Structure Hold VIO"), which is how
   PX4 applies an external component's answer to every mode; it only ever blocks arming and
-  always answers yes once armed. The block lifts after ten slots under the limit at rest,
-  or 5 s after the VIO goes silent; slots in which the vehicle was not at rest are dropped.
-  A runaway `SH_WD_VIO_DV` catches while disarmed blocks and clears the same way.
+  always answers yes once armed. The block lifts only when the VIO
+  restarts (since 2027-01-01, Zain): 5 s after it goes silent, or ten slots at rest under the limit
+  after its `reset_counter` moved; slots in which the vehicle was not at rest are dropped.
+  A runaway `SH_WD_VIO_DV` catches while disarmed and moved about blocks and clears the same way;
+  at rest on the ground that comparison is left out, as EKF2's accelerometer bias is not settled there.
   `structure_hold_status` logs `arming_blocked`; `sitl_test.py --prearm` flies it in SIH
   with a scripted VIO.
 - **Publishes `structure_hold_status`** every control tick while engaged (state, trip
@@ -439,7 +442,12 @@ variant already drops), the auxiliary global position fusion (`EKF2_AUX_GLOBAL_P
 and the multirotor drag fusion (`EKF2_DRAG_FUSION`, off by default in PX4, `EKF2_DRAG_CTRL`
 0). With them out the v24 build is at 99.43 % (1,954,880 B, about 11 KB spare); with the long-step check of the range input (2026-11-26) it is at 99.44 % (1,955,072 B, still about 11 KB spare); with the surface memory (2026-12-10) and the wall guard giving the point back (2026-12-24, `SH_WALL_BACK`) at 99.52 % (1,956,560 B, about 9.5 KB spare); with the range input's slide and uneven-face rules, the range hover's changes and the `blind_close` trip (2026-12-25) at 99.61 % (1,958,472 B, about 7.5 KB spare); with the four dust corrections of 2026-12-26 at 99.62 % (1,958,640 B, about 7.4 KB spare); with the range hover's wall track (2026-12-31) at 99.63 % (1,958,880 B, about 7.2 KB spare); with the frozen camera taken out of EKF2 (2026-12-31) at 99.66 % (1,959,352 B, about 6.7 KB spare). The slow
 runaway check (2026-12-31, `CleanInertial`) is about 5 KB, so three shell tools that no start-up script calls went out
-(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare), and with the height check (`docs/falling-water.md`) at 99.90 % (1,964,144 B, about 1.9 KB spare), and with the blind hold (`docs/both-sensors-lost.md`) at 99.95 % (1,965,120 B, 960 bytes spare). Put a line
+(`gpio`, `i2cdetect`, `led_control`); with both it was at 99.75 %, and since 2027-01-01 (`docs/guard-cap.md`) at 99.79 % (1,962,008 B, about 4 KB spare), and with the height check (`docs/falling-water.md`) at 99.90 % (1,964,144 B, about 1.9 KB spare), and with the blind hold (`docs/both-sensors-lost.md`) at 99.95 % (1,965,120 B, 960 bytes spare). To make room again
+the variant leaves out the ICM-20602 IMU driver since 2027-01-01 (about 4.8 KB): on PX4 v1.17.0 no start-up script of the
+fmu-v6x starts it, and v1.18.0 has no such driver for the board. With it out, and the pre-arm check that waits for a restart
+(`docs/wrong-start.md`), the build is at 99.74 % (1,960,880 B, 5,200 bytes spare). **Another board, or v1.16.2 on a 6X of
+hardware revision 9, 10 or 11, may fly on that IMU**: look for `icm20602` in the board's `init/rc.board_sensors` and put
+`CONFIG_DRIVERS_IMU_INVENSENSE_ICM20602=y` back if it is there. Put a line
 back in the board file if your drone uses one of them, and check the size. The first such build also caught a format string the SITL build never flagged (`uint32_t` is `long unsigned` on Arm). The partner build steps are in
 `docs/partner-pack.md`.
 
@@ -481,11 +489,12 @@ that sees one pole to the right of the hold point, sets the keep-out to 1 m thro
 move), then 0.5 m away: the vehicle must settle at least 0.85 m from it, still in Structure
 Hold, with a "keep-out" warning. First runs (2026-11-02): settled 1.00 and 1.02 m away.
 `--prearm` sends a scripted VIO (MAVLink `ODOMETRY` at 30 Hz) before take-off: still, then
-running off at 0.5 m/s^2 to 2.8 m/s, still again, running again and then silent. Arming in
-the stock mode must be accepted on the still VIO, refused once it runs, still refused 6 s
-after it stops, accepted after 10 s still and 5 s after silence; the normal flight follows.
-First run (2026-11-09): refused 1.8 s after the VIO started to run (both times), allowed
-11.0 s after it was still and 5.1 s after it went silent. SIH's EKF2 does not fuse this VIO; what
+running off at 0.5 m/s^2 to 2.8 m/s, still again, a reset it announces (`reset_counter`), silent, and
+back with a start that is wrong for 1.3 s and then still. Arming in the stock mode must be accepted on
+the still VIO, refused once it runs, still refused 15 s after it stands still and 6 s after the reset,
+accepted 9 to 16 s after the reset, refused again after the wrong start, and accepted once it has been
+silent for 5 s; the normal flight follows. First run (2026-11-09, the rule of then): refused 1.8 s after the VIO started to run.
+With today's rule (2027-01-01): refused after 1.3 and 1.4 s, allowed 10.3 s after the reset and 5.1 s after it went silent. SIH's EKF2 does not fuse this VIO; what
 EKF2 and stock PX4 do with it is the Gazebo flight in `docs/field-faults.md`.
 
 `--pass-len 5` flies a surface pass (`SH_PASS_LEN`, `docs/surface-passes.md`) as the hold:
