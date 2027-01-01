@@ -183,12 +183,12 @@ came up and starts it again 6 s later. It started wrong in each of these three f
 | Wrong by, 14 s after the start / when it was stopped | 4 / 437 m | 8 / 403 m | 4 / 340 m |
 | Arming | blocked until the restart | blocked until the restart | blocked until the restart |
 | After the restart: lift-off at, position wrong by then | 66.5 s, 0.01 m | 64.3 s, 0.01 m | 60.8 s, 0.01 m |
-| The hold, 60 s: 95 % error, closest to the wall | void, see below | **0.09 m, 0.93 m** | 0.15 m, 0.92 m |
+| The hold, 60 s: 95 % error, closest to the wall | void, see below | **0.10 m, 0.93 m** | 0.15 m, 0.92 m |
 
 **Mark 4 holds**: no take-off on a wrong start, and the start after it was right and flew. (A wrong start after the restart did not turn up in these three flights;
 the study above has three of them, all blocked.) The first flight's hold does not count: at 0.15 of real speed the pictures were drawn too slowly in the air and the fixes came up
 to 1.8 s late, a fault of the test bench. The other two flew at 0.1 of real speed with no late fix.
 
-**What a restart of the tracker does not repair is PX4's height.** On the ground EKF2 had followed the runaway up and still read 245 m after the restart. Nothing in the flight
+**What a restart of the tracker does not repair is PX4's height.** On the ground EKF2 had followed the runaway up and still read 243 and 245 m after the restart. Nothing in the flight
 went wrong by it, since take-off, hold and landing are all relative to where the drone stood, but the pilot reads a wrong height. So: look at the position *and* the height before
 arming, and if the height is off, restart the flight controller too, after the tracker.
